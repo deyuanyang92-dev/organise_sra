@@ -15,6 +15,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from ..exceptions import UsageError
+
 CONDA_BASES = ("~/miniforge3", "~/mambaforge", "~/miniconda3", "~/anaconda3", "/opt/conda")
 ASCP_HOST = ("fasp.sra.ebi.ac.uk", 33001)          # ENA 官方 Aspera 端点
 # 2026-10-28 实测: kingfisher 自带的 asperaweb_id_dsa.openssh 被 EBI 拒绝 (Permission denied);
@@ -62,13 +64,13 @@ def find_kingfisher(path=None, conda_env=None):
     if conda_env:
         pre = env_prefix(conda_env)
         if pre is None:
-            raise SystemExit(f"找不到 conda 环境 {conda_env!r} (查找于 {', '.join(str(b) for b in conda_bases())})")
+            raise UsageError(f"找不到 conda 环境 {conda_env!r} (查找于 {', '.join(str(b) for b in conda_bases())})")
         cands.append(pre / "bin" / "kingfisher")
     if path or conda_env:                       # 明确指定时不再回退到别处
         c = cands[-1]
         if c.is_file() and os.access(c, os.X_OK):
             return str(c.absolute())
-        raise SystemExit(f"{c} 不存在或不可执行")
+        raise UsageError(f"{c} 不存在或不可执行")
     cands += [os.environ.get("KINGFISHER"), shutil.which("kingfisher")]
     cands += [b / "envs" / "kingfisher" / "bin" / "kingfisher" for b in conda_bases()]
     for c in cands:

@@ -2,7 +2,8 @@
 import re
 from pathlib import Path
 
-from organise_sra import cli, runlog
+from organise_sra import runlog
+from organise_sra.cli import main as cli
 
 
 def test_redact_argv():

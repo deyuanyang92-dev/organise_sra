@@ -3,6 +3,8 @@ import csv
 import sys
 from pathlib import Path
 
+from ..exceptions import DataError
+
 csv.field_size_limit(min(sys.maxsize, 2**31 - 1))   # study_abstract 等长字段
 
 
@@ -11,7 +13,7 @@ def read_tsv(path, required=True):
     path = Path(path)
     if not path.exists():
         if required:
-            raise SystemExit(f"缺少输入 {path.name}: 请先运行生成它的步骤")
+            raise DataError(f"缺少输入 {path.name}: 请先运行生成它的步骤")
         return [], []
     with open(path, encoding="utf-8", newline="") as f:
         r = csv.reader(f, delimiter="\t")

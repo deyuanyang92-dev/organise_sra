@@ -7,9 +7,10 @@ species 列只在鉴定到种时填 (id_level_derived=species); 只到属/科的
 """
 import argparse
 
-from .paths import TODAY, add_common, data_dir, report_dir, summary
-from .tsv import read_tsv, write_tsv
-from .xlsx import write_xlsx
+from ..exceptions import UsageError
+from ..io.tsv import read_tsv, write_tsv
+from ..io.xlsx import write_xlsx
+from ..paths import add_common, data_dir, report_dir, summary, today
 
 BASE = ["family", "genus", "species", "data_type", "accession"]
 
@@ -39,10 +40,10 @@ def main(argv):
     add = [c.strip() for c in (a.add or "").split(",") if c.strip()]
     bad = [c for c in add if c not in tcols]
     if bad:
-        raise SystemExit(f"table.tsv 没有这些列: {', '.join(bad)}")
+        raise UsageError(f"table.tsv 没有这些列: {', '.join(bad)}")
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
     cols, rows = brief_rows(table, types, add)
     write_tsv(d / "brief.tsv", cols, rows)
-    path = write_xlsx(report_dir(a) / f"{a.taxon}_brief_{TODAY}.xlsx", {"brief": (cols, rows)})
+    path = write_xlsx(report_dir(a) / f"{a.taxon}_brief_{today()}.xlsx", {"brief": (cols, rows)})
     summary("brief", [f"{len(rows)} run, {len({r['species'] for r in rows} - {''})} 个种", f"-> {path}"])
     return 0

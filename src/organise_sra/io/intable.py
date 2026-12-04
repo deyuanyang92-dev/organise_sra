@@ -5,6 +5,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from ..exceptions import UsageError
+
 ACC = re.compile(r"^[SED]RR\d+$")
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
@@ -82,11 +84,11 @@ def pick_column(header, rows, column=None):
         if str(column).isdigit() and not any(h == str(column) for h in header):
             j = int(column) - 1
             if not 0 <= j < len(header):
-                raise SystemExit(f"--column {column} 超出范围 (共 {len(header)} 列)")
+                raise UsageError(f"--column {column} 超出范围 (共 {len(header)} 列)")
             return j
         low = [h.lower() for h in header]
         if str(column).lower() not in low:
-            raise SystemExit(f"找不到列 {column!r}; 现有列: {', '.join(header)}")
+            raise UsageError(f"找不到列 {column!r}; 现有列: {', '.join(header)}")
         return low.index(str(column).lower())
     best, j_best = 0, None
     for j in range(len(header)):
@@ -95,7 +97,7 @@ def pick_column(header, rows, column=None):
         if hit > best:
             best, j_best = hit, j
     if j_best is None:
-        raise SystemExit("表中没有 SRR/ERR/DRR 号; 用 --column 指定列")
+        raise UsageError("表中没有 SRR/ERR/DRR 号; 用 --column 指定列")
     return j_best
 
 

@@ -23,10 +23,10 @@ import re
 import time
 from pathlib import Path
 
-from .eutils import Eutils, EutilsError, resolve_taxid
-from .parse import parse_runinfo
-from .paths import TODAY, add_common, data_dir, identity, summary
-from .tsv import columns, read_tsv, write_tsv
+from ..io.tsv import columns, read_tsv, write_tsv
+from ..ncbi.eutils import Eutils, EutilsError, resolve_taxid
+from ..ncbi.parse import parse_runinfo
+from ..paths import add_common, data_dir, identity, summary, today
 
 BATCH = 200
 UID_BATCH = 100        # 增量: 按 UID efetch RunInfo, 每批 100 个 (~900 B)
@@ -55,7 +55,7 @@ def previous(out, mode, key, full_days):
     if old.get("mode") != mode or old.get("key") != key or not old.get("ok") or not rows:
         return None
     try:
-        age = (datetime.date.fromisoformat(TODAY) - datetime.date.fromisoformat(old["last_full"])).days
+        age = (datetime.date.fromisoformat(today()) - datetime.date.fromisoformat(old["last_full"])).days
     except (KeyError, TypeError, ValueError):
         return None
     return (old, rows) if age <= full_days else None
@@ -97,7 +97,7 @@ def log_changes(out, added, changed, removed, reason):
             h.write("date\taction\tRun\tExperiment\treason\n")
         for act, rows in (("added", added), ("updated", changed), ("removed", removed)):
             for r in rows:
-                h.write(f"{TODAY}\t{act}\t{r.get('Run', '')}\t{r.get('Experiment', '')}\t"
+                h.write(f"{today()}\t{act}\t{r.get('Run', '')}\t{r.get('Experiment', '')}\t"
                         f"{reason if act == 'removed' else ''}\n")
 
 
@@ -107,7 +107,7 @@ def read_runs(path, column=None, sheet=None):
     with open(path, "rb") as f:
         is_xlsx = f.read(2) == b"PK"
     if column or sheet or is_xlsx:
-        from .intable import runs_from_table
+        from ..io.intable import runs_from_table
         return runs_from_table(path, column, sheet)[:2]
     seen, bad = [], []
     for acc in re.split(r"[\s,;]+", Path(path).read_text(encoding="utf-8-sig")):
@@ -133,7 +133,7 @@ def main(argv, eutils=None):
     a, _ = p.parse_known_args(argv)
     eu = eutils or Eutils(*identity(a))
     out = data_dir(a)
-    m = {"taxon": a.taxon, "date": TODAY, "taxid": "", "term": "", "esearch_count": None,
+    m = {"taxon": a.taxon, "date": today(), "taxid": "", "term": "", "esearch_count": None,
          "not_found": 0, "problems": []}
     hard = []                                       # 使结果不可信的问题 -> ok=false, 退出码 1
     prev, refetched, removed, uids, t0 = None, None, [], None, time.time()
@@ -219,7 +219,7 @@ def main(argv, eutils=None):
     m["problems"] = hard + m["problems"]
     m["ok"] = not hard
     m["incremental"] = bool(prev)
-    m["last_full"] = prev[0]["last_full"] if prev else TODAY
+    m["last_full"] = prev[0]["last_full"] if prev else today()
     try:
         same = json.loads((out / "manifest.json").read_text(encoding="utf-8")).get("key") == m.get("key")
     except (OSError, ValueError):

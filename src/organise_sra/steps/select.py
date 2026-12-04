@@ -10,9 +10,9 @@
 """
 import argparse
 
-from .classify import select_samples
-from .paths import add_common, data_dir, summary
-from .tsv import num, read_tsv, write_tsv
+from ..classify import select_samples
+from ..io.tsv import num, read_tsv, write_tsv
+from ..paths import add_common, data_dir, summary
 
 
 def main(argv):

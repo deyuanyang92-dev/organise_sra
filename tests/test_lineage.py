@@ -1,10 +1,13 @@
+import pytest
 from conftest import FIX, fake_eutils
 from test_runinfo import esearch_json
 
-from organise_sra import intable, lineage
-from organise_sra.runinfo import read_runs
-from organise_sra.tsv import read_tsv
-from organise_sra.xlsx import write_xlsx
+from organise_sra.exceptions import UsageError
+from organise_sra.io import intable
+from organise_sra.io.tsv import read_tsv
+from organise_sra.io.xlsx import write_xlsx
+from organise_sra.reports import lineage
+from organise_sra.steps.runinfo import read_runs
 
 TAXXML = (FIX / "taxonomy.xml").read_text(encoding="utf-8")
 RUNINFO = (FIX / "runinfo.csv").read_text(encoding="utf-8-sig").replace("46593.0", "46594") \
@@ -58,7 +61,5 @@ def test_lineage_appends_columns(tmp_path, monkeypatch):
 def test_lineage_no_runs(tmp_path, capsys):
     f = tmp_path / "x.csv"
     f.write_text("a,b\n1,2\n")
-    try:
+    with pytest.raises(UsageError, match="没有 SRR"):
         lineage.main([str(f)])
-    except SystemExit as e:
-        assert "没有 SRR" in str(e)

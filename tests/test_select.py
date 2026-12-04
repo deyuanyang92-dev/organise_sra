@@ -1,7 +1,7 @@
 from conftest import TAXON, load_step
 
 from organise_sra.classify import select_samples
-from organise_sra.tsv import write_tsv
+from organise_sra.io.tsv import write_tsv
 
 
 def s(key, gb, taxid="1", bp="P1", cat="shallow_WGS", layout="PAIRED", runs=None, plat="ILLUMINA"):

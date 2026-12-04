@@ -14,11 +14,11 @@
 import argparse
 from pathlib import Path
 
-from . import runinfo, taxonomy
-from .intable import ACC, runs_from_table, tokens
-from .parse import RANKS, norm_taxid
-from .tsv import num, read_tsv, write_tsv
-from .xlsx import write_xlsx
+from ..io.intable import ACC, runs_from_table, tokens
+from ..io.tsv import num, read_tsv, write_tsv
+from ..io.xlsx import write_xlsx
+from ..ncbi.parse import RANKS, norm_taxid
+from ..steps import runinfo, taxonomy
 
 RUN_COLS = ["ScientificName", "TaxID"]
 EXTRA = ["BioProject", "LibraryStrategy", "Platform"]
@@ -56,7 +56,7 @@ def main(argv, eutils=None):
     if taxonomy.main(common, eutils=eutils):
         return 1
     if a.full:
-        from . import annotate, table
+        from ..steps import annotate, table
         annotate.main(common, eutils=eutils)
         table.main(common)
 

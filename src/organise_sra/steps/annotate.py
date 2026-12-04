@@ -14,10 +14,10 @@ import json
 import time
 from pathlib import Path
 
-from .eutils import Eutils, EutilsError
-from .parse import parse_sra_packages
-from .paths import add_common, data_dir, identity, summary
-from .tsv import columns, read_tsv, write_tsv
+from ..io.tsv import columns, read_tsv, write_tsv
+from ..ncbi.eutils import Eutils, EutilsError
+from ..ncbi.parse import parse_sra_packages
+from ..paths import add_common, data_dir, identity, summary
 
 ACC_BATCH = 70     # 同 runinfo.ACC_BATCH
 XML_PAGE = 100     # 2026-10-28 实测 Polynoidae 525 run, 3 路并行: 每页 500 用 7.8 s, 200 用 5.5 s, 100 用 4.3 s, 50 用 6.0 s

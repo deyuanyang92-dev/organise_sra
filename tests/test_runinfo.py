@@ -13,14 +13,14 @@ RUNINFO = (FIX / "runinfo.csv").read_text(encoding="utf-8-sig")
 
 
 def test_parse_runinfo_quirks():
-    from organise_sra.parse import parse_runinfo
+    from organise_sra.ncbi.parse import parse_runinfo
     rows = parse_runinfo((FIX / "runinfo.csv").read_text(encoding="utf-8"))
     assert [r["Run"] for r in rows] == ["SRR1", "SRR2", "SRR3"]
     assert "Run" in rows[0]                                  # BOM stripped from first header
 
 
 def test_identity_env_overrides_config(tmp_path, monkeypatch):
-    from organise_sra.eutils import load_identity
+    from organise_sra.ncbi.eutils import load_identity
     cfg = tmp_path / "ncbi.json"
     cfg.write_text('{"email": "a@x", "api_key": "K1"}')
     monkeypatch.delenv("NCBI_EMAIL", raising=False)
@@ -32,7 +32,7 @@ def test_identity_env_overrides_config(tmp_path, monkeypatch):
 
 
 def test_resolve_taxid_ambiguous():
-    from organise_sra.eutils import EutilsError, resolve_taxid
+    from organise_sra.ncbi.eutils import EutilsError, resolve_taxid
     eu, _ = fake_eutils([("esearch", esearch_json(2, ["111", "222"])),
                          ("efetch", "<TaxaSet><Taxon><TaxId>111</TaxId><ScientificName>X</ScientificName>"
                                     "<Lineage>A; B</Lineage></Taxon><Taxon><TaxId>222</TaxId>"
@@ -43,14 +43,14 @@ def test_resolve_taxid_ambiguous():
 
 
 def test_resolve_taxid_numeric_passthrough():
-    from organise_sra.eutils import resolve_taxid
+    from organise_sra.ncbi.eutils import resolve_taxid
     eu, t = fake_eutils([])
     assert resolve_taxid(eu, "46593") == "46593"
     assert t.urls == []
 
 
 def test_error_body_retried_then_fails():
-    from organise_sra.eutils import EutilsError
+    from organise_sra.ncbi.eutils import EutilsError
     eu, t = fake_eutils([("esearch", "<!DOCTYPE html><html>busy</html>")])
     with pytest.raises(EutilsError):
         eu.esearch("sra", "x")
@@ -58,7 +58,7 @@ def test_error_body_retried_then_fails():
 
 
 def test_xml_error_body_is_failure():
-    from organise_sra.eutils import EutilsError
+    from organise_sra.ncbi.eutils import EutilsError
     eu, t = fake_eutils([("efetch", "<eFetchResult><ERROR>Empty result</ERROR></eFetchResult>")])
     with pytest.raises(EutilsError):
         eu.efetch_ids("sra", ["1"])
@@ -163,7 +163,7 @@ def test_truncated_runinfo_page_is_retried():
 
 
 def test_runs_mode_batches_in_parallel(project, tmp_path):
-    from organise_sra.runinfo import ACC_BATCH
+    from organise_sra.steps.runinfo import ACC_BATCH
     lst = tmp_path / "runs.txt"
     lst.write_text("".join(f"SRR{i}\n" for i in range(1, ACC_BATCH * 2 + 2)))
     rc, t = run01([TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])

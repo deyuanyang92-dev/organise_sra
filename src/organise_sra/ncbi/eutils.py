@@ -17,8 +17,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import runlog
-from .parse import xml_root
+from .. import runlog
+from ..ncbi.parse import xml_root
 
 BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
 

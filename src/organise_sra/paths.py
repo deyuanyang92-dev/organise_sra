@@ -1,11 +1,15 @@
 """各步骤共用: 命令行公共参数、输出目录、日期、NCBI 身份、终端摘要."""
 import datetime
+import os
 from pathlib import Path
 
 from . import runlog
-from .eutils import load_identity
+from .ncbi.eutils import load_identity
 
-TODAY = datetime.date.today().isoformat()
+
+def today():
+    """今天的日期 (YYYY-MM-DD); 环境变量 ORGANISE_SRA_TODAY 可固定它 (测试用)."""
+    return os.environ.get("ORGANISE_SRA_TODAY") or datetime.date.today().isoformat()
 
 
 def add_common(p):

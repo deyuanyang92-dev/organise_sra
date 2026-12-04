@@ -16,10 +16,11 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from . import runlog
-from .classify import id_level
-from .paths import add_common, data_dir, summary
-from .tsv import read_tsv, write_tsv
+from .. import runlog
+from ..classify import id_level
+from ..exceptions import DataError
+from ..io.tsv import read_tsv, write_tsv
+from ..paths import add_common, data_dir, summary
 
 URL = "https://www.marinespecies.org/rest/AphiaRecordsByName"
 COLS = ["TaxID", "query_name", "query_level", "AphiaID", "worms_status", "worms_valid_name", "worms_valid_AphiaID",
@@ -40,7 +41,7 @@ def http_get(url, tries=3):
         except (urllib.error.URLError, OSError) as e:
             err = e
         time.sleep(2 * (i + 1))
-    raise SystemExit(f"WoRMS 请求失败: {err}")
+    raise DataError(f"WoRMS 请求失败: {err}")
 
 
 def match_names(names, marine_only=False, fetch=http_get, sleep=time.sleep):

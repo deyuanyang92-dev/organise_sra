@@ -4,14 +4,14 @@ XML = (FIX / "taxonomy.xml").read_text(encoding="utf-8")
 
 
 def test_norm_taxid():
-    from organise_sra.parse import norm_taxid
+    from organise_sra.ncbi.parse import norm_taxid
     assert norm_taxid("46593.0") == "46593"
     assert norm_taxid(" 46593 ") == "46593"
     assert norm_taxid("") == "" and norm_taxid("nan") == ""
 
 
 def test_parse_taxonomy_ranks():
-    from organise_sra.parse import parse_taxonomy_xml
+    from organise_sra.ncbi.parse import parse_taxonomy_xml
     rows = {r["TaxID"]: r for r in parse_taxonomy_xml(XML)}
     sp = rows["3682672"]
     assert (sp["rank_derived"], sp["phylum"], sp["class"], sp["order"], sp["family"], sp["genus"], sp["species"]) == \
@@ -21,7 +21,7 @@ def test_parse_taxonomy_ranks():
 
 
 def test_merged_taxid_maps_back():
-    from organise_sra.parse import parse_taxonomy_xml
+    from organise_sra.ncbi.parse import parse_taxonomy_xml
     xml = XML.replace("<TaxId>46594</TaxId>", "<TaxId>46594</TaxId><AkaTaxIds><TaxId>999999</TaxId></AkaTaxIds>", 1)
     rows = {r["TaxID"]: r for r in parse_taxonomy_xml(xml)}
     assert rows["999999"]["genus"] == "Harmothoe"
@@ -54,7 +54,7 @@ def test_step03_cache_skips_network(project):
 
 
 def test_parallel_order_and_rate_limit():
-    from organise_sra.eutils import Eutils
+    from organise_sra.ncbi.eutils import Eutils
     waits = []
     eu = Eutils(transport=lambda u, d=None: u, sleep=waits.append, workers=3)
     out = eu.map_parallel(lambda i: eu.get("x", {"i": i}), range(9))

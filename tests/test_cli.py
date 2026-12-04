@@ -1,7 +1,7 @@
-import pytest
 from conftest import FIX, TAXON
 
-from organise_sra import cli
+from organise_sra.cli import main as cli
+from organise_sra.exceptions import UsageError
 
 
 def test_all_runs_five_steps_offline(project, monkeypatch):
@@ -32,9 +32,9 @@ def test_outdir_option(tmp_path):
     assert (out / "runinfo.tsv").exists() and (out / "manifest.json").exists()
 
 
-def test_unknown_command():
-    with pytest.raises(SystemExit, match="未知命令"):
-        cli.main(["nope", TAXON])
+def test_unknown_command(capsys):
+    assert cli.main(["nope", TAXON]) == UsageError.exit_code
+    assert "未知命令" in capsys.readouterr().err
 
 
 def test_help_and_version(capsys):

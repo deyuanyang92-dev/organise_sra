@@ -7,7 +7,7 @@ ESEARCH = json.dumps({"esearchresult": {"count": "1", "webenv": "W", "querykey":
 
 
 def test_parse_sra_package():
-    from organise_sra.parse import parse_sra_packages
+    from organise_sra.ncbi.parse import parse_sra_packages
     rows = parse_sra_packages(XML)
     assert len(rows) == 1
     r = rows[0]
@@ -21,7 +21,7 @@ def test_parse_sra_package():
 
 
 def test_attribute_without_value_skipped_and_clash_prefixed():
-    from organise_sra.parse import parse_sra_packages
+    from organise_sra.ncbi.parse import parse_sra_packages
     extra = ("<SAMPLE_ATTRIBUTE><TAG>empty_tag</TAG></SAMPLE_ATTRIBUTE>"
              "<SAMPLE_ATTRIBUTE><TAG>study_title</TAG><VALUE>from sample</VALUE></SAMPLE_ATTRIBUTE>")
     r = parse_sra_packages(XML.replace("<SAMPLE_ATTRIBUTES>", "<SAMPLE_ATTRIBUTES>" + extra))[0]
@@ -64,8 +64,8 @@ def test_step02_taxon_mode_reuses_term(project):
 def test_xml_entity_declaration_rejected():
     import pytest
 
-    from organise_sra.eutils import EutilsError
-    from organise_sra.parse import parse_sra_packages
+    from organise_sra.ncbi.eutils import EutilsError
+    from organise_sra.ncbi.parse import parse_sra_packages
     bomb = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]><x>&b;</x>'
     with pytest.raises(ValueError):
         parse_sra_packages(bomb)
@@ -78,7 +78,7 @@ def test_xml_entity_declaration_rejected():
 def test_bioproject_and_sample_description_from_xml():
     """benchmark 2026-10-27: RunInfo 对 51 个 DRR 的 BioProject 为空, XML 的 STUDY 里有 (同 kingfisher);
     SAMPLE/DESCRIPTION 不是属性, 之前漏取 (5 个 run)."""
-    from organise_sra.parse import parse_sra_packages
+    from organise_sra.ncbi.parse import parse_sra_packages
     xml = XML.replace("<SAMPLE_NAME>", "<DESCRIPTION>RNA pool of multiple samples</DESCRIPTION><SAMPLE_NAME>")
     r = parse_sra_packages(xml)[0]
     assert r["bioproject"] == "PRJNA1416810"
@@ -89,7 +89,7 @@ def test_bioproject_and_sample_description_from_xml():
 
 def test_sample_description_attribute_fills_same_column():
     """很多 BioSample 把描述写成属性 sample_description (Polynoidae 16 个 run); 不应拆成 sample_sample_description."""
-    from organise_sra.parse import parse_sra_packages
+    from organise_sra.ncbi.parse import parse_sra_packages
     attr = "<SAMPLE_ATTRIBUTE><TAG>sample_description</TAG><VALUE>from attribute</VALUE></SAMPLE_ATTRIBUTE>"
     r = parse_sra_packages(XML.replace("<SAMPLE_ATTRIBUTES>", "<SAMPLE_ATTRIBUTES>" + attr))[0]
     assert r["sample_description"] == "from attribute" and "sample_sample_description" not in r

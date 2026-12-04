@@ -29,11 +29,11 @@ import re
 import shlex
 from pathlib import Path
 
-from .eutils import Eutils, EutilsError
-from .parse import RANKS, norm_taxid
-from .paths import TODAY, add_common, data_dir, identity, report_dir, summary
-from .tsv import num, read_tsv, write_tsv
-from .xlsx import write_xlsx
+from ..io.tsv import num, read_tsv, write_tsv
+from ..io.xlsx import write_xlsx
+from ..ncbi.eutils import Eutils, EutilsError
+from ..ncbi.parse import RANKS, norm_taxid
+from ..paths import add_common, data_dir, identity, report_dir, summary, today
 
 ROLES = ["HiFi", "PacBio", "ONT", "WGS", "HiC", "RNA", "IsoSeq"]
 LONG = ("HiFi", "PacBio", "ONT")
@@ -165,7 +165,7 @@ def main(argv, eutils=None):
     a, _ = p.parse_known_args(argv)
     d = data_dir(a)
     if a.refresh or not (d / "table.tsv").exists():
-        from . import annotate, runinfo, table, taxonomy
+        from ..steps import annotate, runinfo, table, taxonomy
         for name, mod in (("runinfo", runinfo), ("annotate", annotate), ("taxonomy", taxonomy), ("table", table)):
             rc = mod.main(argv, eutils=eutils) if name != "table" else mod.main(argv)
             if rc and name in ("runinfo", "table"):
@@ -280,7 +280,7 @@ def main(argv, eutils=None):
              ["tier B", "长读长达标"], ["tier C", f"二代 WGS ≥{a.short_x:g}x (无大小时 ≥{a.short_gb:g} Gb)"],
              ["tier D", "数据不足"], ["基因组大小", "--genome-sizes > --genome-size > NCBI 已有组装 total_length"],
              ["role", "见 organise-sra genome -h"], ["下载", f"organise-sra download {a.taxon} --runs <run_list>"]]
-    xl = write_xlsx(report_dir(a) / f"{a.taxon}_genome_{TODAY}.xlsx",
+    xl = write_xlsx(report_dir(a) / f"{a.taxon}_genome_{today()}.xlsx",
                     {"Species": (sp_cols, sp_rows), "Runs": (run_cols, g_rows), "Assemblies": (asm_cols, asms),
                      "Rules": (["item", "rule"], rules)})
     cnt = {t: sum(r["tier"] == t for r in sp_rows) for t in "ABCD"}

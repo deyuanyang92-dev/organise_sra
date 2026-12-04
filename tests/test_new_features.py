@@ -7,9 +7,10 @@ from test_classify import R, run
 from test_table import setup
 from xlsx_read import Book
 
-from organise_sra import cli, worms
 from organise_sra.classify import classify_runs, id_level
-from organise_sra.dist import dist_rows
+from organise_sra.cli import main as cli
+from organise_sra.reports import worms
+from organise_sra.reports.dist import dist_rows
 
 
 def test_wga_same_thresholds_as_wgs():

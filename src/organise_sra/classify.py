@@ -4,7 +4,7 @@ import math
 import re
 from pathlib import Path
 
-from .tsv import num
+from .io.tsv import num
 
 HERE = Path(__file__).resolve().parent
 CATEGORY_ORDER = ["shallow_WGS", "deep_WGS", "long_read_WGS", "low_data_WGS", "RNA-Seq", "long_read_RNA", "Hi-C",

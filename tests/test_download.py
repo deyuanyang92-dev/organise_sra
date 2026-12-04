@@ -5,7 +5,9 @@ import stat
 import pytest
 from conftest import TAXON
 
-from organise_sra import download, tools
+from organise_sra.exceptions import UsageError
+from organise_sra.fetch import download
+from organise_sra.fetch import kingfisher as tools
 
 # 假 kingfisher: 按 -r 写成对 fastq.gz; run 名含 FAIL 时退出 1; 记录每次调用的参数
 FAKE = """#!/usr/bin/env python3
@@ -153,7 +155,7 @@ def test_conda_env_and_auto_methods(tmp_path, monkeypatch):
     info = tools.check(kf, probe=False)
     assert tools.auto_methods(info) == ["aws-http", "prefetch", "ena-ftp"]
     assert info["_env"]["CONDA_PREFIX"] == str(base / "envs" / "kf")
-    with pytest.raises(SystemExit, match="找不到 conda 环境"):
+    with pytest.raises(UsageError, match="找不到 conda 环境"):
         tools.find_kingfisher(conda_env="nope")
 
 
@@ -228,7 +230,7 @@ def test_project_without_runs_fails_before_download(project, tmp_path, monkeypat
 
 
 def test_project_query_error_fails(project, tmp_path, monkeypatch, capsys):
-    from organise_sra.eutils import EutilsError
+    from organise_sra.ncbi.eutils import EutilsError
 
     def boom(eu, accs):
         raise EutilsError("HTTP 500")
@@ -241,13 +243,13 @@ def test_bioproject_runs_filters_by_project(monkeypatch):
     rows = [{"Run": "SRR1", "BioProject": "PRJEB1", "SRAStudy": "ERP1"},
             {"Run": "SRR2", "BioProject": "PRJEB2", "SRAStudy": "ERP2"},
             {"Run": "SRR1", "BioProject": "PRJEB1", "SRAStudy": "ERP1"}]
-    import organise_sra.runinfo as ri
+    import organise_sra.steps.runinfo as ri
     monkeypatch.setattr(ri, "fetch", lambda eu, acc: (3, rows))
     assert download.bioproject_runs(None, ["PRJEB1", "ERP2"]) == {"PRJEB1": ["SRR1"], "ERP2": ["SRR2"]}
 
 
 def test_bioproject_runs_falls_back_to_ena(monkeypatch, capsys):
-    import organise_sra.runinfo as ri
+    import organise_sra.steps.runinfo as ri
     monkeypatch.setattr(ri, "fetch", lambda eu, acc: (0, []))           # NCBI 命中 0 条
     monkeypatch.setattr(download, "ena_runs", lambda acc: ["ERR1", "ERR2", "ERR1"])
     assert download.bioproject_runs(None, ["PRJEB53560"]) == {"PRJEB53560": ["ERR1", "ERR2"]}

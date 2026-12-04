@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 from conftest import TAXON, fake_eutils
 
-from organise_sra import genome
-from organise_sra.tsv import read_tsv, write_tsv
+from organise_sra.io.tsv import read_tsv, write_tsv
+from organise_sra.reports import genome
 
 
 def run(**kw):

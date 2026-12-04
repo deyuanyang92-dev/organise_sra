@@ -11,11 +11,11 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from .classify import add_id_level, classify_runs, load_rules, ordered_categories, summarize_samples, summarize_species
-from .parse import norm_taxid
-from .paths import TODAY, add_common, data_dir, report_dir, summary
-from .tsv import read_tsv, write_tsv
-from .xlsx import write_xlsx
+from ..classify import add_id_level, classify_runs, load_rules, ordered_categories, summarize_samples, summarize_species
+from ..io.tsv import read_tsv, write_tsv
+from ..io.xlsx import write_xlsx
+from ..ncbi.parse import norm_taxid
+from ..paths import add_common, data_dir, report_dir, summary, today
 
 CAT_SHEETS = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "Hi-C"]
 QC_CATS = ["WGS_metagenomic", "low_data_WGS"]
@@ -145,13 +145,13 @@ def main(argv):
     sheets["QC"] = qc_table(cols, t, d, manifest, rules)
     q = [("taxon", a.taxon)] + [(k, manifest.get(k, "")) for k in ("mode", "taxid", "term", "date", "esearch_count",
                                                                      "experiments")]
-    q += [("runs", len(t)), ("rules", json.dumps(rules, ensure_ascii=False)), ("table_date", TODAY)]
+    q += [("runs", len(t)), ("rules", json.dumps(rules, ensure_ascii=False)), ("table_date", today())]
     sheets["Query"] = (["key", "value"], [[k, "" if v is None else str(v)] for k, v in q])
     for name, (c, _r) in sheets.items():                 # keep empty sheets present with headers
         if not c:
             sheets[name] = (["(empty)"], [])
-    path = write_xlsx(report_dir(a) / f"{a.taxon}_SRA_{TODAY}.xlsx", sheets)
-    stamp.write_text(json.dumps({"sha1": fp, "xlsx": str(path), "date": TODAY}), encoding="utf-8")
+    path = write_xlsx(report_dir(a) / f"{a.taxon}_SRA_{today()}.xlsx", sheets)
+    stamp.write_text(json.dumps({"sha1": fp, "xlsx": str(path), "date": today()}), encoding="utf-8")
 
     counts = Counter(r["category_derived"] for r in t)
     top = ", ".join(f"{c} {counts[c]}" for c in ordered_categories(counts)[:6])

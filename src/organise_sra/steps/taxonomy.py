@@ -10,10 +10,10 @@ import datetime
 import os
 from pathlib import Path
 
-from .eutils import Eutils, EutilsError
-from .parse import RANKS, norm_taxid, parse_taxonomy_xml
-from .paths import add_common, data_dir, identity, summary
-from .tsv import read_tsv, write_tsv
+from ..io.tsv import read_tsv, write_tsv
+from ..ncbi.eutils import Eutils, EutilsError
+from ..ncbi.parse import RANKS, norm_taxid, parse_taxonomy_xml
+from ..paths import add_common, data_dir, identity, summary
 
 BATCH = 100        # 100 个 TaxID ≈ 0.8 KB, 直连不超 eutils.DIRECT_MAX (200 个会被转去代理, 慢 3–4 s)
 CACHE_DAYS = 90

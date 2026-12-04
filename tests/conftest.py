@@ -12,8 +12,8 @@ sys.path.insert(0, str(HERE.parent / "src"))       # 未安装时也能跑测试
 TAXON = "_test_sra"
 
 
-STEP = {"01_runinfo": "runinfo", "02_annotate": "annotate", "03_taxonomy": "taxonomy",
-        "04_table": "table", "05_select": "selection"}
+STEP = {"01_runinfo": "steps.runinfo", "02_annotate": "steps.annotate", "03_taxonomy": "steps.taxonomy",
+        "04_table": "steps.table", "05_select": "steps.select"}
 
 
 def load_step(name):
@@ -39,12 +39,12 @@ class FakeTransport:
 
 
 def fake_eutils(rules):
-    from organise_sra.eutils import Eutils
+    from organise_sra.ncbi.eutils import Eutils
     t = FakeTransport(rules)
     return Eutils(transport=t, sleep=lambda s: None), t
 
 
-import organise_sra.tools as _tools  # noqa: E402
+import organise_sra.fetch.kingfisher as _tools  # noqa: E402
 
 REAL_PROBE_ASCP = _tools.probe_ascp
 

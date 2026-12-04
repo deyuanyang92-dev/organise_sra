@@ -26,10 +26,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .paths import add_common, data_dir, identity, summary
-from .runinfo import ACC, read_runs
-from .tools import auto_methods, check, find_kingfisher, report
-from .tsv import write_tsv
+from ..fetch.kingfisher import auto_methods, check, find_kingfisher, report
+from ..io.tsv import write_tsv
+from ..paths import add_common, data_dir, identity, summary
+from ..steps.runinfo import ACC, read_runs
 
 # 不给 -m 时自动: 检查各方法所需程序 (tools.py), 按 ena-ascp > aws-http > prefetch > ena-ftp 取可用的;
 # ena-ascp 只在 ascp + 可用密钥 + EBI 33001 可达时加入. 2026-10-28 本机实测 (SRR12118866, 经 http 代理):
@@ -110,7 +110,7 @@ def ena_runs(acc, opener=None):
 
 def bioproject_runs(eu, accs):
     """-> {项目号: [run, ...]}. 先查 NCBI SRA (只收 BioProject 或 SRAStudy 列恰为该号的 run); 没有时用 ENA 兜底."""
-    from .runinfo import fetch
+    from ..steps.runinfo import fetch
     out = {}
     for acc in accs:
         _, rows = fetch(eu, acc)
@@ -274,7 +274,7 @@ def main(argv):
     projects = list(dict.fromkeys(x for x in bad if PROJ.match(x)))
     bad = [x for x in dict.fromkeys(bad) if not PROJ.match(x)]
     if projects:
-        from .eutils import Eutils, EutilsError
+        from ..ncbi.eutils import Eutils, EutilsError
         try:
             by_proj = bioproject_runs(Eutils(*identity(a)), projects)
         except (EutilsError, OSError) as e:
