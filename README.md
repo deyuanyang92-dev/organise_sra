@@ -113,7 +113,7 @@ organise-sra download --name Polynoidae                      # lists/run_list_de
 organise-sra download --name Polynoidae --tag rna -j 4       # 下 select --tag rna 的清单, 同时 4 个 run
 organise-sra download --runs sra_list.txt                    # SRR/ERR/DRR 与 PRJ*/SRP/ERP/DRP 可混写, 项目号自动展开
 organise-sra download -r SRR12118866 ERR1739691              # 直接给 run 号
-organise-sra download -p PRJNA621514                         # 整个 BioProject
+organise-sra download -p PRJNA621514                         # 整个 BioProject: 全部 run, 无类型/大小过滤; 完整 RunInfo 存 runinfo_expanded.tsv; 总量 > --confirm-gb 须终端确认
 organise-sra download --runs sra_list.txt --check-only       # 只检查哪些已下好
 organise-sra download --runs list.txt --dry-run              # 只打印 kingfisher 命令
 organise-sra download --runs list.txt --conda-env kingfisher       # 指定 kingfisher 所在 conda 环境 (自动激活)

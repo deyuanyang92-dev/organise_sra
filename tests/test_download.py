@@ -201,8 +201,12 @@ def test_probe_ascp_needs_real_file_and_caches(tmp_path, monkeypatch):
     assert probe(str(good), "k", refresh=True) is True
 
 
-def _fake_projects(monkeypatch, mapping):
-    monkeypatch.setattr(download, "bioproject_runs", lambda eu, accs, *_, **kw: {a: mapping.get(a, []) for a in accs})
+def _fake_projects(monkeypatch, mapping, size_mb="10"):
+    def fake(eu, accs, *_, **kw):
+        by = {a: mapping.get(a, []) for a in accs}
+        rows = [{"Run": r, "input_bioproject": a, "size_MB": size_mb} for a in accs for r in by[a]]
+        return rows, by
+    monkeypatch.setattr(download, "bioproject_runs", fake)
 
 
 def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
@@ -219,6 +223,20 @@ def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "PRJEB1 -> 2 run" in out
     assert not (project / "calls.txt").exists()                             # dry-run 不下载
+
+
+def test_project_expansion_saves_full_runinfo_and_confirms_big(project, tmp_path, monkeypatch, capsys):
+    from organise_sra.exceptions import NotConfirmed
+    project = Path.cwd()
+    kf = fake_kf(tmp_path)
+    _fake_projects(monkeypatch, {"PRJEB1": ["SRR5", "SRR1"]}, size_mb="400000")      # 2 x 390 GiB
+    argv = ["--name", TAXON, "-p", "PRJEB1", "--kingfisher-bin", kf, "--no-check"]
+    with pytest.raises(NotConfirmed, match="调高 --confirm-gb"):                       # 超 --confirm-gb, 非终端, 即使 --yes
+        download.main(argv + ["--yes"])
+    assert download.main(argv + ["--dry-run"]) == 0                                    # dry-run 不确认
+    lines = (project / "runinfo_expanded.tsv").read_text().splitlines()
+    assert lines[0].split("\t")[:2] == ["input_bioproject", "Run"] and len(lines) == 3
+    assert download.main(argv + ["--confirm-gb", "1000"]) == 0                         # 阈值调高则直接下
 
 
 def test_project_only_via_dash_p_and_dash_r(project, tmp_path, monkeypatch):

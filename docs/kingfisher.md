@@ -76,7 +76,7 @@ organise-sra select --name Polynoidae --type RNA-Seq --tag rna && organise-sra d
 # B. 已有 run 列表 / 单个 run / BioProject (输入源参数: --runs / -r / -p / --runinfo-file)
 organise-sra download --runs sra_list.txt -o /data/my_reads      # 一行一个 SRR/ERR/DRR
 organise-sra download -r SRR12118866 ERR1739691
-organise-sra download -p PRJNA621514 SRP260223                   # 先经 NCBI 查出全部 run
+organise-sra download -p PRJNA621514 SRP260223                   # 先经 NCBI 查出全部 run (不筛选; 完整 RunInfo 写入 runinfo_expanded.tsv; 总量 > --confirm-gb 须终端确认, --yes 也不免)
 
 # C. 常用选项
   -j 4                    同时下载 4 个 run (默认 4)

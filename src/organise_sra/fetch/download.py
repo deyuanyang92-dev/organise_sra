@@ -5,7 +5,8 @@
   organise-sra download --name Polynoidae --tag rna               # 下载 lists/run_list_rna.txt
   organise-sra download --runs sra_list.txt        # SRR/ERR/DRR 列表文件 (一行一个)
   organise-sra download -r SRR12118866 ERR1739691
-  organise-sra download -p PRJNA621514            # BioProject/SRP -> 先查出全部 run, 再逐个下载
+  organise-sra download -p PRJNA621514            # BioProject/SRP -> 先查出全部 run (不筛类型/大小), 再逐个下载;
+                                                  # 完整 RunInfo 存 <outdir>/runinfo_expanded.tsv; 总量 > --confirm-gb 须在终端确认
   organise-sra download --runs list.txt --check-only   # 只检查本地已下载情况, 不下载
   organise-sra download --runs list.txt --dry-run      # 只打印 kingfisher 命令
   organise-sra download -p PRJEB64071 --long-read both --max-gb 20 [--yes] [--dry-run]   # 每个项目限量选长读长 run
@@ -37,7 +38,7 @@ from ..exceptions import DataError, NotConfirmed, UsageError
 from ..fetch import longread
 from ..fetch.kingfisher import auto_methods, check, find_kingfisher, report
 from ..io.intable import PROJ
-from ..io.tsv import write_list, write_tsv
+from ..io.tsv import columns, num, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import parse_runinfo
 from ..paths import add_common, data_dir, identity, summary
@@ -100,9 +101,10 @@ def read_exclude(path):
 
 
 def bioproject_runs(eu, accs, max_runs=source.DEFAULT_MAX_RUNS):
-    """-> {项目号: [run, ...]}: NCBI SRA 先查, 0 条再用 ENA 兜底 (见 source.expand_projects)."""
-    _, by, _ = source.expand_projects(eu, accs, max_runs)
-    return by
+    """-> (RunInfo 行 [带 input_bioproject], {项目号: [run, ...]}): NCBI SRA 先查, 0 条再用 ENA 兜底.
+    不按类型/大小/策略过滤; 唯一的上限是 --max-runs (超限报错, 不静默截断)."""
+    rows, by, _ = source.expand_projects(eu, accs, max_runs)
+    return rows, by
 
 
 def build_cmd(kf, run, a, fq, force):
@@ -322,8 +324,10 @@ def confirm_long_read(a, total_mib):
         return
     tty = sys.stdin is not None and sys.stdin.isatty()
     if not tty:
-        raise NotConfirmed(f"计划下载 {total_mib / 1024:.1f} GiB, 需要确认: 非终端运行请加 --yes"
-                           + (f" (总量超过 --confirm-gb {a.confirm_gb:g}, 须在终端确认)" if big else ""))
+        if big:
+            raise NotConfirmed(f"计划下载 {total_mib / 1024:.1f} GiB, 超过 --confirm-gb {a.confirm_gb:g}: --yes 不能放行; "
+                               f"请在终端确认, 或显式调高 --confirm-gb (如 --confirm-gb {int(total_mib / 1024) + 1})")
+        raise NotConfirmed(f"计划下载 {total_mib / 1024:.1f} GiB, 需要确认: 非终端运行请加 --yes")
     if input(f"下载 {total_mib / 1024:.1f} GiB? [y/N] ").strip().lower() not in ("y", "yes"):
         raise NotConfirmed("未确认, 未下载")
 
@@ -424,9 +428,10 @@ def run(a, eutils=None):
         if got.invalid:
             raise UsageError(f"{path} 有非法条目: " + " ".join(got.invalid[:10]))
         runs, projects, srcs = got.runs, got.projects, [str(path)]
+    proj_rows = []
     if projects:
         try:
-            by_proj = bioproject_runs(eutils or Eutils(*identity(a)), projects, a.max_runs)
+            proj_rows, by_proj = bioproject_runs(eutils or Eutils(*identity(a)), projects, a.max_runs)
         except (EutilsError, OSError) as e:
             print(f"[06_download] 查询项目 {' '.join(projects)} 失败: {e}")
             return 1
@@ -439,10 +444,18 @@ def run(a, eutils=None):
         print("[06_download] 项目展开: " + "; ".join(f"{x} -> {len(by_proj[x])} run" for x in projects))
     src_desc = " + ".join(srcs) + (f" (含项目 {' '.join(projects)})" if projects else "")
     runs = list(dict.fromkeys(runs))
-    if projects:
-        layout.out(d, "run_list_expanded.txt").write_text("".join(x + "\n" for x in runs))
     excl = read_exclude(a.exclude)
     todo = [r for r in runs if r not in excl]
+    if projects:
+        layout.out(d, "run_list_expanded.txt").write_text("".join(x + "\n" for x in runs))
+        if proj_rows:   # 项目展开拿到的完整 RunInfo (含 BioSample/SampleName/ScientificName/Library*/Platform/bases/size_MB) 一并落盘
+            write_tsv(d / "runinfo_expanded.tsv", columns(proj_rows, first=("input_bioproject", "Run")), proj_rows)
+        if not (a.check_only or a.dry_run):
+            wanted = set(todo)
+            mib = sum(int(num(r.get("size_MB"))) for r in proj_rows if r["Run"] in wanted)
+            print(f"[06_download] 项目展开的待下载 run 共 {mib / 1024:.1f} GiB (RunInfo size_MB)")
+            if mib / 1024 > a.confirm_gb:
+                confirm_long_read(a, mib)
 
     kf, env = None, None
 

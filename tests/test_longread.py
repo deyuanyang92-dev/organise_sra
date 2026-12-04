@@ -374,7 +374,7 @@ def test_plain_download_unchanged(tmp_path, monkeypatch):
 
     from organise_sra.fetch import download
     kf = fake_kf(tmp_path)
-    monkeypatch.setattr(download, "bioproject_runs", lambda eu, accs, *_, **kw: {a: ["SRR5", "SRR1"] for a in accs})
+    monkeypatch.setattr(download, "bioproject_runs", lambda eu, accs, *_, **kw: ([], {a: ["SRR5", "SRR1"] for a in accs}))
     monkeypatch.setattr(download, "Eutils", lambda *a, **k: None)
     out = tmp_path / "o"
     assert _cli("download", "-p", "PRJEB1", "-o", str(out), "--kingfisher-bin", kf, "--no-check") == 0
