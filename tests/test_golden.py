@@ -16,7 +16,7 @@ from organise_sra.cli import main as cli  # noqa: E402
 from organise_sra.steps import annotate, taxonomy  # noqa: E402
 
 GOLD = FIX / "golden"
-DROP = compare.DROP + ["rna_type_derived", "rna_type_rule_derived"]    # 0.7.0 之后新增的派生列
+DROP = compare.DROP + ["rna_type_derived", "rna_type_rule_derived", "long_type_derived", "long_type_rule_derived"]    # 0.7.0 之后新增的派生列
 # 基线文件名 -> 新输出里的相对路径 (输出目录分层, design v2 6)
 LAYOUT = {
     "_test_sra_SRA_2026-01-01.xlsx": "reports/_test_sra_SRA_2026-01-01.xlsx",
@@ -62,6 +62,11 @@ def test_inventory_matches_v060(tmp_path, monkeypatch):
     assert rc == 0
     diffs = compare.compare(out, LAYOUT, drop_cols=DROP)
     sra = "_test_sra_SRA_2026-01-01.xlsx"
-    assert [d for d in diffs if not d.startswith(sra)] == []
+    dist = "_test_sra_dist_2026-01-01.xlsx"
+    assert [d for d in diffs if not d.startswith((sra, dist))] == []
+    # dist 新增 Summary 页 (0.7.1); Long / Matrix 两页必须与基线一致
+    a, b = Book(compare.BASE / dist), Book(out / LAYOUT[dist])
+    assert b.sheetnames == ["Summary"] + a.sheetnames
+    assert [s for s in a.sheetnames if a.values(s) != b.values(s)] == []
     assert _xlsx_diffs(compare.BASE / sra, out / LAYOUT[sra]) == []
     assert len(list(compare.BASE.iterdir())) == 21

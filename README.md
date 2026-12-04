@@ -172,7 +172,7 @@ organise-sra download --runs projects.xlsx --column bioproject --long-read ont  
 ```bash
 organise-sra brief --name Opheliidae                         # brief.tsv: family genus species data_type accession (一行一个 run; inventory 已自动生成)
 organise-sra brief --name Opheliidae --type shallow_WGS,deep_WGS --add BioProject,Platform,geo_loc_name   # 追加列取自 table.tsv
-organise-sra dist --name Opheliidae                          # dist.tsv + reports/ 下 Excel (Long/Matrix): 科×属×种×数据类型
+organise-sra dist --name Opheliidae                          # dist.tsv + dist_summary.tsv + reports/ 下 Excel (Summary 属级汇总/Long/Matrix): 科×属×种×数据类型 (长读长拆 HiFi/CLR/ONT, 长读长转录组 long_RNA)
 organise-sra worms --name Opheliidae                         # 按学名查 WoRMS (不按 taxid) -> worms.tsv, worms_unmatched.txt
 organise-sra result --name Opheliidae --worms                # 一张交付表: family genus species category_derived Run Gb
 organise-sra clean --name Opheliidae --dry-run               # 删 table.tsv samples.tsv species_summary.tsv state/table.stamp.json
@@ -200,7 +200,7 @@ bash scripts/install_kingfisher.sh      # conda 环境 kingfisher, kingfisher 0.
 
 ```
 Polynoidae_sra/
-  runinfo.tsv annotate.tsv taxonomy.tsv table.tsv samples.tsv species_summary.tsv brief.tsv dist.tsv   # 数据 TSV (根)
+  runinfo.tsv annotate.tsv taxonomy.tsv table.tsv samples.tsv species_summary.tsv brief.tsv dist.tsv dist_summary.tsv   # 数据 TSV (根)
   worms.tsv worms_unmatched.txt              # worms 步骤 (根)
   run.log
   reports/    <name>_SRA_<date>.xlsx  <name>_brief_<date>.xlsx  <name>_dist_<date>.xlsx  (result 的交付表 / genome 的 Excel 由各命令的 --report-dir 决定)

@@ -24,7 +24,10 @@ CASES = [
     ("SRR26151947", row(Model="Sequel II", original_files="filtered_subreads.fasta",
                         experiment_title="PacBio HiFi sequencing"), "CLR", "file:"),
     ("SRR17038928", row(Model="Sequel II", original_files="AG_1.bam", size_MB="2520", bases="10480000000"),
-     "PacBio_unknown", "no signal"),
+     "HiFi", "model=Sequel II"),
+    ("sequel_clr_text", row(Model="Sequel II", experiment_title="CLR continuous long read library"), "CLR", "text"),
+    ("sequel_default_clr", row(Model="Sequel", original_files="AG_1.bam"), "CLR", "model=Sequel"),
+    ("unknown_model", row(Model="Mystery", original_files="AG_1.bam"), "PacBio_unknown", "no signal"),
     ("Onso", row(Model="Onso", Platform="PACBIO_SMRT"), "short_read", "model"),
     ("ERR13385428", row(Model="PromethION", Platform="OXFORD_NANOPORE"), "ONT", "platform"),
     ("SRR27206452", row(Model="MinION", Platform="OXFORD_NANOPORE", LibraryStrategy="OTHER", LibrarySelection="other"),
@@ -50,15 +53,16 @@ def test_long_type_rule_recorded():
     ok = ("file:", "model", "text", "bytes_per_base=", "no signal", "platform", "strategy=")
     for r in rows:
         assert r["long_type_rule_derived"].startswith(ok), r["long_type_rule_derived"]
-    assert rows[3]["long_type_rule_derived"] == "no signal"
-    assert rows[-1]["long_type_derived"] == "CLR" and rows[-1]["long_type_rule_derived"].startswith("bytes_per_base=")
+    assert rows[3]["long_type_rule_derived"] == "model=Sequel II"
+    assert rows[-1]["long_type_derived"] == "CLR" and rows[-1]["long_type_rule_derived"] == "model=Sequel"
 
 
 def test_long_type_text_and_bpb():
     assert classify.long_type(row(Model="Sequel II", experiment_title="HiFi library"))[0] == "HiFi"
     assert classify.long_type(row(Model="Sequel II", library_protocol="Circular Consensus"))[1].startswith("text")
     assert classify.long_type(row(Model="Sequel II", size_MB="3000", bases="10000000000"))[0] == "HiFi"   # 0.314
-    assert classify.long_type(row(Model="Sequel", size_MB="0", bases="10"))[0] == "PacBio_unknown"
+    assert classify.long_type(row(Model="Sequel", size_MB="0", bases="10"))[0] == "CLR"      # 其余 PacBio 一律 CLR
+    assert classify.long_type(row(Model="Sequel II", size_MB="2000", bases="10000000000"))[0] == "HiFi"   # 0.19, 无信号仍 HiFi
     assert classify.long_type(row(Model="PacBio RS II"))[0] == "CLR"
 
 

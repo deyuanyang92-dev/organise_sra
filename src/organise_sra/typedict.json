@@ -229,7 +229,9 @@
    "sequel iie": "HiFi",
    "vega": "HiFi",
    "pacbio rs": "CLR",
-   "pacbio rs ii": "CLR"
+   "pacbio rs ii": "CLR",
+   "sequel ii": "HiFi",
+   "sequel": "CLR"
   },
   "bytes_per_base": [
    {
@@ -245,8 +247,8 @@
   ],
   "order": [
    "file",
-   "model",
    "text",
+   "model",
    "bytes_per_base"
   ]
  },

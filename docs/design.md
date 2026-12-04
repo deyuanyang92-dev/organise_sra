@@ -252,6 +252,7 @@ yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`�
 | 23 | 分类阶元与元数据获取要高效 | 用户 2026-10-28 | ✅ 0.4.0 直连+并行+缓存，Polynoidae 45 s → 12 s |
 | 24 | 一次获取后只检查变化部分，更新要快 | 用户 2026-10-28 | ✅ 0.5.0 增量更新（UID 比对 + MDAT），Annelida 再跑 2.7 分钟 → 7 秒 |
 | 25 | 精简登录号表（科/属/种/数据类型/登录号）与科级分布表 | 用户 2026-12-04 | ✅ 0.6.0 `brief` / `dist` |
+| 26 | dist 属级 Summary 页（样本数块 + Gb 块，含合计行）；长读长按 `long_type_derived` 拆 HiFi/CLR/ONT，长读长转录组记 long_RNA；`table` 新增 `long_type_derived` / `long_type_rule_derived` 列；PacBio 无其他信号时 Sequel II→HiFi、Sequel→CLR，文本/文件名明确写 CLR/subreads 先于型号 | 用户 2026-12-05 | ✅ 分支 feat/dist-summary（未升版） |
 | 26 | WGA 归入 WGS 阈值；mt 可拼性；只到属记录的 id_level | 用户 2026-12-04 | ✅ 0.6.0 `mt_assembly_derived` `id_level_derived` |
 | 27 | 按学名核对 WoRMS；中间文件可清理 | 用户 2026-12-04 | ✅ 0.6.0 `worms` `clean`；按 WoRMS 体系出表、heatmap 移植、改名 ogs 待做 |
 | 28 | 元数据可用本工具或 kingfisher annotate | 用户 2026-10-27 | ✅ `annotate --annotations`（§5；0.6 为 `--kingfisher`） |

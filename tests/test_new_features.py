@@ -72,7 +72,33 @@ def test_dist_groups_by_taxid(project):
     assert {(r["TaxID"], r["data_type"]): (r["n_samples"], r["n_runs"]) for r in rows} == {
         ("11", "shallow_WGS"): (1, 1), ("11", "RNA-Seq"): (1, 1), ("12", "shallow_WGS"): (1, 1)} and c
     wb = Book(next((project / "reports").glob("*_dist_*.xlsx")))
-    assert wb.sheetnames == ["Long", "Matrix"]
+    assert wb.sheetnames == ["Summary", "Long", "Matrix"]
+    summ = wb.values("Summary")
+    assert summ[0][:4] == ["family", "genus", "shallow_WGS", "RNA-Seq"] and summ[-1][0] == "TOTAL"
+    assert all(isinstance(x, (int, float)) for row in summ[1:] for x in row[2:])     # 数值块为纯数字
+
+
+def test_dist_splits_long_reads():
+    from organise_sra.classify import add_long_type
+    from organise_sra.reports.dist import dist_type, summary_table
+    base = {"family": "F", "genus": "G", "TaxID": "1", "LibraryStrategy": "WGS", "LibrarySource": "GENOMIC",
+            "category_derived": "long_read_WGS", "bases": "2000000000"}
+    rows = add_long_type([
+        {**base, "Run": "R1", "sample_key_derived": "S1", "Platform": "PACBIO_SMRT", "Model": "Revio"},
+        {**base, "Run": "R2", "sample_key_derived": "S2", "Platform": "PACBIO_SMRT", "Model": "Sequel II"},
+        {**base, "Run": "R3", "sample_key_derived": "S3", "Platform": "PACBIO_SMRT", "Model": "Sequel",
+         "experiment_title": "subreads"},
+        {**base, "Run": "R4", "sample_key_derived": "S4", "Platform": "OXFORD_NANOPORE", "Model": "MinION"},
+        {**base, "Run": "R5", "sample_key_derived": "S4", "Platform": "OXFORD_NANOPORE", "Model": "MinION",
+         "LibraryStrategy": "RNA-Seq", "LibrarySource": "TRANSCRIPTOMIC", "category_derived": "long_read_RNA"},
+        {**base, "Run": "R6", "sample_key_derived": "S5", "Platform": "ILLUMINA", "category_derived": "shallow_WGS",
+         "Model": "NovaSeq"}])
+    assert [dist_type(r) for r in rows] == ["HiFi", "HiFi", "CLR", "ONT", "long_RNA", "shallow_WGS"]
+    cols, out = summary_table(rows)
+    assert cols[:8] == ["family", "genus", "shallow_WGS", "HiFi", "CLR", "ONT", "long_RNA", "n_samples"]
+    g, tot = out
+    assert (g["HiFi"], g["CLR"], g["ONT"], g["long_RNA"], g["shallow_WGS"]) == (2, 1, 1, 1, 1)
+    assert g["n_samples"] == 5 and g["Gb_HiFi"] == 4.0 and tot["family"] == "TOTAL" and tot["n_samples"] == 5
 
 
 def test_clean_keeps_incremental_inputs(project):

@@ -21,7 +21,8 @@ def test_assign_role():
     assert role(experiment_title="Hi-C library of worm") == "HiC"              # WGS 标注但其实是 Hi-C
     assert role(Platform="PACBIO_SMRT", Model="Revio") == "HiFi"
     assert role(Platform="PACBIO_SMRT", Model="Sequel II", LibraryName="hifiread_library") == "HiFi"
-    assert role(Platform="PACBIO_SMRT", Model="Sequel II") == "PacBio"
+    assert role(Platform="PACBIO_SMRT", Model="Sequel II") == "HiFi"
+    assert role(Platform="PACBIO_SMRT", Model="Sequel") == "PacBio"
     assert role(Platform="OXFORD_NANOPORE", Model="PromethION") == "ONT"
     assert role(LibraryStrategy="RNA-Seq", LibrarySource="TRANSCRIPTOMIC") == "RNA"
     assert role(LibraryStrategy="FL-cDNA", Platform="PACBIO_SMRT") == "IsoSeq"

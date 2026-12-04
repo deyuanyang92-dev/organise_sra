@@ -2,12 +2,15 @@
 
 用法: organise-sra dist --name <项目名>
 输入: table.tsv (04 table)
-输出: dist.tsv (长表, 全部登录号), <项目名>_dist_<date>.xlsx: Long (同 dist.tsv, 登录号超 Excel 单格上限时截断并注明) + Matrix (行=科/属/种, 列=数据类型, 值=样本数).
+输出: dist.tsv (长表, 全部登录号), dist_summary.tsv (属级汇总), <项目名>_dist_<date>.xlsx:
+  Summary (行=科/属 + 合计行, 左块=各数据类型样本数, 右块 Gb_* = 各数据类型数据量, 均为纯数字) +
+  Long (同 dist.tsv, 登录号超 Excel 单格上限时截断并注明) + Matrix (行=科/属/种, 列=数据类型, 值=样本数).
+数据类型 data_type: 长读长按 long_type_derived 拆成 HiFi / CLR / ONT / PacBio_unknown (与 download --type hifi/ont 同一口径),
+长读长转录组记 long_RNA, 其余沿用 category_derived.
 分组键 = TaxID (不同 TaxID 不会被并成一行, 如多个只到属的未定种).
 """
 import math
 
-from ..classify import ordered_categories
 from ..cli.parser import parse_strict
 from ..io.sheets import write_report
 from ..io.tsv import num, read_tsv, write_tsv
@@ -15,14 +18,32 @@ from ..io.xlsx import MAX_CELL
 from ..ncbi.parse import norm_taxid
 from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
 
+LONG_GENOMIC = ("HiFi", "CLR", "ONT", "PacBio_unknown")
+DIST_ORDER = ["shallow_WGS", "deep_WGS", "HiFi", "CLR", "PacBio_unknown", "ONT", "low_data_WGS", "RNA-Seq", "long_RNA", "Hi-C",
+              "RAD-Seq", "AMPLICON", "WGS_metagenomic"]
+NO_GENUS = "(no genus)"
 COLS = ["family", "genus", "species", "id_level_derived", "TaxID", "data_type", "n_samples", "n_runs", "total_Gb",
         "accessions"]
+
+
+def dist_type(r):
+    """一行 run 的分布数据类型: 长读长基因组 -> long_type_derived (HiFi/CLR/ONT/PacBio_unknown), 长读长转录组 -> long_RNA."""
+    lt = r.get("long_type_derived", "")
+    if lt in LONG_GENOMIC:
+        return lt
+    cat = r.get("category_derived", "")
+    return "long_RNA" if cat == "long_read_RNA" else cat
+
+
+def dist_order(cats):
+    cats = list(dict.fromkeys(cats))
+    return [c for c in DIST_ORDER if c in cats] + sorted(c for c in cats if c not in DIST_ORDER)
 
 
 def dist_rows(table):
     g = {}
     for r in table:
-        g.setdefault((norm_taxid(r.get("TaxID")), r.get("category_derived", "")), []).append(r)
+        g.setdefault((norm_taxid(r.get("TaxID")), dist_type(r)), []).append(r)
     out = []
     for (tid, cat), rs in g.items():
         f = rs[0]
@@ -40,13 +61,39 @@ def dist_rows(table):
 
 
 def matrix(rows):
-    cats = ordered_categories(r["data_type"] for r in rows)
+    cats = dist_order(r["data_type"] for r in rows)
     g = {}
     for r in rows:
         k = (r["family"], r["genus"], r["species"], r["id_level_derived"], r["TaxID"])
         g.setdefault(k, {})[r["data_type"]] = r["n_samples"]
     cols = ["family", "genus", "species", "id_level_derived", "TaxID"] + cats
     return cols, [dict(zip(cols, k), **{c: v.get(c, 0) for c in cats}) for k, v in g.items()]
+
+
+def summary_table(table):
+    """属级汇总 -> (cols, rows). 行 = 科/属 (无属的记 (no genus)) + 最后一行合计 (family=TOTAL);
+    列 = family, genus, 各数据类型样本数, n_samples (去重, 同一样本多种类型只算一次), Gb_<类型>, Gb_total. 全为数字."""
+    types = dist_order(dist_type(r) for r in table)
+    g = {}
+    for r in table:
+        k = (r.get("family", ""), r.get("genus", "") or NO_GENUS)
+        g.setdefault(k, []).append(r)
+
+    def block(rs):
+        out, keys = {}, set()
+        for t in types:
+            sub = [r for r in rs if dist_type(r) == t]
+            out[t] = len({r.get("sample_key_derived") or r.get("Run") for r in sub})
+            out["Gb_" + t] = round(math.fsum(num(r.get("bases")) / 1e9 for r in sub), 3)
+            keys |= {r.get("sample_key_derived") or r.get("Run") for r in sub}
+        out["n_samples"] = len(keys)
+        out["Gb_total"] = round(math.fsum(out["Gb_" + t] for t in types), 3)
+        return out
+
+    cols = ["family", "genus"] + types + ["n_samples"] + ["Gb_" + t for t in types] + ["Gb_total"]
+    rows = [{"family": f, "genus": ge, **block(rs)} for (f, ge), rs in sorted(g.items())]
+    rows.append({"family": "TOTAL", "genus": "", **block(table)})
+    return cols, rows
 
 
 def add_arguments(p):
@@ -61,8 +108,11 @@ def main(argv):
 
 def run(a):
     d = data_dir(a)
-    rows = dist_rows(read_tsv(d / "table.tsv")[1])
+    table = read_tsv(d / "table.tsv")[1]
+    rows = dist_rows(table)
     write_tsv(d / "dist.tsv", COLS, rows)
+    s_cols, s_rows = summary_table(table)
+    write_tsv(d / "dist_summary.tsv", s_cols, s_rows)
     cut = 0
     xrows = []
     for r in rows:
@@ -71,8 +121,11 @@ def run(a):
             x["accessions"] = x["accessions"][:MAX_CELL - 40].rsplit(";", 1)[0] + ";...(truncated, see dist.tsv)"
             cut += 1
         xrows.append(x)
-    path = write_report(report_dir(a) / f"{name_of(a)}_dist_{today()}", {"Long": (COLS, xrows), "Matrix": matrix(rows)},
+    path = write_report(report_dir(a) / f"{name_of(a)}_dist_{today()}", {"Summary": (s_cols, s_rows), "Long": (COLS, xrows),
+                                                                    "Matrix": matrix(rows)},
                         a.report_format)[0]
-    summary("dist", [f"{len(rows)} 行 (TaxID × 数据类型), {len({r['TaxID'] for r in rows})} 个 TaxID",
-                     f"-> {path}"] + ([f"{cut} 个登录号单元格超 Excel 上限已截断, 全量见 dist.tsv"] if cut else []))
+    tot = s_rows[-1]
+    top = ", ".join(f"{t} {tot[t]}" for t in s_cols[2:] if not t.startswith("Gb_") and t != "n_samples" and tot[t])
+    summary("dist", [f"{len(rows)} 行 (TaxID × 数据类型), {len({r['TaxID'] for r in rows})} 个 TaxID, 样本 {tot['n_samples']}",
+                     f"样本数 (按类型): {top}", f"-> {path}"] + ([f"{cut} 个登录号单元格超 Excel 上限已截断, 全量见 dist.tsv"] if cut else []))
     return 0

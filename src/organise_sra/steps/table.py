@@ -13,6 +13,7 @@ from pathlib import Path
 from .. import layout, typedict
 from ..classify import (
     add_id_level,
+    add_long_type,
     add_rna_type,
     classify_runs,
     load_rules,
@@ -29,7 +30,8 @@ from ..paths import add_common, add_format, data_dir, name_of, report_dir, summa
 CAT_SHEETS = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "Hi-C"]
 QC_CATS = ["WGS_metagenomic", "low_data_WGS"]
 DERIVED = ["platform_type_derived", "sample_key_derived", "BioProject_derived", "sample_total_Gb_derived", "category_derived",
-           "category_rule_derived", "rna_type_derived", "rna_type_rule_derived", "mt_assembly_derived", "id_level_derived", "id_qualifier_derived"]
+           "category_rule_derived", "rna_type_derived", "rna_type_rule_derived", "long_type_derived", "long_type_rule_derived",
+           "mt_assembly_derived", "id_level_derived", "id_qualifier_derived"]
 
 
 def lines_of(path):
@@ -98,7 +100,8 @@ def qc_table(cols, t, d, manifest, rules):
 
 def fingerprint(d, rules, xlsx_dir, fmt="xlsx", td=None):
     # rna_type_derived 由字典 single_cell 判定, 字典变了必须重算
-    sc = (td or typedict.load())["single_cell"]
+    tdv = td or typedict.load()
+    sc = [tdv["single_cell"], tdv["long_read"]]   # long_type_derived 由字典 long_read 判定, 同样要进指纹
     h = hashlib.sha1(json.dumps([rules, str(xlsx_dir), sc] + ([fmt] if fmt != "xlsx" else []), sort_keys=True).encode())
     # issues 工作表还读取这三份清单和 manifest 的 problems, 也要进指纹
     try:
@@ -152,7 +155,7 @@ def run(a):
 
     if runinfo[1]:
         cols, t = merge(runinfo, annotate, taxonomy)
-        t = add_id_level(add_rna_type(classify_runs(t, rules)))
+        t = add_id_level(add_long_type(add_rna_type(classify_runs(t, rules))))
         cols += [c for c in DERIVED if c not in cols]
     else:
         cols, t = runinfo[0] + ["category_derived", "category_rule_derived"], []

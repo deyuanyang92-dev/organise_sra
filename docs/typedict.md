@@ -30,9 +30,9 @@
 
 1. 门：`LibrarySource` 不在 `sources`、`LibraryStrategy` 不在 `strategies`、`LibrarySelection` 在 `exclude_selections` → `other_strategy`。
 2. `Platform` 在 `ont_platforms` → `ONT`；不在 `pacbio_platforms` → `short_read`；`Model` 含 `short_models` 任一子串（如 Onso）→ `short_read`。
-3. PacBio 按 `order`（默认 `file, model, text, bytes_per_base`）：
+3. PacBio 按 `order`（默认 `file, text, model, bytes_per_base`）：
    - `file`：`original_files`（SRA XML）上 `patterns.file` 的 HiFi / CLR 正则，**只命中一边**才算；
-   - `model`：`Model`（小写）查 `models`（如 revio → HiFi、pacbio rs ii → CLR）；
+   - `model`：`Model`（小写）查 `models`（如 revio / sequel iie / vega / sequel ii → HiFi，pacbio rs / rs ii / sequel → CLR；0.7.1 起 Sequel II 无其他信号一律判 HiFi、Sequel 判 CLR）。文件名与文库文本若明确写 CLR / subreads 则先于 model 判 CLR；
    - `text`：`text_fields` 拼接后查 `patterns.text`，同样只命中一边；
    - `bytes_per_base`：size_MB×2^20/bases，按 `{model, min|max, type}` 条目判（默认 Sequel II ≥ 0.28 → HiFi；Sequel < 0.26 → CLR）。
 4. 都没命中 → `PacBio_unknown`。
