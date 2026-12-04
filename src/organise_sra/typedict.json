@@ -1,0 +1,410 @@
+{
+ "_doc": "类型字典: 见 docs/typedict.md. 用户文件 (--type-dict) 深合并到本文件上, 值为 null 表示删除该键.",
+ "vocab": {
+  "_doc": "NCBI SRA 受控词表 (取自官方提交模板 'Library and Platform Terms'). 只用于识别取值; 模板较旧, 新型号 (如 Revio) 不在其中, 以 long_read.models 为准.",
+  "library_strategy": [
+   "WGA",
+   "WGS",
+   "WXS",
+   "RNA-Seq",
+   "miRNA-Seq",
+   "WCS",
+   "CLONE",
+   "POOLCLONE",
+   "AMPLICON",
+   "CLONEEND",
+   "FINISHING",
+   "ChIP-Seq",
+   "MNase-Seq",
+   "DNase-Hypersensitivity",
+   "Bisulfite-Seq",
+   "Tn-Seq",
+   "EST",
+   "FL-cDNA",
+   "CTS",
+   "MRE-Seq",
+   "MeDIP-Seq",
+   "MBD-Seq",
+   "Synthetic-Long-Read",
+   "ATAC-seq",
+   "ChIA-PET",
+   "FAIRE-seq",
+   "Hi-C",
+   "ncRNA-Seq",
+   "RAD-Seq",
+   "RIP-Seq",
+   "SELEX",
+   "ssRNA-seq",
+   "Targeted-Capture",
+   "Tethered Chromatin Conformation Capture",
+   "OTHER"
+  ],
+  "library_source": [
+   "GENOMIC",
+   "TRANSCRIPTOMIC",
+   "METAGENOMIC",
+   "METATRANSCRIPTOMIC",
+   "SYNTHETIC",
+   "VIRAL RNA",
+   "GENOMIC SINGLE CELL",
+   "TRANSCRIPTOMIC SINGLE CELL",
+   "OTHER"
+  ],
+  "library_selection": [
+   "RANDOM",
+   "PCR",
+   "RANDOM PCR",
+   "RT-PCR",
+   "HMPR",
+   "MF",
+   "CF-S",
+   "CF-M",
+   "CF-H",
+   "CF-T",
+   "MDA",
+   "MSLL",
+   "cDNA",
+   "ChIP",
+   "MNase",
+   "DNAse",
+   "Hybrid Selection",
+   "Reduced Representation",
+   "Restriction Digest",
+   "5-methylcytidine antibody",
+   "MBD2 protein methyl-CpG binding domain",
+   "CAGE",
+   "RACE",
+   "size fractionation",
+   "Padlock probes capture method",
+   "other",
+   "unspecified",
+   "cDNA_oligo_dT",
+   "cDNA_randomPriming",
+   "Inverse rRNA",
+   "Oligo-dT",
+   "PolyA",
+   "repeat fractionation"
+  ],
+  "platforms": {
+   "LS454": [
+    "454 GS",
+    "454 GS 20",
+    "454 GS FLX",
+    "454 GS FLX+",
+    "454 GS FLX Titanium",
+    "454 GS Junior"
+   ],
+   "ILLUMINA": [
+    "HiSeq X Five",
+    "HiSeq X Ten",
+    "Illumina Genome Analyzer",
+    "Illumina Genome Analyzer II",
+    "Illumina Genome Analyzer IIx",
+    "Illumina HiScanSQ",
+    "Illumina HiSeq 1000",
+    "Illumina HiSeq 1500",
+    "Illumina HiSeq 2000",
+    "Illumina HiSeq 2500",
+    "Illumina HiSeq 3000",
+    "Illumina HiSeq 4000",
+    "Illumina iSeq 100",
+    "Illumina NovaSeq 6000",
+    "Illumina MiniSeq",
+    "Illumina MiSeq",
+    "NextSeq 500",
+    "NextSeq 550",
+    "NextSeq 1000",
+    "NextSeq 2000",
+    "Illumina HiSeq X"
+   ],
+   "HELICOS": [
+    "Helicos HeliScope"
+   ],
+   "ABI_SOLID": [
+    "AB 5500 Genetic Analyzer",
+    "AB 5500xl Genetic Analyzer",
+    "AB 5500x-Wl Genetic Analyzer",
+    "AB SOLiD 3 Plus System",
+    "AB SOLiD 4 System",
+    "AB SOLiD 4hq System",
+    "AB SOLiD PI System",
+    "AB SOLiD System",
+    "AB SOLiD System 2.0",
+    "AB SOLiD System 3.0"
+   ],
+   "COMPLETE_GENOMICS": [
+    "Complete Genomics"
+   ],
+   "PACBIO_SMRT": [
+    "PacBio RS",
+    "PacBio RS II",
+    "PacBio Sequel",
+    "PacBio Sequel II"
+   ],
+   "ION_TORRENT": [
+    "Ion Torrent PGM",
+    "Ion Torrent Proton",
+    "Ion Torrent S5 XL",
+    "Ion Torrent S5",
+    "Ion Torrent Genexus"
+   ],
+   "CAPILLARY": [
+    "AB 310 Genetic Analyzer",
+    "AB 3130 Genetic Analyzer",
+    "AB 3130xL Genetic Analyzer",
+    "AB 3500 Genetic Analyzer",
+    "AB 3500xL Genetic Analyzer",
+    "AB 3730 Genetic Analyzer",
+    "AB 3730xL Genetic Analyzer"
+   ],
+   "OXFORD_NANOPORE": [
+    "GridION",
+    "MinION",
+    "PromethION"
+   ],
+   "BGISEQ": [
+    "BGISEQ-500",
+    "DNBSEQ-G400",
+    "DNBSEQ-T7",
+    "DNBSEQ-G50",
+    "MGISEQ-2000RS"
+   ]
+  }
+ },
+ "platforms": {
+  "_doc": "RunInfo 的 Platform 值 (大写) 分类: long=长读长平台, other=非高通量 (如毛细管), 其余为 short.",
+  "long": [
+   "PACBIO_SMRT",
+   "OXFORD_NANOPORE"
+  ],
+  "other": [
+   "CAPILLARY"
+  ]
+ },
+ "metagenomic_sources": [
+  "METAGENOMIC",
+  "METATRANSCRIPTOMIC"
+ ],
+ "long_read": {
+  "_doc": "long_type_derived 判别 (classify.long_type). 规则顺序见 order, 取首个命中.",
+  "strategies": [
+   "WGS",
+   "WGA",
+   "OTHER"
+  ],
+  "sources": [
+   "GENOMIC"
+  ],
+  "exclude_selections": [
+   "cdna"
+  ],
+  "ont_platforms": [
+   "OXFORD_NANOPORE"
+  ],
+  "pacbio_platforms": [
+   "PACBIO_SMRT"
+  ],
+  "short_models": [
+   "onso"
+  ],
+  "patterns": {
+   "_doc": "正则, 小写文本上 search; {B}/{E} 分别展开为单词起止边界. 只命中 HiFi 或只命中 CLR 一边才算.",
+   "file": {
+    "HiFi": "hifi|\\.ccs\\.|_ccs[._]|ccs\\.(bam|fastq|fq|fasta|fa)|{B}ccs{E}",
+    "CLR": "subreads?|\\.ba[sx]\\.h5|scraps|{B}clr{E}"
+   },
+   "text": {
+    "HiFi": "hifi|circular consensus|deepconsensus|{B}ccs{E}",
+    "CLR": "{B}clr{E}|continuous long read|subreads?"
+   }
+  },
+  "text_fields": [
+   "LibraryName",
+   "experiment_title",
+   "design_description",
+   "library_protocol"
+  ],
+  "models": {
+   "revio": "HiFi",
+   "sequel iie": "HiFi",
+   "vega": "HiFi",
+   "pacbio rs": "CLR",
+   "pacbio rs ii": "CLR"
+  },
+  "bytes_per_base": [
+   {
+    "model": "sequel ii",
+    "min": 0.28,
+    "type": "HiFi"
+   },
+   {
+    "model": "sequel",
+    "max": 0.26,
+    "type": "CLR"
+   }
+  ],
+  "order": [
+   "file",
+   "model",
+   "text",
+   "bytes_per_base"
+  ]
+ },
+ "single_cell": {
+  "_doc": "rna_type_derived (classify.rna_type) 的单细胞判别, 级联取首个命中: source = LibrarySource 在 sources (不受 strategies 限制); text = text_fields 拼接后命中 patterns 任一条 (大小写不敏感; 故意不含 Smart-seq, 它常用于微量 bulk); attribute = attribute_columns 中任一列有值且不匹配 ignore_pattern. text/attribute 只对 strategies 内的 run 生效. 列不存在时静默跳过.",
+  "strategies": [
+   "RNA-Seq",
+   "ssRNA-seq",
+   "ncRNA-Seq",
+   "miRNA-Seq",
+   "FL-cDNA"
+  ],
+  "sources": [
+   "TRANSCRIPTOMIC SINGLE CELL"
+  ],
+  "order": [
+   "source",
+   "text",
+   "attribute"
+  ],
+  "text_fields": [
+   "experiment_title",
+   "study_title",
+   "design_description",
+   "study_abstract"
+  ],
+  "patterns": [
+   "\\b(?:single[- _]?cells?|single[- _]?nucle(?:us|i|ar)|scRNA(?:[- _]?seq)?|snRNA[- _]?seq|drop-?seq|cel-?seq2?|mars-?seq|indrop|chromium\\s*(?:next\\s*gem|controller|gem))\\b",
+   "\\b10x\\s*(?:genomics\\b|chromium\\b|single[- ]?cell|scrna|v[1-4]\\b|3['′]|5['′])"
+  ],
+  "attribute_columns": [
+   "single cell well quality",
+   "inferred cell type"
+  ],
+  "ignore_pattern": "^(?:|-|\\?|na|n/a|nan|none|null|unknown|unspecified|missing.*|not (?:applicable|collected|provided|available|determined).*)$"
+ },
+ "presets": {
+  "_doc": "download --type 的名字. 每个预设 = 列→取值列表 (列内 OR, 列间 AND); --type a,b 为各预设 OR. 列可为 category_derived / long_type_derived / platform_type_derived / LibraryStrategy / LibrarySource / LibrarySelection / Platform / Model / LibraryLayout. 用到 long_type_derived 的预设会自动补取注释.",
+  "wgs": {
+   "desc": "二代全基因组 (浅层+深度, 含 bases=0; 排除宏基因组)",
+   "LibraryStrategy": [
+    "WGS",
+    "WGA"
+   ],
+   "platform_type_derived": [
+    "short"
+   ],
+   "not_LibrarySource": [
+    "METAGENOMIC",
+    "METATRANSCRIPTOMIC"
+   ]
+  },
+  "shallow-wgs": {
+   "desc": "浅层基因组 / genome skimming (样本汇总碱基 low_max_gb–shallow_max_gb, 阈值在 rules.json, 默认 0.5–10 Gb)",
+   "LibraryStrategy": [
+    "WGS",
+    "WGA"
+   ],
+   "platform_type_derived": [
+    "short"
+   ],
+   "not_LibrarySource": [
+    "METAGENOMIC",
+    "METATRANSCRIPTOMIC"
+   ],
+   "category_derived": [
+    "shallow_WGS"
+   ]
+  },
+  "deep-wgs": {
+   "desc": "深度二代重测序 / survey (样本汇总 >= shallow_max_gb, 默认 10 Gb)",
+   "LibraryStrategy": [
+    "WGS",
+    "WGA"
+   ],
+   "platform_type_derived": [
+    "short"
+   ],
+   "not_LibrarySource": [
+    "METAGENOMIC",
+    "METATRANSCRIPTOMIC"
+   ],
+   "category_derived": [
+    "deep_WGS"
+   ]
+  },
+  "hifi": {
+   "desc": "PacBio HiFi",
+   "long_type_derived": [
+    "HiFi"
+   ]
+  },
+  "ont": {
+   "desc": "Nanopore",
+   "long_type_derived": [
+    "ONT"
+   ]
+  },
+  "long-read": {
+   "desc": "HiFi + ONT",
+   "long_type_derived": [
+    "HiFi",
+    "ONT"
+   ]
+  },
+  "rna": {
+   "desc": "全部转录组",
+   "LibraryStrategy": [
+    "RNA-Seq"
+   ]
+  },
+  "short-rna": {
+   "desc": "二代常规转录组 (不含单细胞; 单细胞按 single_cell 字典判, 自动补取注释)",
+   "LibraryStrategy": [
+    "RNA-Seq"
+   ],
+   "platform_type_derived": [
+    "short"
+   ],
+   "not_rna_type_derived": [
+    "scRNA"
+   ]
+  },
+  "long-rna": {
+   "desc": "三代全长转录组 (Iso-Seq / ONT)",
+   "LibraryStrategy": [
+    "RNA-Seq"
+   ],
+   "platform_type_derived": [
+    "long"
+   ],
+   "not_rna_type_derived": [
+    "scRNA"
+   ]
+  },
+  "sc-rna": {
+   "desc": "单细胞转录组 (LibrarySource / 标题摘要关键词 / 样本属性, 见 single_cell; 自动补取注释)",
+   "rna_type_derived": [
+    "scRNA"
+   ]
+  },
+  "hi-c": {
+   "desc": "Hi-C",
+   "category_derived": [
+    "Hi-C"
+   ]
+  },
+  "atac": {
+   "desc": "ATAC-seq",
+   "LibraryStrategy": [
+    "ATAC-seq"
+   ]
+  },
+  "amplicon": {
+   "desc": "扩增子",
+   "LibraryStrategy": [
+    "AMPLICON"
+   ]
+  }
+ }
+}

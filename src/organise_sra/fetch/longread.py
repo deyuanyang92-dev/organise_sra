@@ -6,6 +6,7 @@ lists/longread_summary.tsv、lists/run_list_longread.txt (没选中任何 run �
 import math
 from pathlib import Path
 
+from .. import typedict
 from ..classify import add_long_type
 from ..io.tsv import num, write_list, write_tsv
 from ..ncbi.parse import parse_sra_packages
@@ -18,14 +19,22 @@ TYPED_PLAN_COLS = ["input_bioproject", "Run", "category_derived", "size_MB", "se
 SUMMARY_COLS = ["input_bioproject", "candidates", "candidate_MiB", "selected", "selected_MiB", "cap_MiB"]
 
 
-LONG_PLATFORMS = ("PACBIO_SMRT", "OXFORD_NANOPORE")
 ANNOTATE_COLS = ("original_files", "library_protocol", "experiment_title", "design_description")
 
 
-def gather(eu, rows):
+def gather(eu, rows, td=None, want=("long",)):
     """RunInfo 行 (含 input_bioproject) -> {input_bioproject: [行]}; 长读长平台的行补取 SRA XML 里的
     original_files / library_protocol 等 (long_type 要用), 其余平台的行不需要, 不取."""
-    todo = [r["Run"] for r in rows if r.get("Platform") in LONG_PLATFORMS]
+    td = td or typedict.load()
+    long_plats = set(td["platforms"]["long"])
+    sc = td["single_cell"]
+    rna = {x.upper() for x in sc["strategies"]}
+    cols = list(ANNOTATE_COLS)
+    if "rna" in want:    # 单细胞判别要标题 / 摘要 / 样本属性
+        cols += [c for c in sc["text_fields"] + sc["attribute_columns"] if c not in cols]
+    todo = [r["Run"] for r in rows
+            if ("long" in want and str(r.get("Platform") or "").upper() in long_plats)
+            or ("rna" in want and str(r.get("LibraryStrategy") or "").upper() in rna)]
     xml = {}
     for page in eu.map_parallel(lambda b: eu.efetch_ids("sra", b),
                                 [todo[i:i + ACC_BATCH] for i in range(0, len(todo), ACC_BATCH)]):
@@ -34,7 +43,7 @@ def gather(eu, rows):
     groups = {}
     for r in rows:
         x = xml.get(r["Run"], {})
-        groups.setdefault(r["input_bioproject"], []).append({**r, **{c: x.get(c, "") for c in ANNOTATE_COLS}})
+        groups.setdefault(r["input_bioproject"], []).append({**r, **{c: x.get(c, "") for c in cols}})
     return groups
 
 
@@ -59,33 +68,38 @@ def knapsack(items, cap):
     return list(best[max(best)])
 
 
-def plan(groups, long_read, cap, over_limit="skip", include_unknown=False):
+def plan(groups, long_read, cap, over_limit="skip", include_unknown=False, run_cap=None, td=None):
     """groups: {input_bioproject: [RunInfo 行 (含 original_files / library_protocol 等)]} ->
     (plan_rows, summary_rows). 每个 run 必有一行和一个 reason (type / size_zero / selected /
     over_limit_smallest / run_over_limit / cap_full); 空项目在 summary 中也有一行 (全 0)."""
     want = set(WANT[long_read])
     if include_unknown and "HiFi" in want:
         want.add("PacBio_unknown")
-    return _plan({bp: add_long_type(rs) for bp, rs in groups.items()}, "long_type_derived", want, cap, over_limit)
+    return _plan({bp: add_long_type(rs, td) for bp, rs in groups.items()}, "long_type_derived", want, cap, over_limit,
+                 run_cap)
 
 
-def plan_typed(groups, want, cap, over_limit="skip"):
+def plan_typed(groups, want, cap, over_limit="skip", run_cap=None):
     """按 category_derived (classify_runs 已加) 筛选, 每个 input_bioproject 独立限量.
-    want: 类型名集合, None = 全部类型. cap: MiB, None = 不限量 (此时 size 未知的 run 也选中)."""
-    return _plan(groups, "category_derived", None if want is None else set(want), cap, over_limit)
+    want: 类型名集合或行判定函数, None = 全部类型. cap: 每项目 MiB, None = 不限量 (此时 size 未知的 run 也选中).
+    run_cap: 单个 run 的 MiB 上限, 超过的 run 不进候选 (reason=over_run_cap)."""
+    return _plan(groups, "category_derived", want if callable(want) or want is None else set(want), cap, over_limit,
+                 run_cap)
 
 
-def _plan(groups, col, want, cap, over_limit):
+def _plan(groups, col, want, cap, over_limit, run_cap=None):
     plan_rows, summary_rows = [], []
     for bp in sorted(groups):
         cands, lines = [], []
         for r in groups[bp]:
             t, size = r[col], int(num(r.get("size_MB")))
             row = {"input_bioproject": bp, "Run": r["Run"], col: t, "size_MB": size}
-            if want is not None and t not in want:
+            if want is not None and not (want(r) if callable(want) else t in want):
                 lines.append({**row, "selected": "no", "reason": "type"})
-            elif size <= 0 and cap is not None:
+            elif size <= 0 and (cap is not None or run_cap is not None):
                 lines.append({**row, "selected": "no", "reason": "size_zero"})
+            elif run_cap is not None and size > run_cap:
+                lines.append({**row, "selected": "no", "reason": "over_run_cap"})
             else:
                 cands.append(row)
         if cap is None:
@@ -99,7 +113,7 @@ def _plan(groups, col, want, cap, over_limit):
         for r in cands:
             if r["Run"] in chosen:
                 why = "selected" if cap is None or total <= cap else "over_limit_smallest"
-            elif r["size_MB"] > cap:
+            elif cap is not None and r["size_MB"] > cap:
                 why = "run_over_limit"
             else:
                 why = "cap_full"
@@ -129,7 +143,8 @@ def write(project, plan_rows, summary_rows, stem="longread"):
         reasons.setdefault(r["input_bioproject"], []).append(r)
     zero = sorted(bp for bp, rs in reasons.items()
                   if any(r["reason"] == "size_zero" for r in rs)
-                  and not any(r["reason"] in ("selected", "cap_full", "run_over_limit", "over_limit_smallest")
+                  and not any(r["reason"] in ("selected", "cap_full", "run_over_limit", "over_limit_smallest",
+                                              "over_run_cap")
                               for r in rs))
     lines = []
     for s in summary_rows:

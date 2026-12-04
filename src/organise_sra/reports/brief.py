@@ -8,9 +8,9 @@ species 列只在鉴定到种时填 (id_level_derived=species); 只到属/科的
 
 from ..cli.parser import parse_strict
 from ..exceptions import UsageError
+from ..io.sheets import write_report
 from ..io.tsv import read_tsv, write_tsv
-from ..io.xlsx import write_xlsx
-from ..paths import add_common, data_dir, name_of, report_dir, summary, today
+from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
 
 BASE = ["family", "genus", "species", "data_type", "accession"]
 
@@ -31,6 +31,7 @@ def brief_rows(table, types=None, add=()):
 
 def add_arguments(p):
     add_common(p)
+    add_format(p)
     p.add_argument("--type", help="只要这些数据类型 (逗号分隔), 默认全部")
     p.add_argument("--add", help="追加列 (逗号分隔, 取自 table.tsv 的列名)")
 
@@ -50,6 +51,6 @@ def run(a):
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
     cols, rows = brief_rows(table, types, add)
     write_tsv(d / "brief.tsv", cols, rows)
-    path = write_xlsx(report_dir(a) / f"{name_of(a)}_brief_{today()}.xlsx", {"brief": (cols, rows)})
+    path = write_report(report_dir(a) / f"{name_of(a)}_brief_{today()}", {"brief": (cols, rows)}, a.report_format)[0]
     summary("brief", [f"{len(rows)} run, {len({r['species'] for r in rows} - {''})} 个种", f"-> {path}"])
     return 0

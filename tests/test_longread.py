@@ -3,6 +3,7 @@ import pytest
 from conftest import FIX
 
 from organise_sra import classify
+from organise_sra.exceptions import UsageError
 from organise_sra.fetch import longread
 from organise_sra.io.tsv import write_list
 from organise_sra.ncbi.parse import parse_runinfo, parse_sra_packages
@@ -440,7 +441,7 @@ def _typed_plan(out):
 
 
 def test_type_wgs_with_cap(tmp_path, monkeypatch):
-    rc, out = _typed(tmp_path, monkeypatch, "--type", "WGS", "--max-gb", "20")
+    rc, out = _typed(tmp_path, monkeypatch, "--type", "long_read_WGS", "--max-gb", "20")
     assert rc == 0
     p = _typed_plan(out)
     assert p["ERR11673233"][2:] == ["long_read_WGS", "11657", "yes", "selected"]
@@ -471,7 +472,110 @@ def test_type_no_match_writes_no_list(tmp_path, monkeypatch, capsys):
     assert "选 0 run" in capsys.readouterr().out
 
 
-def test_parse_types_aliases():
-    from organise_sra.fetch.download import parse_types
-    assert parse_types("rna, Hi-C") == {"RNA-Seq", "long_read_RNA", "Hi-C"}
-    assert "WGS_metagenomic" not in parse_types("wgs") and "deep_WGS" in parse_types("wgs")
+def test_presets_resolve_from_dictionary():
+    from organise_sra import typedict
+    td = typedict.load()
+    got = typedict.resolve_presets("rna, Hi-C", td)
+    assert got[0] == ("rna", {"LibraryStrategy": ["RNA-Seq"]})
+    assert got[1][1] == {"category_derived": ["Hi-C"]}
+    assert typedict.resolve_presets("ATAC-seq", td)[0][1] == {"LibraryStrategy": ["ATAC-seq"]}   # SRA 词表兜底
+    with pytest.raises(UsageError):
+        typedict.resolve_presets("nope", td)
+
+
+def test_wgs_rna_presets_are_orthogonal_to_category():
+    """bases=0 的二代 WGS 照选; 长读长不进 wgs; 宏基因组排除; 单细胞不进 short-rna; 旧造词已删."""
+    from organise_sra import typedict
+    td = typedict.load()
+
+    def sel(t, platform=None, **r):
+        res = typedict.resolve_presets(t, td)
+        if platform:
+            res = typedict.with_platform(res, platform, td)
+        return typedict.matcher(res)(r)
+    wgs0 = {"LibraryStrategy": "WGS", "LibrarySource": "GENOMIC", "category_derived": "", "platform_type_derived": "short"}
+    assert sel("wgs", **wgs0)
+    assert not sel("wgs", **{**wgs0, "platform_type_derived": "long"})
+    assert not sel("wgs", **{**wgs0, "LibrarySource": "METAGENOMIC"})
+    assert sel("shallow-wgs", **{**wgs0, "category_derived": "shallow_WGS"}) and not sel("shallow-wgs", **wgs0)
+    assert sel("deep-wgs", **{**wgs0, "category_derived": "deep_WGS"})
+    sc = {"LibraryStrategy": "RNA-Seq", "LibrarySource": "TRANSCRIPTOMIC SINGLE CELL", "platform_type_derived": "short",
+          "rna_type_derived": "scRNA"}
+    assert sel("rna", **sc) and sel("sc-rna", **sc) and not sel("short-rna", **sc)
+    assert sel("short-rna", **{**sc, "LibrarySource": "TRANSCRIPTOMIC", "rna_type_derived": "bulk_RNA"})
+    assert sel("rna", platform="DNBSEQ", **{**sc, "Platform": "DNBSEQ"}) and not sel("rna", platform="DNBSEQ", **{**sc, "Platform": "ILLUMINA"})
+    assert sel("rna", platform="short", **sc) and not sel("rna", platform="long", **sc)
+    for n in ("skim", "deep", "short-wgs", "long-wgs"):
+        assert n not in td["presets"]
+    with pytest.raises(UsageError):
+        typedict.with_platform([], " , ", td)
+    assert typedict.matcher(typedict.with_platform([], "ILLUMINA,DNBSEQ", td))({"Platform": "DNBSEQ"})
+
+
+def test_list_types_prints_all_presets(capsys):
+    from organise_sra.cli.main import main
+    assert main(["download", "--list-types"]) == 0
+    out = capsys.readouterr().out
+    for n in ("wgs", "shallow-wgs", "deep-wgs", "short-rna", "long-rna", "sc-rna"):
+        assert n in out
+    assert "NOT IN" in out
+
+
+def test_every_preset_is_valid():
+    from organise_sra import typedict
+    from organise_sra.classify import CATEGORY_ORDER
+    td = typedict.load()
+    for name, p in td["presets"].items():
+        for col, vals in p.items():
+            if col == "category_derived":
+                assert set(vals) <= set(CATEGORY_ORDER), name
+            if col == "LibraryStrategy":
+                assert set(vals) <= set(td["vocab"]["library_strategy"]), name
+            if col == "LibrarySource":
+                assert set(vals) <= set(td["vocab"]["library_source"]), name
+
+
+def test_user_dict_deep_merge_and_null(tmp_path):
+    from organise_sra import typedict
+    from organise_sra.classify import long_type
+    f = tmp_path / "mine.json"
+    f.write_text('{"long_read": {"models": {"Revio SPRQ": "HiFi", "vega": null}}, "presets": {"wgs": null, '
+                 '"mine": {"LibraryStrategy": ["WGS"]}}}')
+    td = typedict.load(str(f))
+    assert "Revio SPRQ" in td["long_read"]["models"]
+    assert "vega" not in td["long_read"]["models"] and "revio" in td["long_read"]["models"]
+    assert "wgs" not in td["presets"] and "mine" in td["presets"] and "rna" in td["presets"]
+    row = {"LibraryStrategy": "WGS", "LibrarySource": "GENOMIC", "Platform": "PACBIO_SMRT", "Model": "Revio"}
+    assert long_type(row, td)[0] == "HiFi"
+    row["Model"] = "Vega"
+    assert long_type(row, td)[0] == "PacBio_unknown"
+
+
+def test_bad_dict_is_rejected(tmp_path):
+    from organise_sra import typedict
+    f = tmp_path / "bad.json"
+    f.write_text('{"long_read": {"modles": {}, "models": {"x": "HIFI"}}, "presets": {"p": {"Colour": ["a"]}}, "zzz": 1}')
+    with pytest.raises(UsageError) as e:
+        typedict.load(str(f))
+    msg = str(e.value)
+    assert "modles" in msg and "HIFI" in msg and "Colour" in msg and "zzz" in msg
+
+
+def test_max_run_gb_excludes_big_runs():
+    rows = [{"Run": "R1", "category_derived": "RNA-Seq", "size_MB": 3000},
+            {"Run": "R2", "category_derived": "RNA-Seq", "size_MB": 500},
+            {"Run": "R3", "category_derived": "RNA-Seq", "size_MB": 0}]
+    pl, sm = longread.plan_typed({"P": rows}, None, None, "skip", run_cap=1024)
+    why = {r["Run"]: (r["selected"], r["reason"]) for r in pl}
+    assert why == {"R1": ("no", "over_run_cap"), "R2": ("yes", "selected"), "R3": ("no", "size_zero")}
+    assert sm[0]["selected"] == 1
+
+
+def test_report_format_writes_tsv_csv(tmp_path):
+    from organise_sra.io.sheets import write_report
+    sheets = {"A": (["x", "y"], [{"x": "1", "y": "a\tb"}, {"x": "2", "y": None}]), "B": (["k"], [["v"]])}
+    out = write_report(tmp_path / "rep", sheets, "all")
+    names = sorted(p.name for p in out)
+    assert names == ["rep.xlsx", "rep_A.csv", "rep_A.tsv", "rep_B.csv", "rep_B.tsv"]
+    assert (tmp_path / "rep_A.tsv").read_text(encoding="utf-8") == 'x\ty\n1\t"a\tb"\n2\t\n'
+    assert [p.name for p in write_report(tmp_path / "one", {"S": (["c"], [["1"]])}, "tsv")] == ["one.tsv"]

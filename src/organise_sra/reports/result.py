@@ -9,10 +9,10 @@ family / genus / species of species-level records use the WoRMS accepted name, r
 
 from ..cli.parser import parse_strict
 from ..exceptions import DataError
+from ..io.sheets import write_report
 from ..io.tsv import read_tsv, write_tsv
-from ..io.xlsx import write_xlsx
 from ..ncbi.parse import norm_taxid
-from ..paths import add_common, data_dir, name_of, report_dir, summary, today
+from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
 
 COLS = ["family", "genus", "species", "category_derived", "Run", "Gb"]
 
@@ -46,6 +46,7 @@ def result_rows(table, types=None, worms=None):
 
 def add_arguments(p):
     add_common(p)
+    add_format(p)
     p.add_argument("--type", help="only these category_derived values (comma separated), default all")
     p.add_argument("--worms", action="store_true", help="use worms.tsv (run the worms step first)")
 
@@ -67,6 +68,6 @@ def run(a):
     rows = result_rows(table, types, worms)
     rd = report_dir(a)
     write_tsv(rd / f"{name_of(a)}_result_{today()}.tsv", COLS, rows)
-    path = write_xlsx(rd / f"{name_of(a)}_result_{today()}.xlsx", {"result": (COLS, rows)})
+    path = write_report(rd / f"{name_of(a)}_result_{today()}", {"result": (COLS, rows)}, a.report_format)[0]
     summary("result", [f"{len(rows)} runs, {sum(r['Gb'] for r in rows):.1f} Gb total", f"-> {path}"])
     return 0

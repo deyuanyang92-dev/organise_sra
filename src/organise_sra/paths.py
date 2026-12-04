@@ -25,6 +25,12 @@ def add_common(p):
     add_ncbi(p)
 
 
+def add_format(p):
+    """报告输出格式 (reports/ 下的交付表); 数据 TSV 不受影响, 始终写."""
+    p.add_argument("--report-format", choices=["xlsx", "tsv", "csv", "all"], default="xlsx",
+                   help="reports/ 下交付表的格式: xlsx、tsv、csv 或 all (多工作表时 tsv/csv 每表一个文件) [%(default)s]")
+
+
 def add_ncbi(p):
     """NCBI 身份与连接选项."""
     p.add_argument("--email", help="NCBI 联系邮箱 (也可用 NCBI_EMAIL)")

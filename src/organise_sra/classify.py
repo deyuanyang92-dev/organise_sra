@@ -4,6 +4,7 @@ import math
 import re
 from pathlib import Path
 
+from . import typedict
 from .io.tsv import num
 
 HERE = Path(__file__).resolve().parent
@@ -15,8 +16,16 @@ GENOMIC_STRATEGIES = {"WGS", "WGA"}      # WGA (全基因组扩增) 按样本数
 LINEAGE = ["rank_derived", "phylum", "class", "order", "family", "genus", "species"]
 
 
-def load_rules(path=None):
-    return json.loads(Path(path or HERE / "rules.json").read_text(encoding="utf-8"))
+def load_rules(path=None, typedict_path=None):
+    """阈值等规则 (rules.json 或 --rules 文件); 平台名单与宏基因组来源若规则文件没写, 取类型字典."""
+    rules = json.loads(Path(path or HERE / "rules.json").read_text(encoding="utf-8"))
+    td = typedict.load(typedict_path)
+    rules.setdefault("long_platforms", td["platforms"]["long"])
+    rules.setdefault("other_platforms", td["platforms"]["other"])
+    rules.setdefault("metagenomic_sources", td["metagenomic_sources"])
+    order = ["low_max_gb", "shallow_max_gb", "mt_min_gb", "long_platforms", "other_platforms", "pcr_selections",
+             "metagenomic_sources"]       # 键序固定: Query 表里的 rules 文本与 0.7.0 逐字一致
+    return {**{k: rules[k] for k in order if k in rules}, **{k: v for k, v in rules.items() if k not in order}}
 
 
 def platform_type(platform, rules):
@@ -33,21 +42,12 @@ def _v(r, name):
     return "" if v is None else str(v)
 
 
-_B = r"(?:^|[^a-z0-9])"          # 单词边界 (文件名里 _ 与 . 也算边界, \b 不行)
-_E = r"(?:[^a-z0-9]|$)"
-FILE_HIFI = re.compile(rf"hifi|\.ccs\.|_ccs[._]|ccs\.(bam|fastq|fq|fasta|fa)|{_B}ccs{_E}")
-FILE_CLR = re.compile(rf"subreads?|\.ba[sx]\.h5|scraps|{_B}clr{_E}")
-TEXT_HIFI = re.compile(rf"hifi|circular consensus|deepconsensus|{_B}ccs{_E}")
-TEXT_CLR = re.compile(rf"{_B}clr{_E}|continuous long read|subreads?")
-HIFI_MODELS = {"revio", "sequel iie", "vega"}
-CLR_MODELS = {"pacbio rs", "pacbio rs ii"}
-LONG_STRATEGIES = {"WGS", "WGA", "OTHER"}
-LONG_TYPES = ["HiFi", "CLR", "PacBio_unknown", "ONT", "short_read", "other_strategy"]
+LONG_TYPES = sorted(typedict.LONG_TYPES)
 
 
-def _side(hifi, clr, text):
-    """两个正则只命中一边时返回 'HiFi' 或 'CLR', 否则 None."""
-    h, c = hifi.search(text), clr.search(text)
+def _side(pats, text):
+    """HiFi / CLR 两个正则只命中一边时返回 'HiFi' 或 'CLR', 否则 None."""
+    h, c = pats["HiFi"].search(text), pats["CLR"].search(text)
     if h and not c:
         return "HiFi"
     if c and not h:
@@ -55,49 +55,106 @@ def _side(hifi, clr, text):
     return None
 
 
-def long_type(r):
-    """长读长类型 (design v2 5.2) -> (long_type_derived, long_type_rule_derived); 取第一个命中的规则.
-    HiFi / CLR / PacBio_unknown / ONT / short_read / other_strategy. 只读 RunInfo + annotate 的列, 无网络."""
+def long_type(r, td=None):
+    """长读长类型 -> (long_type_derived, long_type_rule_derived); 取第一个命中的规则, 规则与顺序都在类型字典
+    long_read 段 (docs/typedict.md). HiFi / CLR / PacBio_unknown / ONT / short_read / other_strategy.
+    只读 RunInfo + annotate 的列, 无网络."""
+    td = td or typedict.load()
+    lr = td["long_read"]
+    pats = typedict.compiled(td)
     strat, src, sel = _v(r, "LibraryStrategy").upper(), _v(r, "LibrarySource").upper(), _v(r, "LibrarySelection")
     plat, model = _v(r, "Platform").upper(), _v(r, "Model").strip()
     ml = model.lower()
-    if src != "GENOMIC" or strat not in LONG_STRATEGIES or sel.strip().lower() == "cdna":
+    if (src not in {x.upper() for x in lr["sources"]} or strat not in {x.upper() for x in lr["strategies"]}
+            or sel.strip().lower() in {x.lower() for x in lr["exclude_selections"]}):
         return "other_strategy", f"strategy={strat} source={src} selection={sel}"
-    if plat == "OXFORD_NANOPORE":
+    if plat in lr["ont_platforms"]:
         return "ONT", f"platform={plat}"
-    if plat != "PACBIO_SMRT":
+    if plat not in lr["pacbio_platforms"]:
         return "short_read", f"platform={plat}"
-    if "onso" in ml:
-        return "short_read", f"model={model} (Onso 为短读长)"
-    files = _v(r, "original_files").lower()
-    if files:
-        s = _side(FILE_HIFI, FILE_CLR, files)
-        if s:
-            return s, f"file:{_v(r, 'original_files')}"
-    if ml in HIFI_MODELS:
-        return "HiFi", f"model={model}"
-    if ml in CLR_MODELS:
-        return "CLR", f"model={model}"
-    text = " ".join(_v(r, c) for c in ("LibraryName", "experiment_title", "design_description", "library_protocol"))
-    s = _side(TEXT_HIFI, TEXT_CLR, text.lower())
-    if s:
-        return s, f"text:{s}"
-    size, bases = num(r.get("size_MB")), num(r.get("bases"))
-    if size > 0 and bases > 0:
-        bpb = size * 1048576 / bases
-        if ml == "sequel ii" and bpb >= 0.28:
-            return "HiFi", f"bytes_per_base={bpb:.3f} (Sequel II >= 0.28)"
-        if ml == "sequel" and bpb < 0.26:
-            return "CLR", f"bytes_per_base={bpb:.3f} (Sequel < 0.26)"
+    if any(s in ml for s in lr["short_models"]):
+        return "short_read", f"model={model} (短读长型号)"
+    for step in lr["order"]:
+        if step == "file":
+            files = _v(r, "original_files").lower()
+            s = _side(pats["file"], files) if files else None
+            if s:
+                return s, f"file:{_v(r, 'original_files')}"
+        elif step == "model":
+            if ml in lr["models"]:
+                return lr["models"][ml], f"model={model}"
+        elif step == "text":
+            text = " ".join(_v(r, c) for c in lr["text_fields"])
+            s = _side(pats["text"], text.lower())
+            if s:
+                return s, f"text:{s}"
+        elif step == "bytes_per_base":
+            size, bases = num(r.get("size_MB")), num(r.get("bases"))
+            if size > 0 and bases > 0:
+                bpb = size * 1048576 / bases
+                for x in lr["bytes_per_base"]:
+                    if ml != x["model"].lower():
+                        continue
+                    if ("min" in x and bpb >= x["min"]) or ("max" in x and bpb < x["max"]):
+                        cond = f">= {x['min']}" if "min" in x else f"< {x['max']}"
+                        return x["type"], f"bytes_per_base={bpb:.3f} ({x['model']} {cond})"
     return "PacBio_unknown", "no signal"
 
 
-def add_long_type(rows):
+def add_long_type(rows, td=None):
     """每行加 long_type_derived / long_type_rule_derived (返回新行列表, 不改输入)."""
     out = []
     for r in rows:
         r = dict(r)
-        r["long_type_derived"], r["long_type_rule_derived"] = long_type(r)
+        r["long_type_derived"], r["long_type_rule_derived"] = long_type(r, td)
+        out.append(r)
+    return out
+
+
+def _sc_compiled(td):
+    sc = td["single_cell"]
+    return [re.compile(x, re.I) for x in sc["patterns"]], re.compile(sc["ignore_pattern"], re.I)
+
+
+def rna_type(r, td=None):
+    """转录组类型 -> (rna_type_derived, rna_type_rule_derived): scRNA / long_RNA / bulk_RNA / non_RNA.
+    单细胞按字典 single_cell 的级联 (source > text > attribute) 取首个命中; 判别只看本行的值, 不读旧派生列,
+    所以换字典 (--type-dict) 后重判结果随之改变. 无网络."""
+    td = td or typedict.load()
+    sc = td["single_cell"]
+    strat, src = _v(r, "LibraryStrategy").upper(), _v(r, "LibrarySource").upper()
+    in_strat = strat in {x.upper() for x in sc["strategies"]}
+    pats, ignore = _sc_compiled(td)
+    for step in sc["order"]:
+        if step == "source" and src in {x.upper() for x in sc["sources"]}:
+            return "scRNA", f"LibrarySource={_v(r, 'LibrarySource')}"
+        if not in_strat:
+            continue
+        if step == "text":
+            for c in sc["text_fields"]:
+                for p in pats:
+                    m = p.search(_v(r, c))
+                    if m:
+                        return "scRNA", f"text:{c}~{m.group(0)}"
+        elif step == "attribute":
+            for c in sc["attribute_columns"]:
+                v = _v(r, c).strip()
+                if v and not ignore.match(v):
+                    return "scRNA", f"attribute:{c}={v}"
+    if not in_strat:
+        return "non_RNA", f"strategy={strat}"
+    if platform_type(_v(r, "Platform"), {"long_platforms": td["platforms"]["long"],
+                                         "other_platforms": td["platforms"]["other"]}) == "long":
+        return "long_RNA", f"platform={_v(r, 'Platform')}"
+    return "bulk_RNA", "no single-cell signal"
+
+
+def add_rna_type(rows, td=None):
+    """每行加 rna_type_derived / rna_type_rule_derived (返回新行列表, 总是重判, 不复用旧值)."""
+    out = []
+    for r in rows:
+        r = dict(r)
+        r["rna_type_derived"], r["rna_type_rule_derived"] = rna_type(r, td)
         out.append(r)
     return out
 

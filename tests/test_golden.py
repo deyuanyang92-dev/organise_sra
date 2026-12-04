@@ -16,6 +16,7 @@ from organise_sra.cli import main as cli  # noqa: E402
 from organise_sra.steps import annotate, taxonomy  # noqa: E402
 
 GOLD = FIX / "golden"
+DROP = compare.DROP + ["rna_type_derived", "rna_type_rule_derived"]    # 0.7.0 之后新增的派生列
 # 基线文件名 -> 新输出里的相对路径 (输出目录分层, design v2 6)
 LAYOUT = {
     "_test_sra_SRA_2026-01-01.xlsx": "reports/_test_sra_SRA_2026-01-01.xlsx",
@@ -35,7 +36,7 @@ LAYOUT = {
 
 def _drop_new_cols(rows):
     """sheet 的二维值 (首行表头) 删去 0.7.0 新增的两列."""
-    keep = [i for i, h in enumerate(rows[0]) if h not in compare.DROP]
+    keep = [i for i, h in enumerate(rows[0]) if h not in DROP]
     return [[r[i] if i < len(r) else None for i in keep] for r in rows]
 
 
@@ -59,7 +60,7 @@ def test_inventory_matches_v060(tmp_path, monkeypatch):
     out = tmp_path / "out"
     rc = cli.main(["inventory", "--name", TAXON, "--runinfo-file", str(GOLD / "runinfo.csv"), "--outdir", str(out)])
     assert rc == 0
-    diffs = compare.compare(out, LAYOUT, drop_cols=compare.DROP)
+    diffs = compare.compare(out, LAYOUT, drop_cols=DROP)
     sra = "_test_sra_SRA_2026-01-01.xlsx"
     assert [d for d in diffs if not d.startswith(sra)] == []
     assert _xlsx_diffs(compare.BASE / sra, out / LAYOUT[sra]) == []

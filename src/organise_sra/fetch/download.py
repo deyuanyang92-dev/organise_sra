@@ -30,8 +30,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .. import layout, source
-from ..classify import CATEGORY_ORDER, classify_runs, load_rules
+from .. import layout, source, typedict
+from ..classify import add_long_type, add_rna_type, classify_runs, load_rules
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
 from ..fetch import longread
@@ -197,12 +197,22 @@ def add_arguments(p):
                               "只能与 -p / 带项目号的 --runs / --runinfo-file 合用)")
     lr.add_argument("--long-read", choices=["both", "hifi", "ont"],
                     help="只选 HiFi / ONT / 两者, 每个输入 BioProject 单独限量; 先写 lists/longread_plan.tsv")
-    lr.add_argument("--type", help="只下这些数据类型 (逗号分隔): category_derived 名 (shallow_WGS, deep_WGS, RNA-Seq, "
-                                   "Hi-C ...) 或简写 wgs (四类 WGS, 不含 WGS_metagenomic)、rna (RNA-Seq,long_read_RNA); "
-                                   "不能与 --long-read 同用; 先写 lists/typed_plan.tsv")
-    lr.add_argument("--max-gb", type=float,
-                    help=f"每个输入 BioProject 的上限 GiB, 可为小数; 与 --long-read 合用默认 {DEFAULT_MAX_GB:g}, "
-                         "与 --type 合用或单独使用时默认不限量; 超限按 0/1 背包挑 run")
+    lr.add_argument("--type", help="只下这些数据类型 (逗号分隔): 字典预设 (wgs rna hifi ont long-read hi-c atac "
+                                   "amplicon sc-rna ...)、category_derived 名 (shallow_WGS ...) 或 SRA LibraryStrategy 词; "
+                                   "预设可用 --type-dict 增改; 不能与 --long-read 同用; 先写 lists/typed_plan.tsv")
+    lr.add_argument("--platform", help="再按平台筛 (逗号分隔): short / long / other 类别, 或具体平台 ILLUMINA DNBSEQ "
+                                       "PACBIO_SMRT OXFORD_NANOPORE ...; 与 --type 取交集, 单独给也可")
+    lr.add_argument("--list-types", action="store_true", help="打印 --type 可用的全部预设 (名称 | 说明 | 筛选条件) 后退出")
+    lr.add_argument("--max-project-gb", "--max-gb", dest="max_gb", type=float,
+                    help=f"每个输入 BioProject 的总量上限 GiB, 可为小数; 与 --long-read 合用默认 {DEFAULT_MAX_GB:g}, "
+                         "与 --type 合用或单独使用时默认不限量; 超限按 0/1 背包挑 run (--max-gb 是别名)")
+    lr.add_argument("--max-run-gb", type=float,
+                    help="单个 run 的上限 GiB (SRA 大小), 超过的 run 不下载 (plan 里 reason=over_run_cap); "
+                         "先于项目上限生效; 默认不限")
+    lr.add_argument("--type-dict", help="类型字典 JSON, 深合并到内置 typedict.json 上 (只写要改的键, null 删除); "
+                                        "定义 --type 预设、长读长判别规则, 见 docs/typedict.md")
+    lr.add_argument("--rules", help="分类规则 json, 替换内置 rules.json (shallow-wgs / deep-wgs 的阈值 low_max_gb、"
+                                    "shallow_max_gb 在这里)")
     lr.add_argument("--over-limit", choices=["skip", "smallest"],
                     help="一个 run 都放不进上限时: skip 选 0 个, smallest 选最小的 1 个 [skip]")
     lr.add_argument("--include-unknown", action="store_true", help="把 PacBio_unknown 当作 HiFi 候选")
@@ -242,31 +252,9 @@ def main(argv, eutils=None):
     return run(parse_strict(argv, add_arguments, "download"), eutils=eutils)
 
 
-TYPE_ALIASES = {"wgs": ["shallow_WGS", "deep_WGS", "low_data_WGS", "long_read_WGS"],
-                "rna": ["RNA-Seq", "long_read_RNA"]}
-
-
 def planned(a):
-    """是否走 "先算计划再下载" 的模式 (--long-read / --type / --max-gb 任一)."""
-    return bool(a.long_read or a.type or a.max_gb is not None)
-
-
-def parse_types(spec):
-    """--type 的逗号分隔值 -> category_derived 名集合; 简写 wgs / rna; 大小写不敏感; 未知名抛 UsageError."""
-    known = {c.lower(): c for c in CATEGORY_ORDER}
-    out = set()
-    for tok in (x.strip() for x in spec.split(",")):
-        if not tok:
-            continue
-        if tok.lower() in TYPE_ALIASES:
-            out.update(TYPE_ALIASES[tok.lower()])
-        elif tok.lower() in known:
-            out.add(known[tok.lower()])
-        else:
-            raise UsageError(f"--type 不认识 {tok!r}; 可用: " + ", ".join(sorted(TYPE_ALIASES) + CATEGORY_ORDER))
-    if not out:
-        raise UsageError("--type 为空")
-    return out
+    """是否走 "先算计划再下载" 的模式 (--long-read / --type / --max-gb / --max-run-gb 任一)."""
+    return bool(a.long_read or a.type or a.platform or a.max_gb is not None or a.max_run_gb is not None)
 
 
 def check_long_read(a):
@@ -274,8 +262,14 @@ def check_long_read(a):
     且只接受项目号 / RunInfo 文件."""
     if a.long_read and a.type:
         raise UsageError("--long-read 与 --type 不能同用 (--long-read 自己按 HiFi/ONT 选)")
+    if a.platform and a.long_read:
+        raise UsageError("--platform 与 --long-read 不能同用 (--long-read 自己按平台选)")
     if a.type:
-        parse_types(a.type)
+        typedict.resolve_presets(a.type, typedict.load(a.type_dict))
+    if a.platform:
+        typedict.with_platform([], a.platform, typedict.load(a.type_dict))
+    if not a.type and a.type_dict:
+        typedict.load(a.type_dict)
     if not planned(a):
         if a.over_limit is not None:
             raise UsageError("--over-limit 只能与 --long-read / --type / --max-gb 合用")
@@ -287,7 +281,9 @@ def check_long_read(a):
     if a.include_unknown and not a.long_read:
         raise UsageError("--include-unknown 只能与 --long-read 合用")
     if a.max_gb is not None and a.max_gb <= 0:
-        raise UsageError(f"--max-gb 须为正数, 收到 {a.max_gb:g}")
+        raise UsageError(f"--max-project-gb 须为正数, 收到 {a.max_gb:g}")
+    if a.max_run_gb is not None and a.max_run_gb <= 0:
+        raise UsageError(f"--max-run-gb 须为正数, 收到 {a.max_run_gb:g}")
     if a.confirm_gb <= 0:
         raise UsageError(f"--confirm-gb 须为正数, 收到 {a.confirm_gb:g}")
     if not (a.runs or a.run_identifiers or a.bioprojects or a.runinfo_file):
@@ -334,18 +330,36 @@ def confirm_long_read(a, total_mib):
 
 def plan_long_read(a, eu):
     """联网取 RunInfo 与注释, 算计划 (不写文件) -> (plan_rows, summary_rows, 来源说明)."""
+    td = typedict.load(a.type_dict)
     rows, projects, src = long_read_rows(a, eu)
     groups = {p: [] for p in projects}
+    run_cap = None if a.max_run_gb is None else longread.cap_mib(a.max_run_gb)
     if not a.long_read:
-        for r in classify_runs(rows, load_rules()):
-            groups[r["input_bioproject"]].append(r)
+        resolved = typedict.resolve_presets(a.type, td) if a.type else None
+        if a.platform:
+            resolved = typedict.with_platform(resolved or [], a.platform, td)
+        if resolved:
+            print("[06_download] 生效筛选规则 (预设间 OR, 条件间 AND):\n  " + "\n  ".join(typedict.describe(resolved)))
+        rows = classify_runs(rows, load_rules(a.rules, a.type_dict))
+        need_long = bool(resolved) and typedict.needs_long_type(resolved)
+        need_rna = bool(resolved) and typedict.needs_rna_type(resolved)
+        if need_long or need_rna:
+            want_ann = tuple(w for w, n in (("long", need_long), ("rna", need_rna)) if n)
+            groups.update(longread.gather(eu, rows, td, want_ann))   # 补取注释, 再按当前字典判 long_type / rna_type
+            if need_long:
+                groups = {p: add_long_type(rs, td) for p, rs in groups.items()}
+            if need_rna:
+                groups = {p: add_rna_type(rs, td) for p, rs in groups.items()}
+        else:
+            for r in rows:
+                groups[r["input_bioproject"]].append(r)
         cap = None if a.max_gb is None else longread.cap_mib(a.max_gb)
-        want = parse_types(a.type) if a.type else None
-        pl, sm = longread.plan_typed(groups, want, cap, a.over_limit or "skip")
+        want = typedict.matcher(resolved) if resolved else None
+        pl, sm = longread.plan_typed(groups, want, cap, a.over_limit or "skip", run_cap)
         return pl, sm, src
-    groups.update(longread.gather(eu, rows))
+    groups.update(longread.gather(eu, rows, td))
     cap = longread.cap_mib(DEFAULT_MAX_GB if a.max_gb is None else a.max_gb)
-    pl, sm = longread.plan(groups, a.long_read, cap, a.over_limit or "skip", a.include_unknown)
+    pl, sm = longread.plan(groups, a.long_read, cap, a.over_limit or "skip", a.include_unknown, run_cap, td)
     return pl, sm, src
 
 
@@ -371,6 +385,12 @@ def run_long_read(a, eutils):
 
 
 def run(a, eutils=None):
+    if a.list_types:
+        rows = typedict.list_types(typedict.load(a.type_dict))
+        w = max(len(r[0]) for r in rows)
+        for n, desc, cond in rows:
+            print(f"{n:<{w}}  {desc}\n{'':<{w}}    {cond}")
+        return 0
     check_long_read(a)
     # 输入先解析: 非法条目 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
     ids = None

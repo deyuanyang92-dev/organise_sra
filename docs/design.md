@@ -65,6 +65,8 @@
 
 ## 4. 数据类型判别（04）
 
+> 长读长（HiFi/CLR/ONT）判别规则、`download --type` 预设、SRA 受控词表均在 `typedict.json`，可用 `--type-dict` 覆盖，见 [typedict.md](typedict.md)；SRA 元数据模型见 [sra_metadata.md](sra_metadata.md)。
+
 NCBI 没有"浅层测序"字段，按**样本**数据量推断（同一 BioSample、同 LibraryStrategy、同平台类型的 run 碱基数之和；BioSample 为空时用 Run）。规则顺序与阈值在 `rules.json`，用户可用 `table --rules my.json` 替换：
 
 1. WGS + METAGENOMIC/METATRANSCRIPTOMIC → `WGS_metagenomic`

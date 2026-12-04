@@ -10,18 +10,26 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from .. import layout
-from ..classify import add_id_level, classify_runs, load_rules, ordered_categories, summarize_samples, summarize_species
+from .. import layout, typedict
+from ..classify import (
+    add_id_level,
+    add_rna_type,
+    classify_runs,
+    load_rules,
+    ordered_categories,
+    summarize_samples,
+    summarize_species,
+)
 from ..cli.parser import parse_strict
+from ..io.sheets import write_report
 from ..io.tsv import read_tsv, write_tsv
-from ..io.xlsx import write_xlsx
 from ..ncbi.parse import norm_taxid
-from ..paths import add_common, data_dir, name_of, report_dir, summary, today
+from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
 
 CAT_SHEETS = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "Hi-C"]
 QC_CATS = ["WGS_metagenomic", "low_data_WGS"]
 DERIVED = ["platform_type_derived", "sample_key_derived", "BioProject_derived", "sample_total_Gb_derived", "category_derived",
-           "category_rule_derived", "mt_assembly_derived", "id_level_derived", "id_qualifier_derived"]
+           "category_rule_derived", "rna_type_derived", "rna_type_rule_derived", "mt_assembly_derived", "id_level_derived", "id_qualifier_derived"]
 
 
 def lines_of(path):
@@ -88,8 +96,10 @@ def qc_table(cols, t, d, manifest, rules):
     return ["issue", "Run", "detail"], rows
 
 
-def fingerprint(d, rules, xlsx_dir):
-    h = hashlib.sha1(json.dumps([rules, str(xlsx_dir)], sort_keys=True).encode())
+def fingerprint(d, rules, xlsx_dir, fmt="xlsx", td=None):
+    # rna_type_derived 由字典 single_cell 判定, 字典变了必须重算
+    sc = (td or typedict.load())["single_cell"]
+    h = hashlib.sha1(json.dumps([rules, str(xlsx_dir), sc] + ([fmt] if fmt != "xlsx" else []), sort_keys=True).encode())
     # issues 工作表还读取这三份清单和 manifest 的 problems, 也要进指纹
     try:
         h.update(json.dumps(json.loads(layout.at(d, "manifest.json").read_text(encoding="utf-8")).get("problems", []),
@@ -109,6 +119,7 @@ def fingerprint(d, rules, xlsx_dir):
 
 def add_arguments(p):
     add_common(p)
+    add_format(p)
     p.add_argument("--rules", help="分类规则 json, 替换内置 rules.json")
     p.add_argument("--mt-min-gb", type=float, help="mt_assembly_derived 的界限 (Gb/样本), 默认 rules.json 的 mt_min_gb=2")
     p.add_argument("--full", action="store_true", help="输入没变也重做")
@@ -125,7 +136,7 @@ def run(a):
     rules = load_rules(a.rules)
     if a.mt_min_gb is not None:
         rules["mt_min_gb"] = a.mt_min_gb
-    fp = fingerprint(d, rules, report_dir(a))
+    fp = fingerprint(d, rules, report_dir(a), a.report_format)
     try:
         old = json.loads(stamp.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -141,7 +152,7 @@ def run(a):
 
     if runinfo[1]:
         cols, t = merge(runinfo, annotate, taxonomy)
-        t = add_id_level(classify_runs(t, rules))
+        t = add_id_level(add_rna_type(classify_runs(t, rules)))
         cols += [c for c in DERIVED if c not in cols]
     else:
         cols, t = runinfo[0] + ["category_derived", "category_rule_derived"], []
@@ -164,7 +175,7 @@ def run(a):
     for name, (c, _r) in sheets.items():                 # keep empty sheets present with headers
         if not c:
             sheets[name] = (["(empty)"], [])
-    path = write_xlsx(report_dir(a) / f"{name_of(a)}_SRA_{today()}.xlsx", sheets)
+    path = write_report(report_dir(a) / f"{name_of(a)}_SRA_{today()}", sheets, a.report_format)[0]
     layout.out(d, "table.stamp.json").write_text(json.dumps({"sha1": fp, "xlsx": str(path), "date": today()}), encoding="utf-8")
 
     counts = Counter(r["category_derived"] for r in t)
