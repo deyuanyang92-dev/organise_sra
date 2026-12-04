@@ -271,3 +271,153 @@ def test_empty_project_has_summary_row(tmp_path):
     pl, sm = longread.plan({"PRJEMPTY": []}, "both", CAP)
     assert pl == [] and sm == [{"input_bioproject": "PRJEMPTY", "candidates": 0, "candidate_MiB": 0,
                                 "selected": 0, "selected_MiB": 0, "cap_MiB": CAP}]
+
+
+# ---- Phase 6: download 长读长 CLI 与确认 (design v2 5.1 / 5.5) ----
+def _fake_ncbi(monkeypatch, bps):
+    """假传输: esearch 给 1 条, efetch runinfo / xml 返回各夹具; 返回传输对象 (可查请求)."""
+    from conftest import fake_eutils
+
+    from organise_sra.fetch import download
+    csv_all = "".join((LR / f"{bp}.runinfo.csv").read_text(encoding="utf-8") for bp in bps)
+    header, *_ = csv_all.splitlines()
+    body = header + "\n" + "".join(ln + "\n" for bp in bps
+                                 for ln in (LR / f"{bp}.runinfo.csv").read_text(encoding="utf-8").splitlines()[1:])
+    xml = (LR / "PRJEB64071.sra.xml").read_text(encoding="utf-8")
+    if "PRJEB77886" in bps:
+        xml = (LR / "PRJEB77886.sra.xml").read_text(encoding="utf-8")
+    eu, t = fake_eutils([
+        ("esearch.fcgi", '{"esearchresult": {"count": "1", "webenv": "W", "querykey": "1", "idlist": ["1"]}}'),
+        ("rettype=runinfo", body),
+        ("efetch.fcgi", xml),
+    ])
+    monkeypatch.setattr(download, "Eutils", lambda *a, **k: eu)
+    return t
+
+
+def _cli(*argv):
+    from organise_sra.cli.main import main
+    return main(list(argv))
+
+
+def _plan_rows(path):
+    return [ln for ln in path.read_text(encoding="utf-8").splitlines()[1:]]
+
+
+def test_cli_prjeb64071_dry_run(tmp_path, monkeypatch, capsys):
+    from test_download import fake_kf
+    kf = fake_kf(tmp_path)
+    _fake_ncbi(monkeypatch, ["PRJEB64071"])
+    out = tmp_path / "o"
+    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "--dry-run", "-o", str(out),
+                "--kingfisher-bin", kf) == 0
+    got = _plan_rows(out / "lists" / "longread_plan.tsv")
+    want = [ln for ln in _plan_rows(LR / "expected_default_plan.tsv") if ln.startswith("PRJEB64071\t")]
+    assert len(got) == 3 and got == want
+    text = capsys.readouterr().out
+    assert "PRJEB64071" in text and "选 1 run" in text
+    assert not (out / "calls.txt").exists() and not (out / "fastq").exists()
+
+
+def test_dry_run_without_kingfisher(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.delenv("KINGFISHER", raising=False)
+    _fake_ncbi(monkeypatch, ["PRJEB64071"])
+    out = tmp_path / "o"
+    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "--dry-run", "-o", str(out)) == 0
+    assert (out / "lists" / "longread_plan.tsv").exists()
+
+
+def test_not_confirmed_exit3(tmp_path, monkeypatch, capsys):
+    from test_download import fake_kf
+    kf = fake_kf(tmp_path)
+    _fake_ncbi(monkeypatch, ["PRJEB64071"])
+    out = tmp_path / "o"
+    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "-o", str(out),
+                "--kingfisher-bin", kf, "--no-check") == 3
+    assert "--yes" in capsys.readouterr().err
+    assert not (out / "calls.txt").exists()
+
+
+def test_yes_downloads_selected(tmp_path, monkeypatch):
+    from test_download import fake_kf
+    kf = fake_kf(tmp_path)
+    _fake_ncbi(monkeypatch, ["PRJEB64071"])
+    out = tmp_path / "o"
+    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "--yes", "-o", str(out),
+                "--kingfisher-bin", kf, "--no-check") == 0
+    calls = (out / "calls.txt").read_text().splitlines()
+    assert len(calls) == 1 and "-r ERR11673233 " in calls[0]
+
+
+def test_confirm_gb_requires_terminal(tmp_path, monkeypatch):
+    from test_download import fake_kf
+    kf = fake_kf(tmp_path)
+    _fake_ncbi(monkeypatch, ["PRJEB64071"])
+    out = tmp_path / "o"
+    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "--yes", "--confirm-gb", "5", "-o", str(out),
+                "--kingfisher-bin", kf, "--no-check") == 3
+    assert not (out / "calls.txt").exists()
+
+
+def test_summary_warns_zero(tmp_path, monkeypatch, capsys):
+    _fake_ncbi(monkeypatch, ["PRJEB77886"])
+    out = tmp_path / "o"
+    assert _cli("download", "-p", "PRJEB77886", "--long-read", "both", "--dry-run", "-o", str(out)) == 0
+    text = capsys.readouterr().out
+    assert "0 个 run 可选" in text and "21.8 GiB" in text
+
+
+def test_plain_download_unchanged(tmp_path, monkeypatch):
+    from test_download import fake_kf
+
+    from organise_sra.fetch import download
+    kf = fake_kf(tmp_path)
+    monkeypatch.setattr(download, "bioproject_runs", lambda eu, accs, *_, **kw: {a: ["SRR5", "SRR1"] for a in accs})
+    monkeypatch.setattr(download, "Eutils", lambda *a, **k: None)
+    out = tmp_path / "o"
+    assert _cli("download", "-p", "PRJEB1", "-o", str(out), "--kingfisher-bin", kf, "--no-check") == 0
+    assert sorted((out / "fastq").glob("*_1.fastq.gz"))[0].name == "SRR1_1.fastq.gz"
+    assert not (out / "lists").exists()          # 不做类型过滤, 也不写长读长计划
+
+
+def test_runinfo_file_input(tmp_path, monkeypatch):
+    _fake_ncbi(monkeypatch, ["PRJEB64071"])
+    out = tmp_path / "o"
+    assert _cli("download", "--runinfo-file", str(LR / "PRJEB64071.runinfo.csv"), "--long-read", "both",
+                "--dry-run", "-o", str(out)) == 0
+    assert len(_plan_rows(out / "lists" / "longread_plan.tsv")) == 3
+
+
+@pytest.mark.parametrize("argv", [
+    ["-p", "PRJEB64071", "--max-gb", "20", "--dry-run"],
+    ["-p", "PRJEB64071", "--long-read", "both", "--max-gb", "0", "--dry-run"],
+    ["-p", "PRJEB64071", "--long-read", "both", "--max-gb", "-1", "--dry-run"],
+    ["--taxon", "Polynoidae", "--long-read", "hifi", "--dry-run"],
+    ["-p", "PRJEB64071", "--long-read", "pacbio"],
+    ["-p", "PRJEB64071", "--over-limit", "smallest"],
+    ["-p", "PRJEB64071", "--include-unknown"],
+    ["-r", "ERR11673233", "--long-read", "both", "--dry-run"],
+    ["--long-read", "both", "--dry-run"],
+    ["-p", "PRJEB64071", "--runinfo-file", "x.csv", "--long-read", "both"],
+])
+def test_usage_errors_rc2_no_files(argv, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert _cli("download", *argv) == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_invalid_long_read_lists_choices(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert _cli("download", "-p", "PRJEB64071", "--long-read", "pacbio") == 2
+    err = capsys.readouterr().err
+    assert "both" in err and "hifi" in err and "ont" in err
+
+
+def test_help_lists_long_read_options(capsys):
+    with pytest.raises(SystemExit):
+        from organise_sra.cli.parser import build_parser
+        build_parser().parse_args(["download", "-h"])
+    out = capsys.readouterr().out
+    for opt in ("--long-read", "--max-gb", "--over-limit", "--include-unknown", "--confirm-gb", "--max-runs"):
+        assert opt in out

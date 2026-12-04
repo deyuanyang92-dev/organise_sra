@@ -68,6 +68,8 @@ def _main(argv):
     cfg = Config.from_namespace(ns)
     if hasattr(ns, "run_identifiers") or hasattr(ns, "taxon"):      # 输入源参数先查, 出错时不建任何文件
         source.preflight(ns, need=ns.cmd in ("inventory", "runinfo", "fetch", "genome"))
+    if ns.cmd == "download":                                         # 长读长选项的用法错误同样不建任何文件
+        command_module("download").check_long_read(ns)
     out = outdir_of(ns)
     if out is not None and not cfg.no_log:
         runlog.start(out, argv, __version__, cfg.verbose)

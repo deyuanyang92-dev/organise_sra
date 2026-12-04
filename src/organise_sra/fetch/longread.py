@@ -8,11 +8,33 @@ from pathlib import Path
 
 from ..classify import add_long_type
 from ..io.tsv import num, write_list, write_tsv
+from ..ncbi.parse import parse_sra_packages
 from ..paths import emit
+from ..source import ACC_BATCH
 
 WANT = {"both": ("HiFi", "ONT"), "hifi": ("HiFi",), "ont": ("ONT",)}
 PLAN_COLS = ["input_bioproject", "Run", "long_type_derived", "size_MB", "selected", "reason"]
 SUMMARY_COLS = ["input_bioproject", "candidates", "candidate_MiB", "selected", "selected_MiB", "cap_MiB"]
+
+
+LONG_PLATFORMS = ("PACBIO_SMRT", "OXFORD_NANOPORE")
+ANNOTATE_COLS = ("original_files", "library_protocol", "experiment_title", "design_description")
+
+
+def gather(eu, rows):
+    """RunInfo 行 (含 input_bioproject) -> {input_bioproject: [行]}; 长读长平台的行补取 SRA XML 里的
+    original_files / library_protocol 等 (long_type 要用), 其余平台的行不需要, 不取."""
+    todo = [r["Run"] for r in rows if r.get("Platform") in LONG_PLATFORMS]
+    xml = {}
+    for page in eu.map_parallel(lambda b: eu.efetch_ids("sra", b),
+                                [todo[i:i + ACC_BATCH] for i in range(0, len(todo), ACC_BATCH)]):
+        for x in parse_sra_packages(page):
+            xml.setdefault(x["Run"], x)
+    groups = {}
+    for r in rows:
+        x = xml.get(r["Run"], {})
+        groups.setdefault(r["input_bioproject"], []).append({**r, **{c: x.get(c, "") for c in ANNOTATE_COLS}})
+    return groups
 
 
 def cap_mib(max_gb):
