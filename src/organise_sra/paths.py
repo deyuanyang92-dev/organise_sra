@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from . import runlog
+from .exceptions import UsageError
 from .ncbi.eutils import load_identity
 
 
@@ -12,25 +13,54 @@ def today():
     return os.environ.get("ORGANISE_SRA_TODAY") or datetime.date.today().isoformat()
 
 
+def add_name(p):
+    p.add_argument("--name", help="项目名, 只用于输出目录 (默认 ./<name>_sra) 与文件名; 缺省取 --taxon、"
+                                  "清单文件名或第一个项目号")
+
+
 def add_common(p):
-    p.add_argument("taxon", help="类群名 (如 Polynoidae); --runs/--runinfo-file 模式下作项目名")
-    p.add_argument("-o", "--outdir", help="输出目录, 默认 ./<taxon>_sra")
+    add_name(p)
+    p.add_argument("-o", "--outdir", help="输出目录, 默认 ./<name>_sra")
     p.add_argument("--report-dir", help="Excel 输出目录, 默认同 --outdir")
-    add_ncbi(p, taxon=False)
+    add_ncbi(p)
 
 
-def add_ncbi(p, taxon=True):
-    """NCBI 身份与连接选项; taxon=True 时也加类群位置参数 (没有项目目录的命令用)."""
-    if taxon:
-        p.add_argument("taxon", help="类群名 (如 Polynoidae) 或项目名")
+def add_ncbi(p):
+    """NCBI 身份与连接选项."""
     p.add_argument("--email", help="NCBI 联系邮箱 (也可用 NCBI_EMAIL)")
     p.add_argument("--api-key", help="NCBI API key, 有 key 快 3 倍 (也可用 NCBI_API_KEY)")
     p.add_argument("--ncbi-proxy", choices=["auto", "direct", "env"],
                    help="连 NCBI: auto 先试直连 (默认), direct 不走代理, env 用 http(s)_proxy (也可 ORGANISE_SRA_PROXY)")
 
 
+def name_of(a):
+    """项目名: --name > --taxon > --taxid > --runs/--runinfo-file 的文件名 > 第一个项目号 > runs (只给 -r) > -o 目录名."""
+    g = lambda k: getattr(a, k, None)  # noqa: E731
+    if g("name"):
+        return g("name")
+    if g("taxon"):
+        return g("taxon")
+    if g("taxid"):
+        return f"taxid{g('taxid')}"
+    for k in ("runs", "runinfo_file"):
+        if g(k):
+            return Path(g(k)).stem
+    if g("bioprojects"):
+        return g("bioprojects")[0].upper()
+    if g("run_identifiers"):
+        return "runs"
+    if g("outdir"):
+        n = Path(g("outdir")).name
+        return n[:-4] if n.endswith("_sra") else n
+    raise UsageError("没有项目名: 请给 --name、--taxon、--taxid、--runs、--runinfo-file、-p 或 -o")
+
+
+def outdir_of(a):
+    return Path(a.outdir or f"{name_of(a)}_sra")
+
+
 def data_dir(a):
-    d = Path(a.outdir or f"{a.taxon}_sra")
+    d = outdir_of(a)
     d.mkdir(parents=True, exist_ok=True)
     runlog.params(a)
     return d

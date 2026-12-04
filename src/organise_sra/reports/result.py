@@ -11,7 +11,7 @@ from ..cli.parser import parse_strict
 from ..exceptions import DataError
 from ..io.tsv import read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
-from ..paths import add_common, data_dir, report_dir, summary, today
+from ..paths import add_common, data_dir, name_of, report_dir, summary, today
 
 COLS = ["family", "genus", "species", "category_derived", "Run", "Gb"]
 
@@ -60,12 +60,12 @@ def run(a):
     worms = {}
     if a.worms:
         if not (d / "worms.tsv").exists():
-            raise DataError("worms.tsv not found; run: organise-sra worms " + a.taxon)
+            raise DataError("worms.tsv not found; run: organise-sra worms " + name_of(a))
         worms = {w["TaxID"]: w for w in read_tsv(d / "worms.tsv")[1]}
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
     rows = result_rows(table, types, worms)
     rd = report_dir(a)
-    write_tsv(rd / f"{a.taxon}_result_{today()}.tsv", COLS, rows)
-    path = write_xlsx(rd / f"{a.taxon}_result_{today()}.xlsx", {"result": (COLS, rows)})
+    write_tsv(rd / f"{name_of(a)}_result_{today()}.tsv", COLS, rows)
+    path = write_xlsx(rd / f"{name_of(a)}_result_{today()}.xlsx", {"result": (COLS, rows)})
     summary("result", [f"{len(rows)} runs, {sum(r['Gb'] for r in rows):.1f} Gb total", f"-> {path}"])
     return 0

@@ -53,7 +53,7 @@ def run(a, eutils=None):
     out.mkdir(parents=True, exist_ok=True)
     lst = out / "lineage_runs.txt"
     lst.write_text("".join(r + "\n" for r in runs))
-    common = [stem, "-o", str(out)] + sum(([f"--{k}", v] for k, v in
+    common = ["--name", stem, "-o", str(out)] + sum(([f"--{k}", v] for k, v in
                                            (("email", a.email), ("api-key", a.api_key)) if v), [])
     rc = runinfo.main(common + ["--runs", str(lst)], eutils=eutils)
     if rc and not (out / "runinfo.tsv").exists():

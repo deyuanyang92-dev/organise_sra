@@ -15,9 +15,9 @@ def test_log_written_for_clean(project):
     d = Path.cwd() / "out"
     d.mkdir()
     (d / "table.tsv").write_text("Run\nSRR1\n", encoding="utf-8")
-    assert cli.main(["clean", "T", "-o", str(d), "--api-key", "SECRET123"]) == 0
+    assert cli.main(["clean", "--name", "T", "-o", str(d), "--api-key", "SECRET123"]) == 0
     log = (d / "run.log").read_text(encoding="utf-8")
-    assert f"command : organise-sra clean T -o {d} --api-key ***" in log
+    assert f"command : organise-sra clean --name T -o {d} --api-key ***" in log
     assert "SECRET123" not in log
     assert "### step: clean" in log
     assert "table.tsv  (" in log                       # file present before the step

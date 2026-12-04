@@ -59,7 +59,7 @@ def test_genome_from_existing_table(project):
     (d / "manifest.json").write_text(json.dumps({"mode": "taxon", "taxid": "6340"}))
     eu, t = fake_eutils([("esearch", json.dumps({"esearchresult": {"count": "1", "webenv": "W", "querykey": "1",
                                                                    "idlist": ["1"]}})), ("esummary", ASM)])
-    assert genome.main([TAXON], eutils=eu) == 0
+    assert genome.main(["--name", TAXON], eutils=eu) == 0
     assert "txid6340%5BOrganism%3Aexp%5D" in t.urls[0]                          # 类群模式: 一次子树检索
     _, sp = read_tsv(d / "genome" / "genome_species.tsv")
     s = {r["ScientificName"]: r for r in sp}
@@ -79,6 +79,6 @@ def test_genome_sizes_file_overrides(project, tmp_path):
     write_tsv(d / "table.tsv", list(rows[0]), rows)
     sz = tmp_path / "sizes.tsv"
     sz.write_text("species\tMb\nWorma two\t500\n")
-    assert genome.main([TAXON, "--genome-sizes", str(sz), "--no-assembly"]) == 0
+    assert genome.main(["--name", TAXON, "--genome-sizes", str(sz), "--no-assembly"]) == 0
     r = read_tsv(d / "genome" / "genome_species.tsv")[1][0]
     assert r["genome_size_Mb"] == "500.0" and r["WGS_x"] == "80.0" and r["tier"] == "C"

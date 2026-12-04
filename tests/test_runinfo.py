@@ -75,7 +75,7 @@ def manifest(project):
 
 
 def test_step01_taxon_invariant_ok(project):
-    rc, _ = run01([TAXON, "--taxid", "46593"], [("esearch", esearch_json(2)), ("efetch", RUNINFO)])
+    rc, _ = run01(["--name", TAXON, "--taxid", "46593"], [("esearch", esearch_json(2)), ("efetch", RUNINFO)])
     assert rc == 0
     m = manifest(project)
     assert m["ok"] is True and m["experiments"] == 2 and m["runs"] == 3
@@ -85,14 +85,14 @@ def test_step01_taxon_invariant_ok(project):
 
 
 def test_step01_invariant_mismatch(project):
-    rc, _ = run01([TAXON, "--taxid", "46593"], [("esearch", esearch_json(3)), ("efetch", RUNINFO)])
+    rc, _ = run01(["--name", TAXON, "--taxid", "46593"], [("esearch", esearch_json(3)), ("efetch", RUNINFO)])
     assert rc == 1
     m = manifest(project)
     assert m["ok"] is False and any("Experiment" in p for p in m["problems"])
 
 
 def test_max_experiments_guard(project):
-    rc, t = run01([TAXON, "--taxid", "1"], [("esearch", esearch_json(300000))])
+    rc, t = run01(["--name", TAXON, "--taxid", "1"], [("esearch", esearch_json(300000))])
     assert rc == 2
     assert not any("efetch" in u for u in t.urls)
 
@@ -100,7 +100,7 @@ def test_max_experiments_guard(project):
 def test_runs_not_found(project, tmp_path):
     lst = tmp_path / "runs.txt"
     lst.write_text("SRR1\nSRR2\n\nSRR3\nSRR3\nSRR999\n")
-    rc, t = run01([TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
+    rc, t = run01(["--name", TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
     assert rc == 0
     assert len(t.urls) == 1 and "id=SRR1%2CSRR2%2CSRR3%2CSRR999" in t.urls[0] and "rettype=runinfo" in t.urls[0]
     nf = (project / "runs_not_found.txt").read_text().split()
@@ -109,7 +109,7 @@ def test_runs_not_found(project, tmp_path):
 
 
 def test_runinfo_file_quirks(project):
-    rc, t = run01([TAXON, "--runinfo-file", str(FIX / "runinfo.csv")], [])
+    rc, t = run01(["--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")], [])
     assert rc == 0 and t.urls == []
     m = manifest(project)
     assert m["mode"] == "runinfo" and m["runs"] == 3
@@ -166,24 +166,23 @@ def test_runs_mode_batches_in_parallel(project, tmp_path):
     from organise_sra.steps.runinfo import ACC_BATCH
     lst = tmp_path / "runs.txt"
     lst.write_text("".join(f"SRR{i}\n" for i in range(1, ACC_BATCH * 2 + 2)))
-    rc, t = run01([TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
+    rc, t = run01(["--name", TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
     assert len(t.urls) == 3 and not any("esearch" in u for u in t.urls)
     assert all(len(u) < 1200 for u in t.urls)                     # 直连不超 DIRECT_MAX
 
 
 def test_runs_case_and_invalid(project, tmp_path):
     lst = tmp_path / "runs.txt"
-    lst.write_text("srr1\nSRR2,SRR3\nSRX99\n")
-    rc, t = run01([TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
+    lst.write_text("srr1\nSRR2,SRR3\nSRR99\n")
+    rc, t = run01(["--name", TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
     assert rc == 0
-    assert (project / "runs_not_found.txt").read_text().split() == ["SRX99"]
-    assert "SRX99" not in t.urls[0]
+    assert (project / "runs_not_found.txt").read_text().split() == ["SRR99"]
 
 
 def test_runinfo_file_without_required_columns(project, tmp_path):
     f = tmp_path / "x.csv"
     f.write_text("Run;LibraryStrategy\nSRR1;WGS\n")
-    rc, _ = run01([TAXON, "--runinfo-file", str(f)], [])
+    rc, _ = run01(["--name", TAXON, "--runinfo-file", str(f)], [])
     assert rc == 1
 
 
@@ -191,5 +190,5 @@ def test_runs_not_found_cleared_in_other_modes(project, tmp_path):
     d = project
     d.mkdir(parents=True)
     (d / "runs_not_found.txt").write_text("SRR_OLD\n")
-    run01([TAXON, "--runinfo-file", str(FIX / "runinfo.csv")], [])
+    run01(["--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")], [])
     assert (d / "runs_not_found.txt").read_text() == ""

@@ -33,7 +33,8 @@ from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import RANKS, norm_taxid
-from ..paths import add_common, data_dir, identity, report_dir, summary, today
+from ..paths import add_common, data_dir, identity, name_of, report_dir, summary, today
+from ..source import add_source_arguments, forward_argv
 
 ROLES = ["HiFi", "PacBio", "ONT", "WGS", "HiC", "RNA", "IsoSeq"]
 LONG = ("HiFi", "PacBio", "ONT")
@@ -150,6 +151,7 @@ def tier_of(gb, size_mb, a):
 
 def add_arguments(p):
     add_common(p)
+    add_source_arguments(p)
     p.add_argument("--refresh", action="store_true", help="忽略已有 table.tsv, 重新跑 01–04")
     p.add_argument("--genome-size", type=float, help="所有物种的基因组大小 (Mb)")
     p.add_argument("--genome-sizes", help="TaxID/物种名 与 基因组大小 (Mb) 两列表")
@@ -169,7 +171,7 @@ def main(argv, eutils=None):
 
 def _common_argv(a):
     """传给 01–04 各步骤的公共参数 (项目名、目录、NCBI 身份)."""
-    out = [a.taxon]
+    out = ["--name", name_of(a)]
     for flag, v in (("-o", a.outdir), ("--report-dir", a.report_dir), ("--email", a.email),
                     ("--api-key", a.api_key), ("--ncbi-proxy", a.ncbi_proxy)):
         if v:
@@ -182,10 +184,10 @@ def run(a, eutils=None):
     if a.refresh or not (d / "table.tsv").exists():
         from ..steps import annotate, runinfo, table, taxonomy
         for name, mod in (("runinfo", runinfo), ("annotate", annotate), ("taxonomy", taxonomy), ("table", table)):
-            sub = parse_strict(_common_argv(a), mod.add_arguments, name)
+            sub = parse_strict(_common_argv(a) + (forward_argv(a) if name == "runinfo" else []), mod.add_arguments, name)
             rc = mod.run(sub, eutils=eutils) if name != "table" else mod.run(sub)
             if rc and name in ("runinfo", "table"):
-                print(f"[genome] {name} 失败 (exit {rc}); 修复后重跑 organise-sra genome {a.taxon}")
+                print(f"[genome] {name} 失败 (exit {rc}); 修复后重跑 organise-sra genome --name {name_of(a)}")
                 return rc
     _, runs = read_tsv(d / "table.tsv")
     mf = d / "manifest.json"
@@ -295,15 +297,15 @@ def run(a, eutils=None):
                         f"无基因组大小时 ≥{a.long_gb:g} Gb / ≥{a.hic_gb:g} Gb"],
              ["tier B", "长读长达标"], ["tier C", f"二代 WGS ≥{a.short_x:g}x (无大小时 ≥{a.short_gb:g} Gb)"],
              ["tier D", "数据不足"], ["基因组大小", "--genome-sizes > --genome-size > NCBI 已有组装 total_length"],
-             ["role", "见 organise-sra genome -h"], ["下载", f"organise-sra download {a.taxon} --runs <run_list>"]]
-    xl = write_xlsx(report_dir(a) / f"{a.taxon}_genome_{today()}.xlsx",
+             ["role", "见 organise-sra genome -h"], ["下载", f"organise-sra download --name {name_of(a)} --runs <run_list>"]]
+    xl = write_xlsx(report_dir(a) / f"{name_of(a)}_genome_{today()}.xlsx",
                     {"Species": (sp_cols, sp_rows), "Runs": (run_cols, g_rows), "Assemblies": (asm_cols, asms),
                      "Rules": (["item", "rule"], rules)})
     cnt = {t: sum(r["tier"] == t for r in sp_rows) for t in "ABCD"}
     lines = [f"{len(sp_rows)} 个 TaxID 有组装可用数据 ({len(g_rows)} run); A {cnt['A']}, B {cnt['B']}, C {cnt['C']}, "
              f"D {cnt['D']}; NCBI 已有组装 {len(asms)} 个",
              "按角色 run 数: " + ", ".join(f"{k} {sum(x['role'] == k for x in g_rows)}" for k in ROLES),
-             f"-> {xl}", f"-> {lists}/<物种>_<TaxID>/all.txt  (organise-sra download {shlex.quote(a.taxon)} --runs ...)"]
+             f"-> {xl}", f"-> {lists}/<物种>_<TaxID>/all.txt  (organise-sra download --name {shlex.quote(name_of(a))} --runs ...)"]
     top = [r for r in sp_rows if r["tier"] in "AB"][:3]
     lines += [f"例: {r['ScientificName']} tier {r['tier']}: {r['tier_reason']}" for r in top[:1]]
     summary("genome", lines)

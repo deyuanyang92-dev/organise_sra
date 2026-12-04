@@ -11,7 +11,7 @@ from ..classify import ordered_categories
 from ..cli.parser import parse_strict
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import MAX_CELL, write_xlsx
-from ..paths import add_common, data_dir, report_dir, summary, today
+from ..paths import add_common, data_dir, name_of, report_dir, summary, today
 
 COLS = ["family", "genus", "species", "id_level_derived", "TaxID", "data_type", "n_samples", "n_runs", "total_Gb",
         "accessions"]
@@ -73,7 +73,7 @@ def run(a):
             x["accessions"] = x["accessions"][:MAX_CELL - 40].rsplit(";", 1)[0] + ";...(truncated, see dist.tsv)"
             cut += 1
         xrows.append(x)
-    path = write_xlsx(report_dir(a) / f"{a.taxon}_dist_{today()}.xlsx", {"Long": (COLS, xrows), "Matrix": matrix(rows)})
+    path = write_xlsx(report_dir(a) / f"{name_of(a)}_dist_{today()}.xlsx", {"Long": (COLS, xrows), "Matrix": matrix(rows)})
     summary("dist", [f"{len(rows)} 行 (TaxID × 数据类型), {len({r['TaxID'] for r in rows})} 个 TaxID",
                      f"-> {path}"] + ([f"{cut} 个登录号单元格超 Excel 上限已截断, 全量见 dist.tsv"] if cut else []))
     return 0

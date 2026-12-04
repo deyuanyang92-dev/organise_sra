@@ -12,7 +12,7 @@
 from ..classify import select_samples
 from ..cli.parser import parse_strict
 from ..io.tsv import num, read_tsv, write_tsv
-from ..paths import add_common, data_dir, summary
+from ..paths import add_common, data_dir, name_of, summary
 
 DEFAULT_TYPES = "shallow_WGS,deep_WGS,RNA-Seq"
 
@@ -57,6 +57,6 @@ def run(a):
     summary("05_select", [f"{a.type or DEFAULT_TYPES} | {a.layout} | 每组前 {a.top} 个{'样本' if a.per == 'sample' else ' run'}",
                           f"{len(sel)} 个{'样本' if a.per == 'sample' else ' run'}, {len(runs)} run, 约 {gb:.1f} Gb",
                           f"-> {out}",
-                          f"下载: organise-sra download {a.taxon}" + (f" --tag {a.tag}" if a.tag != "default" else "")])
+                          f"下载: organise-sra download --name {name_of(a)}" + (f" --tag {a.tag}" if a.tag != "default" else "")])
     return 0
 

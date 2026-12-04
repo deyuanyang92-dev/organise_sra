@@ -24,7 +24,7 @@ def test_selected_sample_brings_all_runs(project):
     d.mkdir(parents=True)
     rows = [s("A", 2, runs="SRR1;SRR2"), s("B", 1, cat="Hi-C", runs="SRR3")]
     write_tsv(d / "samples.tsv", list(rows[0]), rows)
-    assert load_step("05_select").main([TAXON, "--type", "shallow_WGS"]) == 0
+    assert load_step("05_select").main(["--name", TAXON, "--type", "shallow_WGS"]) == 0
     assert (d / "run_list_default.txt").read_text().split() == ["SRR1", "SRR2"]
     assert (d / "selected_default.tsv").exists()
 
@@ -58,7 +58,7 @@ def test_select_empty(project):
     d.mkdir(parents=True)
     (d / "samples.tsv").write_text("sample_key_derived\tcategory_derived\tTaxID\tBioProject\ttotal_Gb\t"
                                    "LibraryLayout\tPlatform\truns\n")
-    assert load_step("05_select").main([TAXON]) == 0
+    assert load_step("05_select").main(["--name", TAXON]) == 0
     assert (d / "run_list_default.txt").read_text() == ""
 
 
@@ -66,7 +66,7 @@ def test_per_run_with_no_runs(project):
     d = project
     d.mkdir(parents=True)
     (d / "table.tsv").write_text("Run\tcategory_derived\tbases\n")
-    assert load_step("05_select").main([TAXON, "--per", "run"]) == 0
+    assert load_step("05_select").main(["--name", TAXON, "--per", "run"]) == 0
     assert (d / "run_list_default.txt").read_text() == ""
 
 

@@ -10,7 +10,7 @@ from ..cli.parser import parse_strict
 from ..exceptions import UsageError
 from ..io.tsv import read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
-from ..paths import add_common, data_dir, report_dir, summary, today
+from ..paths import add_common, data_dir, name_of, report_dir, summary, today
 
 BASE = ["family", "genus", "species", "data_type", "accession"]
 
@@ -50,6 +50,6 @@ def run(a):
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
     cols, rows = brief_rows(table, types, add)
     write_tsv(d / "brief.tsv", cols, rows)
-    path = write_xlsx(report_dir(a) / f"{a.taxon}_brief_{today()}.xlsx", {"brief": (cols, rows)})
+    path = write_xlsx(report_dir(a) / f"{name_of(a)}_brief_{today()}.xlsx", {"brief": (cols, rows)})
     summary("brief", [f"{len(rows)} run, {len({r['species'] for r in rows} - {''})} 个种", f"-> {path}"])
     return 0

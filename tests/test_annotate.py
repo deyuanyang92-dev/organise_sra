@@ -40,7 +40,7 @@ def write_runinfo(project, runs):
 def test_step02_keys_by_run(project):
     d = write_runinfo(project, ["SRR37048088"])
     eu, _ = fake_eutils([("esearch", ESEARCH), ("efetch", XML)])
-    assert load_step("02_annotate").main([TAXON], eutils=eu) == 0
+    assert load_step("02_annotate").main(["--name", TAXON], eutils=eu) == 0
     lines = (d / "annotate.tsv").read_text(encoding="utf-8").splitlines()
     assert lines[0].split("\t")[0] == "Run" and len(lines) == 2
 
@@ -48,7 +48,7 @@ def test_step02_keys_by_run(project):
 def test_step02_missing_runs_reported(project):
     d = write_runinfo(project, ["SRR37048088", "SRR0000001"])
     eu, _ = fake_eutils([("esearch", ESEARCH), ("efetch", XML)])
-    assert load_step("02_annotate").main([TAXON], eutils=eu) == 1
+    assert load_step("02_annotate").main(["--name", TAXON], eutils=eu) == 1
     assert (d / "annotate_missing.txt").read_text().split() == ["SRR0000001"]
 
 
@@ -56,7 +56,7 @@ def test_step02_taxon_mode_reuses_term(project):
     d = write_runinfo(project, ["SRR37048088"])
     (d / "manifest.json").write_text(json.dumps({"mode": "taxon", "term": "txid46593[Organism:exp]"}))
     eu, t = fake_eutils([("esearch", ESEARCH), ("efetch", XML)])
-    assert load_step("02_annotate").main([TAXON], eutils=eu) == 0
+    assert load_step("02_annotate").main(["--name", TAXON], eutils=eu) == 0
     assert "txid46593" in t.urls[0] and "accn" not in t.urls[0]
     assert "retmax=100" in t.urls[1]
 
@@ -114,7 +114,7 @@ def test_step02_from_kingfisher_file(project, tmp_path):
     import csv
     d = write_runinfo(project, ["SRR1", "SRR2", "SRR3"])
     eu, t = fake_eutils([])                                   # 不应联网
-    assert load_step("02_annotate").main([TAXON, "--annotations", str(kf_file(tmp_path))], eutils=eu) == 1
+    assert load_step("02_annotate").main(["--name", TAXON, "--annotations", str(kf_file(tmp_path))], eutils=eu) == 1
     assert t.urls == []
     rows = list(csv.DictReader((d / "annotate.tsv").open(encoding="utf-8"), delimiter="\t"))
     assert [r["Run"] for r in rows] == ["SRR1", "SRR2"]
@@ -128,4 +128,4 @@ def test_step02_from_kingfisher_file(project, tmp_path):
 def test_step02_from_kingfisher_csv(project, tmp_path):
     write_runinfo(project, ["SRR1", "SRR2"])
     eu, _ = fake_eutils([])
-    assert load_step("02_annotate").main([TAXON, "--annotations", str(kf_file(tmp_path, ","))], eutils=eu) == 0
+    assert load_step("02_annotate").main(["--name", TAXON, "--annotations", str(kf_file(tmp_path, ","))], eutils=eu) == 0

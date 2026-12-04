@@ -1,13 +1,16 @@
-"""读用户自己的表 (TSV / CSV / .xlsx 第一个工作表), 取其中一列 run 号. 纯标准库."""
+"""读用户自己的表 (TSV / CSV / .xlsx 第一个工作表), 取其中一列 run 号 / 项目号. 纯标准库."""
 import csv
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import List
 
 from ..exceptions import UsageError
 
-ACC = re.compile(r"^[SED]RR\d+$")
+ACC = re.compile(r"^[SED]RR\d+$")                                  # run 号
+PROJ = re.compile(r"^(PRJ[EDN][A-Z]\d+|[SED]RP\d+)$")             # BioProject / SRA Study 号
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
 
@@ -74,12 +77,36 @@ def read_table(path, sheet=None):
 
 
 def tokens(cell):
-    """一个单元格可含多个 run: 'SRR1;SRR2' / 'SRR1, SRR2'."""
+    """一个单元格可含多个号: 'SRR1;SRR2' / 'SRR1, SRR2'; 转大写."""
     return [x.upper() for x in re.split(r"[\s,;]+", cell.strip()) if x]
 
 
-def pick_column(header, rows, column=None):
-    """column: 列名 (不分大小写) 或 1 起的列号; 不给则取 run 号比例最高的列. -> 列下标."""
+def is_id(tok):
+    return bool(ACC.match(tok) or PROJ.match(tok))
+
+
+@dataclass
+class Ids:
+    """读表的结果: run 号、项目号、非法条目 (均去重保序)."""
+
+    runs: List[str] = field(default_factory=list)
+    projects: List[str] = field(default_factory=list)
+    invalid: List[str] = field(default_factory=list)
+
+
+def classify(toks, ids=None):
+    """把号按类别并入 ids (去重保序); 返回 ids."""
+    ids = ids or Ids()
+    for t in toks:
+        t = t.upper()
+        bucket = ids.runs if ACC.match(t) else ids.projects if PROJ.match(t) else ids.invalid
+        if t not in bucket:
+            bucket.append(t)
+    return ids
+
+
+def pick_column(header, rows, column=None, accept=is_id):
+    """column: 列名 (不分大小写) 或 1 起的列号; 不给则取第一个"多数值是合法号"的列, 没有则取合法号最多的列. -> 列下标."""
     if column:
         if str(column).isdigit() and not any(h == str(column) for h in header):
             j = int(column) - 1
@@ -92,31 +119,51 @@ def pick_column(header, rows, column=None):
         return low.index(str(column).lower())
     best, j_best = 0, None
     for j in range(len(header)):
-        vals = [r[j] for r in rows if r[j].strip()] + ([header[j]] if ACC.match(header[j].upper()) else [])
-        hit = sum(all(ACC.match(t) for t in tokens(v)) for v in vals)
+        vals = [r[j] for r in rows if r[j].strip()] + ([header[j]] if accept(header[j].upper()) else [])
+        hit = sum(all(accept(t) for t in tokens(v)) for v in vals)
+        if vals and hit * 2 > len(vals):
+            return j
         if hit > best:
             best, j_best = hit, j
     if j_best is None:
-        raise UsageError("表中没有 SRR/ERR/DRR 号; 用 --column 指定列")
+        raise UsageError("表中没有 SRR/ERR/DRR 或 PRJ*/SRP 号; 用 --column 指定列")
     return j_best
 
 
 def has_header(header):
-    """首行本身就是 run 号 (无表头的单列清单)."""
-    return not any(ACC.match(t) for h in header for t in tokens(h))
+    """首行本身就是 run 号或项目号 (无表头的清单) 时为 False."""
+    return not any(is_id(t) for h in header for t in tokens(h))
 
 
-def runs_from_table(path, column=None, sheet=None):
-    """-> (合法 run 号去重保序, 非法条目, 表头, 数据行, 列下标)."""
+def _scan(path, column, sheet, accept=is_id):
+    """-> (表头, 数据行, 列下标或 None, 是否整表当清单). 无表头且没指定列时, 非 xlsx 文件按清单读全部单元格."""
     header, rows = read_table(path, sheet)
+    with open(path, "rb") as f:
+        is_zip = f.read(2) == b"PK"
     if header and not has_header(header):
         rows = [header] + rows
         header = ["Run"] if len(header) == 1 else [f"col{j + 1}" for j in range(len(header))]
-    j = pick_column(header, rows, column)
-    seen, bad = [], []
+        if not column and not is_zip:
+            return header, rows, None
+    return header, rows, pick_column(header, rows, column, accept)
+
+
+def read_ids(path, column=None, sheet=None):
+    """读清单或表格 -> Ids(runs, projects, invalid). 无表头的单列清单, 首行是号就当数据; 有表头时自动选列."""
+    header, rows, j = _scan(path, column, sheet)
+    ids = Ids()
     for r in rows:
-        for t in tokens(r[j]):
-            if t in seen or t in bad:
-                continue
-            (seen if ACC.match(t) else bad).append(t)
-    return seen, bad, header, rows, j
+        for cell in (r if j is None else [r[j]]):
+            classify(tokens(cell), ids)
+    return ids
+
+
+def runs_from_table(path, column=None, sheet=None):
+    """-> (合法 run 号去重保序, 非 run 号条目, 表头, 数据行, 列下标); 给 lineage 用 (项目号对它也算非法)."""
+    header, rows, j = _scan(path, column, sheet, accept=lambda t: bool(ACC.match(t)))
+    if j is None:
+        j = pick_column(header, rows, None, accept=lambda t: bool(ACC.match(t)))
+    ids = Ids()
+    for r in rows:
+        classify(tokens(r[j]), ids)
+    return ids.runs, ids.projects + ids.invalid, header, rows, j

@@ -11,6 +11,7 @@
 import contextvars
 import json
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -22,6 +23,8 @@ from .. import runlog
 from ..ncbi.parse import xml_root
 
 BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
+ENA_FILEREPORT = ("https://www.ebi.ac.uk/ena/portal/api/filereport?result=read_run"
+                  "&fields=run_accession,study_accession&format=tsv&accession=")
 
 
 class EutilsError(RuntimeError):
@@ -162,6 +165,24 @@ class Eutils:
             if i < self.retries - 1:
                 self.sleep(2 ** i)
         raise EutilsError(f"{endpoint} 失败 {self.retries} 次: {last}")
+
+    def ena_runs(self, acc):
+        """ENA portal filereport: 项目/研究号 -> run 号列表 (NCBI 查不到时的兜底); 失败重试 3 次后抛 EutilsError."""
+        url = ENA_FILEREPORT + urllib.parse.quote(acc)
+        last = None
+        for i in range(3):
+            try:
+                body = _urlopen(url) if self.transport is _urlopen else self.transport(url)
+                break
+            except Exception as e:
+                last = f"{type(e).__name__}: {e}"
+                runlog.request("ENA", "filereport", {"accession": acc}, None, last, i + 1)
+                self.sleep(1 + i)
+        else:
+            raise EutilsError(f"ENA 查询 {acc} 失败: {last}")
+        runlog.request("ENA", "filereport", {"accession": acc}, len(body), None, 1)
+        runs = [x.split("\t")[0].strip() for x in body.splitlines()[1:]]
+        return list(dict.fromkeys(x for x in runs if re.match(r"^[SED]RR\d+$", x)))
 
     def esearch(self, db, term, retmax=0):
         body = self.get("esearch.fcgi", {"db": db, "term": term, "usehistory": "y",

@@ -1,7 +1,7 @@
 """fetch: 只取 RunInfo 写到指定文件, 不建项目目录, 不写 run.log.
 
-  organise-sra fetch Polynoidae --out polynoidae.runinfo.tsv
-  organise-sra fetch 我的项目 --runs list.txt --out x.csv --format csv
+  organise-sra fetch --taxon Polynoidae --out polynoidae.runinfo.tsv
+  organise-sra fetch --runs list.txt --out x.csv --format csv
 """
 import argparse
 import shutil
@@ -10,19 +10,18 @@ from pathlib import Path
 
 from ..cli.parser import parse_strict
 from ..io.tsv import read_tsv
-from ..paths import add_ncbi
+from ..paths import add_name, add_ncbi
+from ..source import add_list_arguments, add_taxon_arguments
 from ..steps import runinfo
 
-USAGE = "organise-sra fetch [选项] taxon   (必须给 --out 结果文件; 全部选项见下)"
+USAGE = "organise-sra fetch (--taxon 类群 | --runs 清单 | -r 号 | -p 项目) --out 结果文件 [选项]"
 
 
 def add_arguments(p):
+    add_name(p)
     add_ncbi(p)
-    p.add_argument("--taxid", help="NCBI TaxID (不给则按类群名解析)")
-    p.add_argument("--query", help="附加的 Entrez 检索式, 与类群用 AND 连接")
-    p.add_argument("--runs", help="run 列表; 或 TSV/CSV/xlsx 表, 配合 --column")
-    p.add_argument("--column", help="--runs 为表格时, run 号所在列 (列名或 1 起列号)")
-    p.add_argument("--sheet", help="--runs 为 xlsx 时的工作表名 [第一个]")
+    add_taxon_arguments(p)
+    add_list_arguments(p)
     p.add_argument("--max-experiments", type=int, default=200000, help="experiment 数超过此值时停止 [200000]")
     p.add_argument("--out", metavar="FILE", required=True, help="结果文件")
     p.add_argument("--format", choices=["tsv", "csv"], default="tsv", help="结果格式 [tsv]")

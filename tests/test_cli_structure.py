@@ -56,22 +56,22 @@ def test_help_creates_nothing(cmd, tmp_path, monkeypatch, capsys):
 
 def test_no_abbrev(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    assert cli.main(["runinfo", "T", "--runinfo", "x.csv"]) == 2          # --runinfo-file 的前缀
+    assert cli.main(["runinfo", "--name", "T", "--runinfo", "x.csv"]) == 2          # --runinfo-file 的前缀
     assert "unrecognized arguments: --runinfo" in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []
 
 
 def test_global_option_before_subcommand():
     p = build_parser()
-    before = Config.from_namespace(p.parse_args(["--no-log", "inventory", "T"]))
-    after = Config.from_namespace(p.parse_args(["inventory", "T", "--no-log"]))
+    before = Config.from_namespace(p.parse_args(["--no-log", "inventory", "--name", "T"]))
+    after = Config.from_namespace(p.parse_args(["inventory", "--name", "T", "--no-log"]))
     assert before.no_log is True and after.no_log is True
-    assert Config.from_namespace(p.parse_args(["inventory", "T"])).no_log is False
+    assert Config.from_namespace(p.parse_args(["inventory", "--name", "T"])).no_log is False
 
 
 def test_no_log_writes_no_run_log(project):
     from conftest import FIX, TAXON
-    assert cli.main(["--no-log", "runinfo", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")]) == 0
+    assert cli.main(["--no-log", "runinfo", "--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")]) == 0
     assert not (project / "run.log").exists() and (project / "runinfo.tsv").exists()
 
 

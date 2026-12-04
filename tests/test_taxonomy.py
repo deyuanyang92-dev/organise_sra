@@ -32,7 +32,7 @@ def test_step03_dedup_ids(project):
     d.mkdir(parents=True)
     (d / "runinfo.tsv").write_text("Run\tTaxID\nSRR1\t3682672\nSRR2\t3682672.0\nSRR3\t46594\nSRR4\t5\n")
     eu, t = fake_eutils([("efetch", XML)])
-    assert load_step("03_taxonomy").main([TAXON], eutils=eu) == 0
+    assert load_step("03_taxonomy").main(["--name", TAXON], eutils=eu) == 0
     assert len(t.urls) == 1 and "id=3682672%2C46594%2C5" in t.urls[0]
     lines = (d / "taxonomy.tsv").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 3
@@ -44,13 +44,13 @@ def test_step03_cache_skips_network(project):
     d.mkdir(parents=True)
     (d / "runinfo.tsv").write_text("Run\tTaxID\nSRR1\t3682672\nSRR3\t46594\n")
     eu, t = fake_eutils([("efetch", XML)])
-    assert load_step("03_taxonomy").main([TAXON], eutils=eu) == 0
+    assert load_step("03_taxonomy").main(["--name", TAXON], eutils=eu) == 0
     first = (d / "taxonomy.tsv").read_text(encoding="utf-8")
     eu2, t2 = fake_eutils([])                               # 无规则: 任何请求都会报错
-    assert load_step("03_taxonomy").main([TAXON], eutils=eu2) == 0
+    assert load_step("03_taxonomy").main(["--name", TAXON], eutils=eu2) == 0
     assert t2.urls == [] and (d / "taxonomy.tsv").read_text(encoding="utf-8") == first
     eu3, t3 = fake_eutils([("efetch", XML)])
-    assert load_step("03_taxonomy").main([TAXON, "--no-cache"], eutils=eu3) == 0 and len(t3.urls) == 1
+    assert load_step("03_taxonomy").main(["--name", TAXON, "--no-cache"], eutils=eu3) == 0 and len(t3.urls) == 1
 
 
 def test_parallel_order_and_rate_limit():

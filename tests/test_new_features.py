@@ -52,21 +52,21 @@ TAX = ("TaxID\trank_derived\tphylum\tclass\torder\tfamily\tgenus\tspecies\n"
 
 def test_brief_default_columns_and_add(project):
     d = setup(project, ROWS, None, TAX)
-    assert load_step("04_table").main([TAXON]) == 0
-    assert cli.main(["brief", TAXON, "--add", "BioProject"]) == 0
+    assert load_step("04_table").main(["--name", TAXON]) == 0
+    assert cli.main(["brief", "--name", TAXON, "--add", "BioProject"]) == 0
     lines = (d / "brief.tsv").read_text().splitlines()
     assert lines[0] == "family\tgenus\tspecies\tdata_type\taccession\tBioProject"
     assert "F\tA\t\tshallow_WGS\tSRR2\tP1" in lines            # 只到属: 种列留空
     assert "F\tA\tA b\tshallow_WGS\tSRR1\tP1" in lines
     assert list(project.glob("*_brief_*.xlsx"))
-    assert cli.main(["brief", TAXON, "--type", "RNA-Seq"]) == 0
+    assert cli.main(["brief", "--name", TAXON, "--type", "RNA-Seq"]) == 0
     assert len((d / "brief.tsv").read_text().splitlines()) == 2
 
 
 def test_dist_groups_by_taxid(project):
     d = setup(project, ROWS, None, TAX)
-    load_step("04_table").main([TAXON])
-    assert cli.main(["dist", TAXON]) == 0
+    load_step("04_table").main(["--name", TAXON])
+    assert cli.main(["dist", "--name", TAXON]) == 0
     rows = dist_rows([dict(zip(c := (d / "table.tsv").read_text().splitlines()[0].split("\t"), x.split("\t")))
                       for x in (d / "table.tsv").read_text().splitlines()[1:]])
     assert {(r["TaxID"], r["data_type"]): (r["n_samples"], r["n_runs"]) for r in rows} == {
@@ -79,21 +79,21 @@ def test_clean_keeps_incremental_inputs(project):
     d = setup(project, ROWS, None, TAX)
     (d / "sra_uids.txt").write_text("1\n")
     (d / "update_history.tsv").write_text("x\n")
-    load_step("04_table").main([TAXON])
-    cli.main(["brief", TAXON])
-    assert cli.main(["clean", TAXON, "--dry-run"]) == 0 and (d / "table.tsv").exists()
-    assert cli.main(["clean", TAXON]) == 0
+    load_step("04_table").main(["--name", TAXON])
+    cli.main(["brief", "--name", TAXON])
+    assert cli.main(["clean", "--name", TAXON, "--dry-run"]) == 0 and (d / "table.tsv").exists()
+    assert cli.main(["clean", "--name", TAXON]) == 0
     for gone in ("table.tsv", "samples.tsv", "species_summary.tsv", "table.stamp.json"):
         assert not (d / gone).exists()
     for kept in ("runinfo.tsv", "taxonomy.tsv", "manifest.json", "sra_uids.txt", "update_history.tsv", "brief.tsv"):
         assert (d / kept).exists()
     assert list(project.glob("*_SRA_*.xlsx"))
-    assert load_step("04_table").main([TAXON]) == 0 and (d / "table.tsv").exists()   # 可再生
+    assert load_step("04_table").main(["--name", TAXON]) == 0 and (d / "table.tsv").exists()   # 可再生
 
 
 def test_table_mt_min_gb_param(project):
     d = setup(project, ROWS, None, TAX)
-    load_step("04_table").main([TAXON, "--mt-min-gb", "3.5"])
+    load_step("04_table").main(["--name", TAXON, "--mt-min-gb", "3.5"])
     t = (d / "table.tsv").read_text().splitlines()
     h = t[0].split("\t")
     assert [dict(zip(h, x.split("\t")))["mt_assembly_derived"] for x in t[1:]] == ["unlikely", "unlikely", "na"]
@@ -124,7 +124,7 @@ def test_worms_match_synonym_homonym_unmatched(project):
            "5\tspecies\tAnnelida\t\t\tF\tNope\tNope\n"
            "6\tspecies\tAnnelida\t\t\tF\tTravisia\tTravisia sp. A12\n")
     d = setup(project, ROWS, None, tax)
-    assert worms.main([TAXON], fetch=fake_worms) == 0
+    assert worms.main(["--name", TAXON], fetch=fake_worms) == 0
     t = {r.split("\t")[0]: dict(zip(worms.COLS, r.split("\t"))) for r in (d / "worms.tsv").read_text().splitlines()[1:]}
     assert t["1"]["worms_family"] == "Travisiidae" and t["1"]["family_agree"] == "false"
     assert t["2"]["worms_family"] == "NewFam" and t["2"]["worms_valid_name"] == "New name"   # 异名取有效名分类

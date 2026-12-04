@@ -38,7 +38,7 @@ def xlsx(project):
 
 def test_merge_preserves_rows(project):
     d = setup(project, ROWS, ANN, TAX)
-    assert load_step("04_table").main([TAXON]) == 0
+    assert load_step("04_table").main(["--name", TAXON]) == 0
     lines = (d / "table.tsv").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 4
     hdr = lines[0].split("\t")
@@ -49,7 +49,7 @@ def test_merge_preserves_rows(project):
 
 def test_excel_sheets(project):
     setup(project, ROWS, ANN, TAX)
-    load_step("04_table").main([TAXON])
+    load_step("04_table").main(["--name", TAXON])
     wb = Book(xlsx(project))
     assert wb.sheetnames == SHEETS
     runs = wb.sheet("Runs")["rows"]
@@ -64,20 +64,20 @@ def test_excel_sheets(project):
 
 def test_empty_pipeline(project):
     setup(project, [])
-    assert load_step("04_table").main([TAXON]) == 0
+    assert load_step("04_table").main(["--name", TAXON]) == 0
     q = {r[0]: r[1] for r in Book(xlsx(project)).values("Query")[1:]}
     assert str(q["runs"]) == "0"
 
 
 def test_requires_inputs(project):
     with pytest.raises(DataError) as e:
-        load_step("04_table").main([TAXON])
+        load_step("04_table").main(["--name", TAXON])
     assert "runinfo.tsv" in str(e.value)
 
 
 def test_excel_look_kept(project):
     setup(project, ROWS, ANN, TAX)
-    load_step("04_table").main([TAXON])
+    load_step("04_table").main(["--name", TAXON])
     ws = Book(xlsx(project)).sheet("Runs")
     from organise_sra.io.xlsx import col_letter
     assert ws["freeze"] == "A2" and ws["filter"] == f"A1:{col_letter(len(ws['rows'][0]) - 1)}4"
@@ -87,7 +87,7 @@ def test_excel_look_kept(project):
 
 def test_numbers_are_numbers(project):
     setup(project, ROWS, ANN, TAX)
-    load_step("04_table").main([TAXON])
+    load_step("04_table").main(["--name", TAXON])
     s = Book(xlsx(project)).sheet("Samples")["rows"]
     hdr = [s[0][j][1] for j in sorted(s[0])]
     assert s[1][hdr.index("n_runs")][:2] == ("n", 1)
@@ -104,7 +104,7 @@ def test_xlsx_cleans_text(tmp_path):
 def test_xlsx_opens_in_openpyxl(project):
     openpyxl = pytest.importorskip("openpyxl")          # 可选: 装了 openpyxl 时核对第三方读取器也能打开
     setup(project, ROWS, ANN, TAX)
-    load_step("04_table").main([TAXON])
+    load_step("04_table").main(["--name", TAXON])
     wb = openpyxl.load_workbook(xlsx(project))
     assert wb.sheetnames == SHEETS and wb["Runs"].freeze_panes == "A2" and wb["Runs"].max_row == 4
 
@@ -112,7 +112,7 @@ def test_xlsx_opens_in_openpyxl(project):
 def test_sample_attribute_named_like_rank_does_not_hide_lineage(project):
     ann = "Run\tfamily\tspecies\nSRR1\tsubmitter family\tsubmitter species\n"
     d = setup(project, ROWS, ann, TAX)
-    load_step("04_table").main([TAXON])
+    load_step("04_table").main(["--name", TAXON])
     lines = (d / "table.tsv").read_text(encoding="utf-8").splitlines()
     r1 = dict(zip(lines[0].split("\t"), lines[1].split("\t")))
     assert r1["family"] == "F" and r1["sample_family"] == "submitter family"

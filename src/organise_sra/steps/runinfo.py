@@ -19,22 +19,22 @@
 import argparse
 import datetime
 import json
-import re
 import time
 from pathlib import Path
 
+from .. import source
 from ..cli.parser import parse_strict
 from ..io.tsv import columns, read_tsv, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError, resolve_taxid
 from ..ncbi.parse import parse_runinfo
-from ..paths import add_common, data_dir, identity, summary, today
+from ..paths import add_common, data_dir, identity, name_of, summary, today
+from ..source import add_source_arguments
 
 BATCH = 200
 UID_BATCH = 100        # 增量: 按 UID efetch RunInfo, 每批 100 个 (~900 B)
 OVERLAP_DAYS = 3       # 增量: 修改日期回看上次日期前 3 天 (MDAT 只精确到日, 且 NCBI 索引有延迟)
 ACC_BATCH = 70         # --runs: efetch 直接给 run 号, 每批 70 个 (~1 KB, 直连不超 eutils.DIRECT_MAX), 批间并行
 REQUIRED = ["Run", "LibraryStrategy", "bases", "TaxID"]
-ACC = re.compile(r"^[SED]RR\d+$")
 
 
 def fetch(eu, term, r=None):
@@ -102,31 +102,9 @@ def log_changes(out, added, changed, removed, reason):
                         f"{reason if act == 'removed' else ''}\n")
 
 
-def read_runs(path, column=None, sheet=None):
-    """-> (合法 run 号, 非法条目); 空白/逗号分隔, 转大写, 去重保序.
-    给 column (列名或 1 起列号) 或文件是 .xlsx 时, 按表读取该列 (不给 column 则自动找 run 号最多的列)."""
-    with open(path, "rb") as f:
-        is_xlsx = f.read(2) == b"PK"
-    if column or sheet or is_xlsx:
-        from ..io.intable import runs_from_table
-        return runs_from_table(path, column, sheet)[:2]
-    seen, bad = [], []
-    for acc in re.split(r"[\s,;]+", Path(path).read_text(encoding="utf-8-sig")):
-        acc = acc.strip().upper()
-        if not acc or acc in seen or acc in bad:
-            continue
-        (seen if ACC.match(acc) else bad).append(acc)
-    return seen, bad
-
-
 def add_arguments(p):
     add_common(p)
-    p.add_argument("--taxid", help="NCBI TaxID (不给则按类群名解析)")
-    p.add_argument("--query", help="附加的 Entrez 检索式, 与类群用 AND 连接")
-    p.add_argument("--runs", help="run 列表; 或任意 TSV/CSV/xlsx 表, 配合 --column")
-    p.add_argument("--column", help="--runs 为表格时, run 号所在列 (列名或 1 起列号); xlsx 不给则自动识别")
-    p.add_argument("--sheet", help="--runs 为 xlsx 时的工作表名 [第一个]")
-    p.add_argument("--runinfo-file", help="网页导出的 SraRunInfo.csv; 给了就不联网取 RunInfo")
+    add_source_arguments(p)
     p.add_argument("--max-experiments", type=int, default=200000, help="experiment 数超过此值时停止 [200000]")
     p.add_argument("--full", action="store_true", help="不增量, 全部重取 (0.4.0 及以前的行为)")
     p.add_argument("--full-days", type=int, default=30, help="距上次全量超过这么多天自动全量 [30]")
@@ -138,9 +116,10 @@ def main(argv, eutils=None):
 
 
 def run(a, eutils=None):
+    source.check(a, need=True)
     eu = eutils or Eutils(*identity(a))
     out = data_dir(a)
-    m = {"taxon": a.taxon, "date": today(), "taxid": "", "term": "", "esearch_count": None,
+    m = {"taxon": name_of(a), "date": today(), "taxid": "", "term": "", "esearch_count": None,
          "not_found": 0, "problems": []}
     hard = []                                       # 使结果不可信的问题 -> ok=false, 退出码 1
     prev, refetched, removed, uids, t0 = None, None, [], None, time.time()
@@ -154,12 +133,19 @@ def run(a, eutils=None):
                 print(f"[01_runinfo] {a.runinfo_file} 不是 NCBI SraRunInfo 表 (0 行或缺列 {', '.join(lack)}); "
                       "请用网页 Send to → File → RunInfo 导出的 csv")
                 return 1
-        elif a.runs:
+        elif a.runs or a.run_identifiers or a.bioprojects:
             m["mode"] = "runs"
-            want, bad = read_runs(a.runs, a.column, a.sheet)
+            ids = source.read_inputs(a)
             m["key"] = "runs"
+            expanded, by_proj, empty = source.expand_projects(eu, ids.projects, a.max_runs) if ids.projects \
+                else ([], {}, [])
+            if by_proj:
+                m["projects"] = {k: len(v) for k, v in by_proj.items()}
+            want = list(dict.fromkeys(ids.runs + [r["Run"] for r in expanded]))
+            bad = []
             prev = None if a.full else previous(out, "runs", "runs", a.full_days)
-            rows = [r for r in prev[1] if r["Run"] in set(want)] if prev else []
+            rows = expanded + [r for r in (prev[1] if prev else []) if r["Run"] in set(want)
+                               and r["Run"] not in {x["Run"] for x in expanded}]
             have = {r["Run"] for r in rows}
             todo = [x for x in want if x not in have]
             # 按 run 号直接 efetch (每批 1 次请求; 旧做法 esearch accn OR + efetch 要 2 次且请求体大)
@@ -176,6 +162,10 @@ def run(a, eutils=None):
             missing = [x for x in want if x not in got_runs] + bad
             m["esearch_count"], m["not_found"] = total, len(missing)
             (out / "runs_not_found.txt").write_text("".join(x + "\n" for x in missing))
+            if empty:
+                (out / "lists").mkdir(exist_ok=True)
+                (out / "lists" / "projects_empty.txt").write_text("".join(x + "\n" for x in empty))
+                m["problems"].append(f"{len(empty)} 个项目 NCBI 与 ENA 都没有 run: {' '.join(empty)} (见 lists/projects_empty.txt)")
             if missing:
                 m["problems"].append(f"{len(missing)} 个 run 查不到或不是 SRR/ERR/DRR 号, 见 runs_not_found.txt")
         else:
@@ -214,6 +204,9 @@ def run(a, eutils=None):
         if r["Run"] not in seen:
             seen.add(r["Run"])
             df.append(r)
+    if any("input_bioproject" in r for r in df):
+        for r in df:
+            r.setdefault("input_bioproject", "")
     cols = columns(df) if df else ["Run", "Experiment"]
     m["runs"] = len(df)
     m["experiments"] = len({r.get("Experiment") or "" for r in df} - {""}) if "Experiment" in cols else 0
@@ -252,7 +245,7 @@ def run(a, eutils=None):
     (out / "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     how = (f"增量 (上次 {prev[0]['date']}): 新增 {len(added)}、更新 {len(upd)}、删除 {len(removed)} run"
            if prev else "全量")
-    lines = [f"{m['mode']}: {m['term'] or a.runs or a.runinfo_file}",
+    lines = [f"{m['mode']}: {m['term'] or a.runs or a.runinfo_file or 'runs/projects'}",
              f"{m['experiments']} experiment / {m['runs']} run; BioProject 为空 {m['empty_bioproject']}",
              f"{how}; {time.time() - t0:.1f} s" + ("; 新 run 见 runs_new.txt" if added and old_rows else ""),
              f"-> {out / 'runinfo.tsv'}"]

@@ -1,13 +1,13 @@
 """06 download: 用 kingfisher 批量下载 fastq, 可断点续跑 (本步骤只调度 kingfisher, 不自己下载).
 
 用法:
-  organise-sra download Polynoidae                         # 下载 ./Polynoidae_sra/run_list_default.txt
-  organise-sra download Polynoidae --tag rna               # 下载 run_list_rna.txt
-  organise-sra download 我的项目 --runs sra_list.txt        # SRR/ERR/DRR 列表文件 (一行一个)
-  organise-sra download 我的项目 -r SRR12118866 ERR1739691
-  organise-sra download 我的项目 -p PRJNA621514            # BioProject/SRP -> 先查出全部 run, 再逐个下载
-  organise-sra download 我的项目 --runs list.txt --check-only   # 只检查本地已下载情况, 不下载
-  organise-sra download 我的项目 --runs list.txt --dry-run      # 只打印 kingfisher 命令
+  organise-sra download --name Polynoidae                         # 下载 ./Polynoidae_sra/run_list_default.txt
+  organise-sra download --name Polynoidae --tag rna               # 下载 run_list_rna.txt
+  organise-sra download --runs sra_list.txt        # SRR/ERR/DRR 列表文件 (一行一个)
+  organise-sra download -r SRR12118866 ERR1739691
+  organise-sra download -p PRJNA621514            # BioProject/SRP -> 先查出全部 run, 再逐个下载
+  organise-sra download --runs list.txt --check-only   # 只检查本地已下载情况, 不下载
+  organise-sra download --runs list.txt --dry-run      # 只打印 kingfisher 命令
 
 断点续跑: 每个 run 下载成功后写 <fastq-dir>/.done/<run>.json; 重跑时有标记的 run 直接跳过.
 已有文件但无标记 (旧脚本下的、中途被杀的): 先做完整性检查 (gzip -t, 双端须 _1 _2 成对),
@@ -25,11 +25,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .. import source
 from ..cli.parser import parse_strict
+from ..exceptions import UsageError
 from ..fetch.kingfisher import auto_methods, check, find_kingfisher, report
 from ..io.tsv import write_tsv
 from ..paths import add_common, data_dir, identity, summary
-from ..steps.runinfo import ACC, read_runs
+from ..source import add_list_arguments
 
 # 不给 -m 时自动: 检查各方法所需程序 (tools.py), 按 ena-ascp > aws-http > prefetch > ena-ftp 取可用的;
 # ena-ascp 只在 ascp + 可用密钥 + EBI 33001 可达时加入. 2026-10-28 本机实测 (SRR12118866, 经 http 代理):
@@ -85,42 +87,10 @@ def read_exclude(path):
     return {ln.split()[0] for ln in Path(path).read_text(encoding="utf-8-sig").splitlines() if ln.strip()}
 
 
-PROJ = re.compile(r"^(PRJ[NED][A-Z]\d+|[SED]RP\d+)$")   # BioProject / SRA Study
-
-
-ENA_URL = ("https://www.ebi.ac.uk/ena/portal/api/filereport?result=read_run&fields=run_accession"
-           "&format=tsv&limit=0&accession=")
-
-
-def ena_runs(acc, opener=None):
-    """ENA portal: 项目/研究号 -> run 号. NCBI 查不到时的兜底 (如 ENA 上层项目 PRJEB53560, NCBI 里其 run 挂在
-    子项目 PRJEB53559 下, esearch 命中 0 条). 网络错误抛 OSError."""
-    import urllib.request
-    last = None
-    for i in range(3):
-        try:
-            with (opener or urllib.request.urlopen)(ENA_URL + acc, timeout=60) as r:
-                lines = r.read().decode("utf-8", "replace").splitlines()
-            return [x.strip() for x in lines[1:] if ACC.match(x.strip())]
-        except OSError as e:
-            last = e
-            time.sleep(1 + i)
-    raise OSError(f"ENA 查询 {acc} 失败: {last}")
-
-
-def bioproject_runs(eu, accs):
-    """-> {项目号: [run, ...]}. 先查 NCBI SRA (只收 BioProject 或 SRAStudy 列恰为该号的 run); 没有时用 ENA 兜底."""
-    from ..steps.runinfo import fetch
-    out = {}
-    for acc in accs:
-        _, rows = fetch(eu, acc)
-        out[acc] = list(dict.fromkeys(r["Run"] for r in rows
-                                      if r.get("Run") and acc in (r.get("BioProject"), r.get("SRAStudy"))))
-        if not out[acc]:
-            out[acc] = list(dict.fromkeys(ena_runs(acc)))
-            if out[acc]:
-                print(f"[06_download] {acc}: NCBI SRA 无结果, 改用 ENA 查到 {len(out[acc])} 个 run")
-    return out
+def bioproject_runs(eu, accs, max_runs=source.DEFAULT_MAX_RUNS):
+    """-> {项目号: [run, ...]}: NCBI SRA 先查, 0 条再用 ENA 兜底 (见 source.expand_projects)."""
+    _, by, _ = source.expand_projects(eu, accs, max_runs)
+    return by
 
 
 def build_cmd(kf, run, a, fq, force):
@@ -208,13 +178,9 @@ def write_done(path, run, method, files, sec):
 
 def add_arguments(p):
     add_common(p)
-    src = p.add_argument_group("输入 (任选其一; 都不给则用 <outdir>/run_list_<tag>.txt)")
+    add_list_arguments(p)
+    src = p.add_argument_group("输入 (--runs/-r/-p 都不给则用 <outdir>/run_list_<tag>.txt)")
     src.add_argument("--tag", default="default", help="select 步骤的 --tag [default]")
-    src.add_argument("--runs", help="run 列表文件, 一行一个 (同旧脚本 --SRA_lists / --run-identifiers-list)")
-    src.add_argument("--column", help="--runs 为表格 (TSV/CSV/xlsx) 时 run 号所在列 (列名或 1 起列号)")
-    src.add_argument("--sheet", help="--runs 为 xlsx 时的工作表名 [第一个]")
-    src.add_argument("-r", "--run-identifiers", nargs="+", help="直接给 run 号")
-    src.add_argument("-p", "--bioprojects", nargs="+", help="BioProject / SRP 号, 先查出全部 run")
     src.add_argument("--exclude", help="已下载 run 列表 (每行第一列), 跳过 (同旧脚本 --compared-files)")
     kfo = p.add_argument_group("kingfisher 选项")
     kfo.add_argument("-m", "--methods", nargs="+", choices=METHODS,
@@ -247,41 +213,30 @@ def main(argv):
 
 
 def run(a):
-    d = data_dir(a)
-
-    # 输入: --runs 文件 / -r / -p 可组合; 清单和 -r 里混有的项目号 (PRJ*/SRP/ERP/DRP) 自动展开为 run
-    runs, projects, bad, srcs = [], [], [], []
+    # 输入先解析: 非法条目 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
     if a.runs or a.run_identifiers or a.bioprojects:
-        if a.runs:
-            path = Path(a.runs)
-            if not path.exists():
-                print(f"[06_download] 找不到 run 清单 {path} (相对当前目录 {Path.cwd()})")
-                return 1
-            r_, b_ = read_runs(path, a.column, a.sheet)
-            runs += r_
-            bad += b_
-            srcs.append(str(path))
-        if a.run_identifiers:
-            toks = [x.upper() for x in a.run_identifiers]
-            runs += [x for x in toks if ACC.match(x)]
-            bad += [x for x in toks if not ACC.match(x)]
-            srcs.append("-r")
-        if a.bioprojects:
-            bad += [x.upper() for x in a.bioprojects]
-            srcs.append("-p")
+        source.check(a)
+        ids = source.read_inputs(a)
+        runs, projects = list(ids.runs), list(ids.projects)
+        srcs = ([str(a.runs)] if a.runs else []) + (["-r"] if a.run_identifiers else []) + \
+            (["-p"] if a.bioprojects else [])
     else:
+        ids = None
+    d = data_dir(a)
+    if ids is None:
         path = d / f"run_list_{a.tag}.txt"
         if not path.exists():
             print(f"[06_download] 找不到 run 清单 {path}: 先运行 organise-sra select, 或用 --runs / -r / -p")
             return 1
-        runs, bad = read_runs(path, a.column, a.sheet)
-        srcs.append(str(path))
-    projects = list(dict.fromkeys(x for x in bad if PROJ.match(x)))
-    bad = [x for x in dict.fromkeys(bad) if not PROJ.match(x)]
+        from ..io.intable import read_ids
+        got = read_ids(path, a.column, a.sheet)
+        if got.invalid:
+            raise UsageError(f"{path} 有非法条目: " + " ".join(got.invalid[:10]))
+        runs, projects, srcs = got.runs, got.projects, [str(path)]
     if projects:
         from ..ncbi.eutils import Eutils, EutilsError
         try:
-            by_proj = bioproject_runs(Eutils(*identity(a)), projects)
+            by_proj = bioproject_runs(Eutils(*identity(a)), projects, a.max_runs)
         except (EutilsError, OSError) as e:
             print(f"[06_download] 查询项目 {' '.join(projects)} 失败: {e}")
             return 1
@@ -298,8 +253,6 @@ def run(a):
         (d / "run_list_expanded.txt").write_text("".join(x + "\n" for x in runs))
     excl = read_exclude(a.exclude)
     todo = [r for r in runs if r not in excl]
-    if bad:
-        print(f"[06_download] 忽略 {len(bad)} 个非 SRR/ERR/DRR 条目: {' '.join(bad[:5])}")
 
     kf, env = None, None
 
