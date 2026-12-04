@@ -57,9 +57,12 @@ def test_intable_invalid_exit2(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     f = tmp_path / "bad.txt"
     f.write_text("SRR1\nfoo\n")
-    assert read_ids(f).invalid == ["FOO"]
+    assert read_ids(f).invalid == ["foo"]
     assert cli.main(["download", "--runs", str(f), "--dry-run"]) == 2
-    assert "foo" in capsys.readouterr().err.lower()
+    err = capsys.readouterr().err
+    assert "foo" in err and "FOO" not in err        # acceptance §3.3: 区分大小写回显原始输入
+    assert cli.main(["download", "-r", "Bar_x", "--dry-run"]) == 2           # -r 路径同样回显原话
+    assert "Bar_x" in capsys.readouterr().err
 
 
 def test_expand_umbrella_via_ena(project, monkeypatch):

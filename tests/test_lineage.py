@@ -32,14 +32,14 @@ def test_headerless_list_and_xlsx(tmp_path):
     runs, bad, header, rows, j = intable.runs_from_table(f)
     assert runs == ["SRR1", "ERR2"] and header == ["Run"] and len(rows) == 3
     x = write_xlsx(tmp_path / "s.xlsx", {"S": (["Sample", "Run"], [["a", "SRR5"], ["b", "DRR6"], ["c", "foo"]])})
-    assert intable.runs_from_table(x, "Run")[:2] == (["SRR5", "DRR6"], ["FOO"])
-    assert read_ids(x) == Ids(["SRR5", "DRR6"], [], ["FOO"])                         # --runs 给 xlsx 自动识别列
+    assert intable.runs_from_table(x, "Run")[:2] == (["SRR5", "DRR6"], ["foo"])
+    assert read_ids(x) == Ids(["SRR5", "DRR6"], [], ["foo"])                         # --runs 给 xlsx 自动识别列
 
 
 def test_read_runs_plain_list_unchanged(tmp_path):
     f = tmp_path / "l.txt"
     f.write_text("SRR1, srr2\tSRR3\nbad\n")
-    assert read_ids(f) == Ids(["SRR1", "SRR2", "SRR3"], [], ["BAD"])
+    assert read_ids(f) == Ids(["SRR1", "SRR2", "SRR3"], [], ["bad"])
 
 
 def test_lineage_appends_columns(tmp_path, monkeypatch):

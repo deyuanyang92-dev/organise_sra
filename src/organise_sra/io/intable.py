@@ -81,6 +81,11 @@ def tokens(cell):
     return [x.upper() for x in re.split(r"[\s,;]+", cell.strip()) if x]
 
 
+def split_cell(cell):
+    """同 tokens, 但保留原始大小写 (错误信息要回显用户原话)."""
+    return [x for x in re.split(r"[\s,;]+", cell.strip()) if x]
+
+
 def is_id(tok):
     return bool(ACC.match(tok) or PROJ.match(tok))
 
@@ -95,11 +100,16 @@ class Ids:
 
 
 def classify(toks, ids=None):
-    """把号按类别并入 ids (去重保序); 返回 ids."""
+    """把号按类别并入 ids (去重保序); 返回 ids. 合法号转大写; 非法条目保留原样 (错误输出回显原话)."""
     ids = ids or Ids()
-    for t in toks:
-        t = t.upper()
-        bucket = ids.runs if ACC.match(t) else ids.projects if PROJ.match(t) else ids.invalid
+    for raw in toks:
+        u = raw.upper()
+        if ACC.match(u):
+            bucket, t = ids.runs, u
+        elif PROJ.match(u):
+            bucket, t = ids.projects, u
+        else:
+            bucket, t = ids.invalid, raw
         if t not in bucket:
             bucket.append(t)
     return ids
@@ -154,7 +164,7 @@ def read_ids(path, column=None, sheet=None):
     ids = Ids()
     for r in rows:
         for cell in (r if j is None else [r[j]]):
-            classify(tokens(cell), ids)
+            classify(split_cell(cell), ids)
     return ids
 
 
@@ -165,5 +175,5 @@ def runs_from_table(path, column=None, sheet=None):
         j = pick_column(header, rows, None, accept=lambda t: bool(ACC.match(t)))
     ids = Ids()
     for r in rows:
-        classify(tokens(r[j]), ids)
+        classify(split_cell(r[j]), ids)
     return ids.runs, ids.projects + ids.invalid, header, rows, j

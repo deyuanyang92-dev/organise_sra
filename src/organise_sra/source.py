@@ -10,7 +10,7 @@
 from pathlib import Path
 
 from .exceptions import DataError, UsageError
-from .io.intable import Ids, classify, read_ids, tokens
+from .io.intable import Ids, classify, read_ids, split_cell
 from .ncbi.parse import parse_runinfo
 
 DEFAULT_MAX_RUNS = 5000
@@ -81,7 +81,7 @@ def read_inputs(a):
         for bucket, new in ((ids.runs, got.runs), (ids.projects, got.projects), (ids.invalid, got.invalid)):
             bucket += [x for x in new if x not in bucket]
     for x in (getattr(a, "run_identifiers", None) or []) + (getattr(a, "bioprojects", None) or []):
-        classify(tokens(x), ids)
+        classify(split_cell(x), ids)
     if ids.invalid:
         raise UsageError(f"{len(ids.invalid)} 个条目不是 SRR/ERR/DRR 或 PRJ*/SRP/ERP/DRP 号: "
                          + " ".join(ids.invalid[:10]) + (" ..." if len(ids.invalid) > 10 else ""))

@@ -242,7 +242,7 @@ def test_project_query_error_fails(project, tmp_path, monkeypatch, capsys):
 def test_invalid_entries_exit2_before_any_file(project, tmp_path, capsys):
     lst = tmp_path / "bad.txt"
     lst.write_text("SRR1\nfoo\n")
-    with pytest.raises(UsageError, match="FOO"):
+    with pytest.raises(UsageError, match="foo"):
         download.main(["--name", TAXON, "--runs", str(lst), "--dry-run"])
     assert not project.exists()
 
