@@ -17,6 +17,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import runlog
 from .parse import xml_root
 
 BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
@@ -149,11 +150,13 @@ class Eutils:
                 else:
                     body = self.transport(url, data) if data else self.transport(url)
                 err = _error_in(body, expect)
+                runlog.request("NCBI", endpoint, p, len(body), err, i + 1)
                 if err is None:
                     return body
                 last = err
             except Exception as e:  # network / HTTP status
                 last = f"{type(e).__name__}: {e}"
+                runlog.request("NCBI", endpoint, p, None, last, i + 1)
             if i < self.retries - 1:
                 self.sleep(2 ** i)
         raise EutilsError(f"{endpoint} 失败 {self.retries} 次: {last}")

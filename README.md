@@ -85,7 +85,9 @@ organise-sra all Opheliidae --clean                 # 跑完自动清理
 organise-sra worms Opheliidae                       # 按学名查 WoRMS（urllib，不按 taxid）→ worms.tsv, worms_unmatched.txt
 ```
 
-`worms`：鉴定到种用种名，只到属/科用属名/科名（带 sp. 的按属查）；同名异物按 NCBI 门过滤，仍不唯一的列入 worms_unmatched.txt（ambiguous），不静默取第一条；异名取有效名的科/属；`family_agree` 标出与 NCBI 科不一致处（如 Travisia：NCBI Opheliidae / WoRMS Travisiidae）。`table` 暂不读 worms.tsv（按 WoRMS 体系出表待做）。
+`result`：只出一张交付表（family, genus, species, category_derived, Run, Gb；一行一个 run），`--worms` 用 worms.tsv 的有效名与科。推荐把中间文件放临时目录、结果放另一个目录：`organise-sra all X -o temp/X` → `worms X -o temp/X` → `result X -o temp/X --report-dir result`。
+**run.log**：每次运行在 `-o` 目录追加写 `run.log`（英文纯文本，仿 GetOrganelle/Trinity）：命令行、版本、各步参数最终值（api key/email 打码）、步骤前后文件（大小、行数、md5）、全部 NCBI/WoRMS 请求与重试、步骤终端输出、耗时、退出码。
+`worms`（0.6.0 起逐名称查 AphiaRecordsByName，批量 MatchNames 接口实测会挂起）：鉴定到种用种名，只到属/科用属名/科名（带 sp. 的按属查）；同名异物按 NCBI 门过滤，仍不唯一的列入 worms_unmatched.txt（ambiguous），不静默取第一条；异名取有效名的科/属；`family_agree` 标出与 NCBI 科不一致处（如 Travisia：NCBI Opheliidae / WoRMS Travisiidae）。`table` 暂不读 worms.tsv（按 WoRMS 体系出表待做）。
 
 ### 安装 kingfisher（下载才需要）
 

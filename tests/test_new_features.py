@@ -99,7 +99,7 @@ def test_table_mt_min_gb_param(project):
 
 
 def fake_worms(url):
-    names = [urllib.parse.unquote(x.split("=", 1)[1].split("&")[0]) for x in url.split("?", 1)[1].split("&") if x.startswith("scientificnames")]
+    names = [urllib.parse.unquote(url.split("?", 1)[0].rsplit("/", 1)[1])]
     db = {"Travisia": [{"AphiaID": 1, "status": "accepted", "valid_name": "Travisia", "valid_AphiaID": 1,
                         "phylum": "Annelida", "order": "Opheliida", "family": "Travisiidae", "genus": "Travisia",
                         "match_type": "exact"}],
@@ -111,7 +111,7 @@ def fake_worms(url):
                   {"AphiaID": 6, "status": "accepted", "valid_AphiaID": 6, "phylum": "Annelida", "family": "Y"}],
           "Homo": [{"AphiaID": 7, "status": "accepted", "valid_AphiaID": 7, "phylum": "Chordata", "family": "Z"},
                    {"AphiaID": 8, "status": "accepted", "valid_AphiaID": 8, "phylum": "Annelida", "family": "W"}]}
-    return json.dumps([db.get(n, []) for n in names])
+    return json.dumps(db.get(names[0], []))
 
 
 def test_worms_match_synonym_homonym_unmatched(project):

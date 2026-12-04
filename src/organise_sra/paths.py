@@ -2,6 +2,7 @@
 import datetime
 from pathlib import Path
 
+from . import runlog
 from .eutils import load_identity
 
 TODAY = datetime.date.today().isoformat()
@@ -20,6 +21,7 @@ def add_common(p):
 def data_dir(a):
     d = Path(a.outdir or f"{a.taxon}_sra")
     d.mkdir(parents=True, exist_ok=True)
+    runlog.params(a)
     return d
 
 

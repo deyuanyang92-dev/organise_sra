@@ -3,7 +3,7 @@
 用法: organise-sra worms <Taxon> [--marine-only]
 输入: taxonomy.tsv (03 taxonomy)     输出: worms.tsv, worms_unmatched.txt
 查询名: 鉴定到种用种名, 只到属用属名, 只到科用科名 (名称带 sp. 的按属查; 不拿 'Genus sp. A123' 去匹配).
-接口: WoRMS REST AphiaRecordsByMatchNames (标准库 urllib, 每批 50 个名称, 限速 ~3 次/秒).
+接口: WoRMS REST AphiaRecordsByName/<name>?like=false (标准库 urllib, 逐名称, 3 路并行; 批量接口 MatchNames 实测会挂起故不用).
 多条同名记录 (同名异物): 优先与 NCBI 门一致的 accepted 记录; 仍无法唯一确定的列入 worms_unmatched.txt (理由 ambiguous), 不静默取第一条.
 异名: 用有效名再查一次, worms_family/worms_valid_* 取有效名的分类.
 worms.tsv 的 family_agree: NCBI 科与 WoRMS 科是否一致 (如 Travisia: NCBI Opheliidae / WoRMS Travisiidae).
@@ -14,13 +14,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
+from . import runlog
 from .classify import id_level
 from .paths import add_common, data_dir, summary
 from .tsv import read_tsv, write_tsv
 
-URL = "https://www.marinespecies.org/rest/AphiaRecordsByMatchNames"
-BATCH = 50
+URL = "https://www.marinespecies.org/rest/AphiaRecordsByName"
 COLS = ["TaxID", "query_name", "query_level", "AphiaID", "worms_status", "worms_valid_name", "worms_valid_AphiaID",
         "worms_order", "worms_family", "worms_genus", "match_type", "ncbi_family", "family_agree"]
 
@@ -43,16 +44,15 @@ def http_get(url, tries=3):
 
 
 def match_names(names, marine_only=False, fetch=http_get, sleep=time.sleep):
-    """-> {name: [record,...]}; 每批 BATCH 个."""
-    out = {}
-    for i in range(0, len(names), BATCH):
-        b = names[i:i + BATCH]
-        q = "&".join("scientificnames[]=" + urllib.parse.quote(n) for n in b)
-        res = json.loads(fetch(f"{URL}?{q}&marine_only={'true' if marine_only else 'false'}") or "[]")
-        for n, recs in zip(b, res):
-            out[n] = recs or []
-        sleep(0.35)
-    return out
+    """-> {name: [record,...]}. 逐个名称查 AphiaRecordsByName (like=false 精确匹配), 3 路并行.
+    不用 AphiaRecordsByMatchNames: 2026-12-04 实测批量接口对 5 个名称 100 s 无响应, 单名接口约 6 s 返回."""
+    def one(n):
+        body = fetch(f"{URL}/{urllib.parse.quote(n)}?like=false&marine_only={'true' if marine_only else 'false'}") or "[]"
+        runlog.request("WoRMS", "AphiaRecordsByName", {"name": n, "marine_only": marine_only}, len(body))
+        sleep(0.2)
+        return n, json.loads(body) or []
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        return dict(ex.map(one, names))
 
 
 def query_name(t):
