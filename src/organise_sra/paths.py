@@ -99,6 +99,13 @@ def set_quiet(on):
     _QUIET = bool(on)
 
 
+def emit(lines):
+    """逐行打印 (-q 时不打印)."""
+    if not _QUIET:
+        for x in lines:
+            print(x)
+
+
 def summary(step, lines):
     """每个步骤结束时打印的简短摘要 (≤5 行); -q 时不打印."""
     if _QUIET:

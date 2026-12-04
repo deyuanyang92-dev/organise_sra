@@ -1,0 +1,110 @@
+"""长读长限量选择 (design v2 5.3-5.5): 每个 input_bioproject 独立做 0/1 背包, 选中总量 <= 上限 (MiB).
+
+plan(groups, ...) 为纯函数 (不联网、不写文件); write(project, ...) 写 lists/longread_plan.tsv、
+lists/longread_summary.tsv、lists/run_list_longread.txt (没选中任何 run 时不写) 并打印终端摘要.
+"""
+import math
+from pathlib import Path
+
+from ..classify import add_long_type
+from ..io.tsv import num, write_list, write_tsv
+from ..paths import emit
+
+WANT = {"both": ("HiFi", "ONT"), "hifi": ("HiFi",), "ont": ("ONT",)}
+PLAN_COLS = ["input_bioproject", "Run", "long_type_derived", "size_MB", "selected", "reason"]
+SUMMARY_COLS = ["input_bioproject", "candidates", "candidate_MiB", "selected", "selected_MiB", "cap_MiB"]
+
+
+def cap_mib(max_gb):
+    """--max-gb (GiB, 可为小数) -> MiB: int(max_gb * 1024)."""
+    return int(max_gb * 1024)
+
+
+def knapsack(items, cap):
+    """0/1 背包: items = [(run, MiB)], 最大化总 MiB 且 <= cap -> 选中 run 的有序列表.
+    平手: 先比 run 数 (少者优先), 再比排序后 run 号元组 (字典序小者优先)."""
+    best = {0: ()}
+    for run, size in sorted(items, key=lambda x: (-x[1], x[0])):
+        for tot, sel in sorted(best.items(), reverse=True):
+            n = tot + size
+            if n > cap:
+                continue
+            cand = tuple(sorted(sel + (run,)))
+            old = best.get(n)
+            if old is None or (len(cand), cand) < (len(old), old):
+                best[n] = cand
+    return list(best[max(best)])
+
+
+def plan(groups, long_read, cap, over_limit="skip", include_unknown=False):
+    """groups: {input_bioproject: [RunInfo 行 (含 original_files / library_protocol 等)]} ->
+    (plan_rows, summary_rows). 每个 run 必有一行和一个 reason (type / size_zero / selected /
+    over_limit_smallest / run_over_limit / cap_full); 空项目在 summary 中也有一行 (全 0)."""
+    want = set(WANT[long_read])
+    if include_unknown and "HiFi" in want:
+        want.add("PacBio_unknown")
+    plan_rows, summary_rows = [], []
+    for bp in sorted(groups):
+        cands, lines = [], []
+        for r in add_long_type(groups[bp]):
+            t, size = r["long_type_derived"], int(num(r.get("size_MB")))
+            row = {"input_bioproject": bp, "Run": r["Run"], "long_type_derived": t, "size_MB": size}
+            if t not in want:
+                lines.append({**row, "selected": "no", "reason": "type"})
+            elif size <= 0:
+                lines.append({**row, "selected": "no", "reason": "size_zero"})
+            else:
+                cands.append(row)
+        sel = knapsack([(r["Run"], r["size_MB"]) for r in cands], cap)
+        if not sel and cands and over_limit == "smallest":
+            sel = [min(cands, key=lambda r: (r["size_MB"], r["Run"]))["Run"]]
+        chosen = set(sel)
+        total = sum(r["size_MB"] for r in cands if r["Run"] in chosen)
+        for r in cands:
+            if r["Run"] in chosen:
+                why = "selected" if total <= cap else "over_limit_smallest"
+            elif r["size_MB"] > cap:
+                why = "run_over_limit"
+            else:
+                why = "cap_full"
+            lines.append({**r, "selected": "yes" if r["Run"] in chosen else "no", "reason": why})
+        plan_rows += sorted(lines, key=lambda r: r["Run"])
+        summary_rows.append({"input_bioproject": bp, "candidates": len(cands),
+                             "candidate_MiB": sum(r["size_MB"] for r in cands), "selected": len(chosen),
+                             "selected_MiB": total, "cap_MiB": cap})
+    return plan_rows, summary_rows
+
+
+def _gib(mib):
+    return f"{mib / 1024:.1f}"
+
+
+def write(project, plan_rows, summary_rows):
+    """写 lists/ 下三个文件并打印终端摘要 -> {"selected": [...], "size_zero_projects": [...], "lines": [...]}.
+    size_zero_projects: 候选 run 的 size_MB 全为 0 的项目 (升序); 它们在摘要里单列一行, 不算 over_cap."""
+    lists = Path(project) / "lists"
+    lists.mkdir(parents=True, exist_ok=True)
+    write_tsv(lists / "longread_plan.tsv", PLAN_COLS, plan_rows)
+    write_tsv(lists / "longread_summary.tsv", SUMMARY_COLS, summary_rows)
+    selected = sorted(r["Run"] for r in plan_rows if r["selected"] == "yes")
+    write_list(lists / "run_list_longread.txt", selected)
+    reasons = {}
+    for r in plan_rows:
+        reasons.setdefault(r["input_bioproject"], []).append(r)
+    zero = sorted(bp for bp, rs in reasons.items()
+                  if any(r["reason"] == "size_zero" for r in rs)
+                  and not any(r["reason"] in ("selected", "cap_full", "run_over_limit", "over_limit_smallest")
+                              for r in rs))
+    lines = []
+    for s in summary_rows:
+        bp, cap = s["input_bioproject"], s["cap_MiB"]
+        lines.append(f"{bp}  候选 {s['candidates']} run {_gib(s['candidate_MiB'])} GiB → "
+                     f"选 {s['selected']} run {_gib(s['selected_MiB'])} GiB (上限 {cap / 1024:g} GiB)")
+        if s["selected"] == 0 and s["candidates"] > 0:
+            small = min(r["size_MB"] for r in reasons[bp] if r["reason"] == "run_over_limit")
+            lines.append(f"警告: 0 个 run 可选：最小 run {_gib(small)} GiB > 上限；"
+                         f"可用 --over-limit smallest 或 --max-gb {math.ceil(small / 1024)}")
+    if zero:
+        lines.append("size_zero_projects: " + ",".join(zero))
+    emit(lines)
+    return {"selected": selected, "size_zero_projects": zero, "lines": lines}

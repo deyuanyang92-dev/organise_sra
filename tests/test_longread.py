@@ -3,8 +3,9 @@ import pytest
 from conftest import FIX
 
 from organise_sra import classify
+from organise_sra.fetch import longread
 from organise_sra.io.tsv import write_list
-from organise_sra.ncbi.parse import parse_sra_packages
+from organise_sra.ncbi.parse import parse_runinfo, parse_sra_packages
 from organise_sra.reports import genome
 
 PB = {"LibraryStrategy": "WGS", "LibrarySource": "GENOMIC", "LibrarySelection": "RANDOM", "Platform": "PACBIO_SMRT"}
@@ -98,3 +99,175 @@ def test_list_mode_outdir_defaults_to_cwd(tmp_path, monkeypatch):
     assert str(outdir_of(ns(taxon="Foo"))) == "Foo_sra"
     assert str(outdir_of(ns(runinfo_file="r.csv"))) == "r_sra"
     assert str(outdir_of(ns(runs="l.txt", outdir="out"))) == "out"
+
+
+# ---- Phase 5: 长读长限量选择 (design v2 5.3-5.5) ----
+LR = FIX / "longread"
+CAP = 20480
+CONFIGS = {
+    "default": ("both", 20, "skip", False),
+    "smallest": ("both", 20, "smallest", False),
+    "ont100": ("ont", 100, "skip", False),
+    "hifi10": ("hifi", 10, "skip", False),
+}
+
+
+def load_groups():
+    groups = {}
+    for p in sorted(LR.glob("*.runinfo.csv")):
+        bp = p.name.split(".")[0]
+        xml = {r["Run"]: r for r in parse_sra_packages((LR / f"{bp}.sra.xml").read_text(encoding="utf-8"))}
+        rows = []
+        for r in parse_runinfo(p.read_text(encoding="utf-8")):
+            x = xml.get(r["Run"], {})
+            rows.append({**r, "original_files": x.get("original_files", ""),
+                         "library_protocol": x.get("library_protocol", ""),
+                         "experiment_title": x.get("experiment_title", ""),
+                         "design_description": x.get("design_description", "")})
+        groups[bp] = rows
+    return groups
+
+
+def run_config(name, tmp_path):
+    lr, gb, over, unk = CONFIGS[name]
+    pl, sm = longread.plan(load_groups(), lr, longread.cap_mib(gb), over, unk)
+    info = longread.write(tmp_path, pl, sm)
+    return pl, sm, info, tmp_path / "lists"
+
+
+@pytest.mark.parametrize("name", list(CONFIGS))
+def test_plan_matches_expected(name, tmp_path):
+    _, _, _, lists = run_config(name, tmp_path)
+    assert (lists / "longread_plan.tsv").read_bytes() == (LR / f"expected_{name}_plan.tsv").read_bytes()
+
+
+@pytest.mark.parametrize("name", list(CONFIGS))
+def test_summary_matches_expected(name, tmp_path):
+    _, _, _, lists = run_config(name, tmp_path)
+    assert (lists / "longread_summary.tsv").read_bytes() == (LR / f"expected_{name}_summary.tsv").read_bytes()
+
+
+def test_plan_invariants(tmp_path):
+    for name in CONFIGS:
+        pl, sm, _, _ = run_config(name, tmp_path / name)
+        for s in sm:
+            tot = sum(r["size_MB"] for r in pl if r["input_bioproject"] == s["input_bioproject"]
+                      and r["selected"] == "yes")
+            if not any(r["reason"] == "over_limit_smallest" for r in pl
+                       if r["input_bioproject"] == s["input_bioproject"]):
+                assert tot <= s["cap_MiB"]
+            assert tot == s["selected_MiB"]
+        assert all(r["long_type_derived"] in ("HiFi", "ONT") for r in pl if r["selected"] == "yes")
+
+
+def test_size_zero_reason(tmp_path):
+    pl, _, _, _ = run_config("default", tmp_path)
+    zero = {r["Run"]: r["reason"] for r in pl if r["input_bioproject"] == "PRJEB77886"}
+    for n in range(13385430, 13385434):
+        assert zero[f"ERR{n}"] == "size_zero"
+
+
+def _greedy(items, cap):
+    tot, sel = 0, []
+    for run, s in sorted(items, key=lambda x: (-x[1], x[0])):
+        if tot + s <= cap:
+            tot += s
+            sel.append(run)
+    return sel, tot
+
+
+def _tsv(path):
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines()[1:]:
+        bp, run, size = line.split("\t")
+        out.setdefault(bp, []).append((run, int(size)))
+    return out
+
+
+def test_knapsack_beats_greedy():
+    items = _tsv(LR / "knap5.tsv")["PRJEB57261"]
+    sel = longread.knapsack(items, CAP)
+    assert sel == ["ERR10462069", "ERR10462070"]
+    assert sum(s for r, s in items if r in sel) == 16709
+    g, gt = _greedy(items, CAP)
+    assert g == ["ERR10462068"] and gt == 12529
+
+
+def test_knapsack_vs_greedy_values():
+    want = {"PRJEB57261": (12529, 16709), "PRJEB71219": (20228, 20307), "PRJEB73889": (11564, 20249),
+            "PRJEB74264": (20196, 20311), "PRJNA736170": (20096, 20339)}
+    data = _tsv(LR / "knap5.tsv")
+    assert set(data) == set(want)
+    for bp, (g, k) in want.items():
+        sel = longread.knapsack(data[bp], CAP)
+        assert _greedy(data[bp], CAP)[1] == g, bp
+        assert sum(s for r, s in data[bp] if r in sel) == k, bp
+
+
+def _all134():
+    groups = {}
+    for bp, items in _tsv(LR / "all134.tsv").items():
+        groups[bp] = [{"Run": r, "Platform": "OXFORD_NANOPORE", "Model": "PromethION", "LibraryStrategy": "WGS",
+                       "LibrarySource": "GENOMIC", "LibrarySelection": "RANDOM", "size_MB": str(s)}
+                      for r, s in items]
+    return groups
+
+
+ZERO4 = ["PRJEB101787", "PRJEB110003", "PRJEB128349", "PRJEB128907"]
+
+
+def test_all_zero_projects(tmp_path):
+    groups = {bp: rows for bp, rows in _all134().items() if bp in ZERO4}
+    assert sorted(groups) == ZERO4 and all(int(r["size_MB"]) == 0 for g in groups.values() for r in g)
+    pl, sm = longread.plan(groups, "both", CAP)
+    info = longread.write(tmp_path, pl, sm)
+    assert all(r["reason"] == "size_zero" for r in pl)
+    assert all(s["selected"] == 0 and s["selected_MiB"] == 0 for s in sm)
+    assert info["size_zero_projects"] == ZERO4
+    assert "size_zero_projects: " + ",".join(ZERO4) in info["lines"]
+    head = (tmp_path / "lists" / "longread_summary.tsv").read_text(encoding="utf-8").splitlines()[0]
+    assert head == "input_bioproject\tcandidates\tcandidate_MiB\tselected\tselected_MiB\tcap_MiB"
+
+
+def test_zero_selection_total(tmp_path):
+    groups = _all134()
+    assert len(groups) == 134
+    pl, sm = longread.plan(groups, "both", CAP)
+    by = {}
+    for r in pl:
+        by.setdefault(r["input_bioproject"], []).append(r)
+    over_cap = [bp for bp, rs in by.items() if not any(r["selected"] == "yes" for r in rs)
+                and any(r["size_MB"] > 0 for r in rs)
+                and all(r["reason"] == "run_over_limit" for r in rs if r["size_MB"] > 0)]
+    zero = longread.write(tmp_path, pl, sm)["size_zero_projects"]
+    none = [s["input_bioproject"] for s in sm if s["selected"] == 0]
+    assert len(over_cap) == 19 and len(zero) == 4 and len(none) == 23
+    assert len(over_cap) + len(zero) == len(none)
+
+
+def test_knapsack_tie_break():
+    assert longread.knapsack([("SRR2", 5), ("SRR1", 5), ("SRR3", 10)], 10) == ["SRR3"]
+    assert longread.knapsack([("SRR2", 5), ("SRR1", 5)], 5) == ["SRR1"]
+
+
+def test_no_selected_no_runlist(tmp_path):
+    groups = {"PRJX": [{"Run": "SRR1", "Platform": "OXFORD_NANOPORE", "Model": "MinION", "LibraryStrategy": "WGS",
+                        "LibrarySource": "GENOMIC", "LibrarySelection": "RANDOM", "size_MB": "99999"}]}
+    pl, sm = longread.plan(groups, "both", CAP)
+    longread.write(tmp_path, pl, sm)
+    assert not (tmp_path / "lists" / "run_list_longread.txt").exists()
+    assert pl[0]["reason"] == "run_over_limit"
+    # 旧文件也要删掉
+    (tmp_path / "lists" / "run_list_longread.txt").write_text("old\n")
+    longread.write(tmp_path, pl, sm)
+    assert not (tmp_path / "lists" / "run_list_longread.txt").exists()
+
+
+def test_cap_is_gib():
+    assert longread.cap_mib(1.5) == 1536 and longread.cap_mib(20) == 20480
+
+
+def test_empty_project_has_summary_row(tmp_path):
+    pl, sm = longread.plan({"PRJEMPTY": []}, "both", CAP)
+    assert pl == [] and sm == [{"input_bioproject": "PRJEMPTY", "candidates": 0, "candidate_MiB": 0,
+                                "selected": 0, "selected_MiB": 0, "cap_MiB": CAP}]
