@@ -1,6 +1,6 @@
 # organise_sra 设计文档
 
-版本 0.6.0（2026-12-04；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
+版本 0.7.0（2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
 
 ## 1. 定位
 
@@ -16,7 +16,7 @@
 | 取元数据（标题、样本属性） | organise_sra 内置（默认），或 kingfisher annotate 的结果（见 §5） |
 | 分类阶元（门–种） | organise_sra |
 | 数据类型判别、总表、筛选 | organise_sra |
-| 下载 fastq | **kingfisher**；organise_sra 的 `download`（0.2.0 起）只做批量调度、续传与核对，见 [kingfisher.md](kingfisher.md) |
+| 下载 fastq | **kingfisher**；organise_sra 的 `download`（0.2.0 起）只做批量调度、续传与核对；`--long-read`（0.7.0）按 BioProject 限量挑 HiFi/ONT run（§6.1），见 [kingfisher.md](kingfisher.md) |
 
 **不做**：自己实现下载与格式转换（交给 kingfisher / sra-tools）；组装、注释；物种有效名校订（另用 WoRMS 工具）；图形界面。
 
@@ -26,38 +26,42 @@
 2. **原始值不改**：RunInfo 原列名、原值保留；新增列沿用 kingfisher 同名字段；样本属性列名 = XML 原 TAG；所有推断出来的列带 `_derived` 后缀，并写明命中规则与数值（`category_rule_derived`）。
 3. **零依赖**：只用 Python 标准库（csv、zipfile+XML 写 xlsx、urllib、xml.etree）。`pip install` 不拉任何包，离线机器拷过去就能用。
 4. **一步一文件**：每步只读上一步的 TSV、只写自己的 TSV；失败可单独重跑；换筛选条件不必重新联网。
-5. **按 taxid 子树检索**：`txid<id>[Organism:exp]`，不用自由文本、不按 BioProject 绕路（实测理由见 README）。
+5. **按 taxid 子树检索**（长读长模式例外：输入本来就是 BioProject 号，按项目展开）：`txid<id>[Organism:exp]`，不用自由文本、不按 BioProject 绕路（实测理由见 README）。
 6. **贴近用户原流程**：步骤与用户旧做法一一对应（网页 RunInfo → kingfisher annotate → 补阶元 → 整理 Excel → 筛选 → kingfisher get），只是自动化。
 
 ## 3. 流程与数据契约
 
 ```
-类群名 / --runs / --runinfo
+输入源: --taxon/--taxid/--query | --runinfo-file | --runs/-r/-p
         │
-  01 runinfo ──► runinfo.tsv, manifest.json, runs_not_found.txt
+  runinfo ───► runinfo.tsv, state/manifest.json, lists/runs_not_found.txt
         │
-  02 annotate ─► annotate.tsv, annotate_missing.txt          （或: kingfisher annotate 结果, §5）
+  annotate ──► annotate.tsv, lists/annotate_missing.txt     （或: kingfisher annotate 结果, §5）
         │
-  03 taxonomy ─► taxonomy.tsv, taxonomy_missing.txt
+  taxonomy ──► taxonomy.tsv, lists/taxonomy_missing.txt
         │
-  04 table ────► table.tsv, samples.tsv, species_summary.tsv, <Taxon>_SRA_<date>.xlsx
+  table ─────► table.tsv, samples.tsv, species_summary.tsv, reports/<Taxon>_SRA_<date>.xlsx
         │
-  05 select ───► selected_<tag>.tsv, run_list_<tag>.txt
+  select ────► lists/selected_<tag>.tsv, lists/run_list_<tag>.txt
         │
-  06 download ─► fastq/, download_status.tsv, runs_failed.txt   （调用 kingfisher get; 不在 all 中）
+  brief, dist ► brief.tsv, dist.tsv, reports/<Taxon>_{brief,dist}_<date>.xlsx
+                                         （以上七步 = inventory，一条命令串联；各步可单独重跑）
+  download ──► fastq/, download_status.tsv, runs_failed.txt   （调用 kingfisher get; 不在 inventory 中）
+  fetch ─────► 一个 RunInfo 文件（不建项目目录）
+  lineage / genome / result / worms / clean / tools: 独立命令
 ```
 
 | 文件 | 一行是 | 内容 |
 |---|---|---|
 | `runinfo.tsv` | 一个 run | NCBI RunInfo 原表（Run、Experiment、BioSample、BioProject、bases、spots、LibraryStrategy/Source/Selection/Layout、Platform、Model、TaxID、ScientificName……） |
-| `manifest.json` | — | 检索式、taxid、esearch Count、取回 experiment/run 数、核对结果 `ok`、问题列表 |
+| `state/manifest.json` | — | 检索式、taxid、esearch Count、取回 experiment/run 数、核对结果 `ok`、问题列表 |
 | `annotate.tsv` | 一个 run | experiment_title、design_description、study_title、study_abstract、study_links、提交单位 + 样本全部属性 |
 | `taxonomy.tsv` | 一个 TaxID | phylum…species，以及查询时 NCBI 合并后的新 TaxID |
 | `table.tsv` | 一个 run | 以上合并 + 派生列（数据类型、样本总量 Gb 等），行数 = runinfo |
 | `samples.tsv` | 一个样本×数据类型 | 挑数据用的视图：总 Gb、run 数、run 列表、采集地、凭证号 |
 | `species_summary.tsv` | 一个 TaxID | 各数据类型的样本数与 Gb |
-| `selected_<tag>.tsv` / `run_list_<tag>.txt` | 一个样本 / 一个 run | 筛选结果；run 清单一行一个，直接给 `kingfisher get --run-identifiers-list` |
-| Excel | — | Summary / Samples / shallow_WGS / deep_WGS / long_read_WGS / RNA-Seq / Hi-C / Other / Runs / QC / Query |
+| `lists/selected_<tag>.tsv` / `lists/run_list_<tag>.txt` | 一个样本 / 一个 run | 筛选结果；run 清单一行一个，直接给 `kingfisher get --run-identifiers-list` |
+| `reports/*.xlsx` | — | Summary / Samples / shallow_WGS / deep_WGS / long_read_WGS / RNA-Seq / Hi-C / Other / Runs / QC / Query |
 
 ## 4. 数据类型判别（04）
 
@@ -72,6 +76,8 @@ NCBI 没有"浅层测序"字段，按**样本**数据量推断（同一 BioSampl
 阈值 0.5 / 10 Gb 是设计方初值（依据：Annelida 每样本 1–3 Gb 峰 251 个样本）。WGS + LibrarySelection=PCR **不排除**，只在 QC 标出（Annelida 实测 1642 条多为 genome skimming / 基因组）。
 
 **0.6.0 补充**：WGA 与 WGS 同一套阈值、同 BioSample 合计（key 用归一后的策略）；`mt_assembly_derived`（likely/unlikely/na，界限 `mt_min_gb`=2 Gb，经验值未确证，agy 审查指出的边界已定：仅非宏基因组 WGS/WGA 的短/长读长判，RNA/AMPLICON/宏基因组为 na）；`id_level_derived` / `id_qualifier_derived` 见 classify.id_level。新增子命令 brief / dist / clean / worms（EXTRA；all 末尾调用 brief、dist，`--clean` 调 clean）。clean 保留 runinfo/annotate/taxonomy/manifest/sra_uids/update_history（增量更新要读）。
+
+**0.7.0 新增 `long_type_derived`**（`classify.long_type()`，`download --long-read` 与 `genome` 共用；证据写入 `long_type_rule_derived`）：按顺序取首个命中规则。(1) LibrarySource≠GENOMIC、LibraryStrategy 不在 {WGS, WGA, OTHER} 或 LibrarySelection=cDNA → `other_strategy`；(2) Platform=OXFORD_NANOPORE → `ONT`；(3) Platform≠PACBIO_SMRT 或 Model 含 onso → `short_read`；(4) 原始上传文件名（annotate 新增 `original_files` 列，取 XML `SRAFile supertype="Original"`）命中 HiFi 或 CLR 正则之一 → 按命中一边；(5) Model 为 Revio / Sequel IIe / Vega → `HiFi`，PacBio RS / RS II → `CLR`；(6) 文库文本（LibraryName、实验标题、DESIGN_DESCRIPTION、annotate 新增 `library_protocol` 列）命中单边正则 → 按命中一边；(7) bpb = size_MB×1048576/bases：Sequel II 且 ≥0.28 → `HiFi`，Sequel 且 0<bpb<0.26 → `CLR`；(8) 其余 `PacBio_unknown`。实测（Annelida 335 个 PacBio GENOMIC run，真值为原始文件名）：读文件名时 HiFi 256、CLR 78、unknown 1；不读文件名时在 298 个有标签 run 上错 1 个；0.6.0 的规则错 32.2%，主要漏判 HiFi。
 
 **已知局限**：数据量与"浅层/深度"的关系取决于基因组大小（1 Gb 对 0.5 Gb 基因组是 2×，对 5 Gb 基因组只有 0.2×）。路线图 §8 用基因组大小估算覆盖度。
 
@@ -92,15 +98,54 @@ Polynoidae 实测（2026-10-27）：用 kingfisher 结果导入后 525/525 run�
 
 **BioProject 回填**（来自实测）：RunInfo 的 BioProject 可能为空（Polynoidae 51 个 DRR），XML 的 `STUDY/IDENTIFIERS/EXTERNAL_ID[@namespace="BioProject"]` 有值。`table` 生成 `BioProject_derived` = RunInfo 值，为空时取 XML 值；原 `BioProject` 列不改。Samples 表与 `select` 的分组都用它，避免不同研究因 BioProject 为空被并到同一组。
 
-## 6. 命令行
+## 6. 命令行与输出目录
+
+### 6.0 命令行（0.7.0）
+
+全部子命令由 `cli/parser.py` 的工厂建立，严格解析：`allow_abbrev=False`，不用 `parse_known_args`，未知参数退出码 2；`-h` 与参数错误不建目录、不写 `run.log`。公共选项（`--no-log -q -v`）位置无关。没有位置参数 `taxon`，输入由参数组给出：
 
 ```
-organise-sra all <taxon> [--runs F | --runinfo F] [--query Q] [--taxid N] [-o DIR] [--report-dir DIR] [--email E] [--api-key K]
-organise-sra runinfo|annotate|taxonomy|table|select <taxon> [...]    # 也可用 01–05
-organise-sra select <taxon> --type shallow_WGS,deep_WGS,RNA-Seq --platform ILLUMINA --layout PAIRED --top 3 --per sample --tag default
+organise-sra inventory (--taxon T [--taxid N] [--query Q] | --runinfo-file F | --runs F [--column C] [--sheet S] / -r RUN... / -p PRJ...) [--name N] [-o DIR] [--report-dir DIR] [--email E] [--api-key K] [筛选选项]
+organise-sra fetch  <输入源> [--out FILE|-] [--format tsv|csv] [--state-dir DIR]
+organise-sra runinfo|annotate|taxonomy|table|select|brief|dist|result|worms|clean [--name N | -o DIR] [...]
+organise-sra lineage TABLE [--column C] [--sheet S] [-o DIR] [--with-metadata]
+organise-sra genome <输入源> [...]
+organise-sra download [<输入源: --runs/-r/-p/--runinfo-file>] [--long-read both|hifi|ont --max-gb 20 ...] [kingfisher 选项]
+organise-sra tools | clean
 ```
+
+输入源三类互斥：{`--taxon/--taxid/--query`}、{`--runinfo-file`}、{`--runs/-r/-p`，可叠加}；单独给 `--query` 退出码 2。同名异义已改名：`annotate --annotations`（原 `--kingfisher`）、`download/tools --kingfisher-bin`、`runinfo --runinfo-file`（原 `--runinfo`）、`lineage --with-metadata`（原 `--full`）。`all` 已删除（`organise-sra all Foo` 退出码 2，不建目录）。
 
 身份优先级：命令行 > 环境变量 `NCBI_EMAIL`/`NCBI_API_KEY` > `~/.config/organise_sra/ncbi.json`（或 `$ORGANISE_SRA_CONFIG`）。key 不打印、不写入输出。
+
+### 6.1 长读长限量下载：`download --long-read`
+
+`--long-read {both,hifi,ont}` 才启用本模式（不给则 download 行为不变）。参数：`--max-gb`（默认 20，GiB，每个输入 BioProject 单独的上限，按 RunInfo `size_MB` 计，`cap_MiB = int(max_gb×1024)`，≤0 退出码 2，只与 `--long-read` 合用）、`--over-limit {skip,smallest}`（默认 skip）、`--include-unknown`（`PacBio_unknown` 当 HiFi 候选）、`--confirm-gb`（默认 200）、`--yes`、`--max-runs`（默认 5000）。只能与 `-p`、带项目号的 `--runs`、`--runinfo-file` 合用（后者取 RunInfo 的 BioProject 列作 input_bioproject）；与 `--taxon` 互斥。
+
+**候选与排除**（计划里每个 run 都有一行和一个 reason）：`type`（long_type_derived 不在所选类型：both={HiFi,ONT}，hifi={HiFi}，ont={ONT}；CLR、短读长、other_strategy 一律排除）、`size_zero`（size_MB≤0，如 ERGA 的 pod5 占位 run）、`selected`、`over_limit_smallest`、`run_over_limit`（单个 run 就超过上限）、`cap_full`（单个不超限但放不进剩余容量）。
+
+**选择算法**（每个 input_bioproject 独立；HiFi 与 ONT 共用一个上限）：0/1 背包，物品为候选 run，重量与价值都是 `int(size_MB)`，容量 `cap_MiB`，目标选中总量最大且 ≤ cap；平手先比 run 数（少者优先），再比排序后的 run 号元组（字典序小者优先）；字典 DP，复杂度 ≤ O(n×cap)。**不用降序贪心**：实测 PRJEB57261 贪心 12.2 GiB、最优 16.3 GiB，PRJEB73889 贪心 11.3、最优 19.8。一个都放不进时：skip 选 0 个；smallest 选最小的 1 个（同大小取 run 号小者）并标"超限"。
+
+**输出**（`lists/`）：`longread_plan.tsv`（`input_bioproject Run long_type_derived size_MB selected reason`，按 (项目, Run) 排序）、`longread_summary.tsv`（`input_bioproject candidates candidate_MiB selected selected_MiB cap_MiB`，每个输入项目一行，空项目全 0）、`run_list_longread.txt`（选中的 run；没选中则不写）、`projects_empty.txt`。终端每项目一行：`PRJEB64071  候选 2 run 20.6 GiB → 选 1 run 11.4 GiB (上限 20 GiB)`；选 0 个时另起一行警告。
+
+**确认**：`--dry-run` 写完文件即退出（退出码 0，不查找、不要求 kingfisher）；否则有 `--yes` 直接下载（计划总量超过 `--confirm-gb` 时仍须终端确认）；否则 stdin 是终端时询问 y/N；否则退出码 3 并提示加 `--yes`。下载交给现有 kingfisher 调度，输入为 `run_list_longread.txt`。
+
+**完成标准**（`tests/fixtures/longread/` 四个 BioProject 的真实夹具）：`download -p PRJEB64071 --long-read both --dry-run` 列出 ERR11673232（HiFi，9406 MiB，cap_full）、ERR11673233（HiFi，11657 MiB，selected）、ERR11679386（Hi-C，other_strategy）；两个 HiFi 合计 20.57 GiB 超过 20 GiB，只选 1 个，是正确结果。
+
+### 6.2 输出目录分层
+
+数据 TSV 留在项目根目录（数据契约不变），其余按类分层：
+
+| 0.6.0 路径（项目根） | 0.7.0 路径 |
+|---|---|
+| runinfo annotate taxonomy table samples species_summary brief dist 的 .tsv | 不变（根） |
+| `<name>_SRA_<date>.xlsx` `<name>_brief_<date>.xlsx` `<name>_dist_<date>.xlsx` | `reports/` 同名 |
+| `run_list_<tag>.txt` `selected_<tag>.tsv` `runs_not_found.txt` `annotate_missing.txt` `taxonomy_missing.txt` | `lists/` 同名（**为空时不写**） |
+| `manifest.json` `sra_uids.txt` `update_history.tsv` `runs_new.txt` `runs_changed.txt` `table.stamp.json` `download_history.tsv` | `state/` 同名 |
+| `run.log`、`worms.tsv`、`worms_unmatched.txt` | 根 |
+| （新增）`longread_plan.tsv` `longread_summary.tsv` `run_list_longread.txt` `projects_empty.txt` | `lists/` |
+
+`layout.py` 统一计算路径：`at()` 只算路径（读），`out()` 建好子目录再给路径（写）。**项目自动识别**（`project.py`）：没给 `-o`/`--name` 时，当前目录有 `runinfo.tsv` 用当前目录；否则取唯一的 `*_sra` 子目录；有多个退出码 2 并列出。**`state/runs_changed.txt`**：runinfo 每次把新增与修改的 run 并入（取并集），annotate 成功后才清空，失败则保留。0.6 的扁平目录不迁移，须重跑。
 
 ## 7. 可靠性与性能
 
@@ -114,7 +159,34 @@ organise-sra select <taxon> --type shallow_WGS,deep_WGS,RNA-Seq --platform ILLUM
 | 合并错位 | 按 Run / TaxID 合并，断言行数不变（旧脚本按行号拼表曾错位） |
 | 大类群 | Excel 流式写入；Annelida 14,641 run × 369 列：全流程约 8 分钟、峰值 0.7 GB |
 
-测试：离线单元测试 101 个（假 HTTP 传输）；联网回归 `tests/check_polynoidae.py`。
+测试：全部离线（假 HTTP 传输），`tests/golden/` 为 0.6.0 基线逐文件比对；联网回归 `tests/check_polynoidae.py`。
+
+### 7.1 0.7.0 缺陷修复清单
+
+| 编号 | 修复 |
+|---|---|
+| F05 | 单独给 `--query` 退出码 2 |
+| F06 | `io/intable.py` 识别项目号 |
+| F10 | 布局按 run 精确比较（`classify._keep`） |
+| F11 | result 补 `norm_taxid`，dist 与 result 共用 `ncbi.parse.norm_taxid` |
+| F12 | worms 跨门回退时写 `phylum_mismatch` |
+| F13 | `runs_changed` 累积，annotate 成功后才清空 |
+| F14 | download 记录日志起始 offset，只解析本次尝试新增的部分 |
+| 其他 | table 指纹补全；annotate 补取失败写日志；空清单不写；非 run 号条目非零退出；lineage 补公共参数；`--dry-run` 不要求 kingfisher；`lineage` 的 `--ncbi-proxy`；genome 不再用 argparse 旧入口 |
+
+### 7.2 模块结构（0.7.0）
+
+```
+src/organise_sra/
+  cli/        main.py (入口、退出码) parser.py (子命令工厂, 严格解析)
+  source.py   输入源参数组与解析     project.py 项目目录推断     layout.py 目录分层
+  steps/      runinfo annotate taxonomy table select     每步 run(project, cfg), 抛领域异常, 只有 cli 转退出码
+  reports/    brief dist result worms genome lineage
+  fetch/      download kingfisher longread (long-read 选择) runinfo_file
+  ncbi/       eutils (唯一的 NCBI 出口) parse
+  io/         tsv xlsx intable
+  classify.py rules.json  runlog.py (RunLogger 实例, contextvars 传递, 取代全局状态)  exceptions.py  clean.py
+```
 
 ## 8. 路线图
 
@@ -123,19 +195,19 @@ organise-sra select <taxon> --type shallow_WGS,deep_WGS,RNA-Seq --platform ILLUM
 | 版本 | 项 | 理由 / 依据 |
 |---|---|---|
 | 0.2 | `geo_loc_name_derived`、`lat_lon_derived`：把 ENA 系属性（`geographic location (country and/or sea)`、`(region and locality)`、`(latitude)`、`(longitude)`）归一到同一列 | 实测 Polynoidae 85 个 ERR run 的 `geo_loc_name` 全空，地名在另一套属性名里；所有工具都没做 |
-| 0.2 | `organise-sra download <taxon> [--tag] [--threads]`：生成 `download_<tag>.sh`（kingfisher get 命令、方法回退顺序、输出目录、断点续跑）；`--execute` 在 PATH 有 kingfisher 时直接执行 | 用户分工：下载用 kingfisher；本软件只把命令写全、写对 |
+| 0.2 | `organise-sra download --name <name> [--tag] [-j]`：生成 `download_<tag>.sh`（kingfisher get 命令、方法回退顺序、输出目录、断点续跑）；`--execute` 在 PATH 有 kingfisher 时直接执行 | 用户分工：下载用 kingfisher；本软件只把命令写全、写对 |
 | 0.2 | `--runs` 直接接受 `runs_not_found.txt` / `annotate_missing.txt` 重试 | 借鉴 q2-fondue 失败项回灌 |
 | ~~0.3~~ 0.5 ✓ | 增量更新：UID 比对新增/删除 + `[MDAT]` 修改日期找修改；annotate 只重取变化 run；table 输入不变跳过 | 需求 12；Annelida 再跑 2.7 分钟 → 7 秒，结果与全量一致 |
 | 0.3 | 覆盖度估算：按同种/同属基因组大小（GoaT API）把 Gb 换成 ×，浅层/深度按覆盖度判 | 需求 13；数据量阈值对基因组大小差异大的类群不准 |
 | 0.3 | 可选列：机构地址、read 长度均值/标准差（XML `Statistics`） | 实测 kingfisher 有、我们没有 |
 | 0.4 | 下载清单附 ENA md5 与文件大小（ENA filereport，只对已知 run，不作入口） | 借鉴 ffq；ENA 不作类群入口（实测召回 48%） |
-| 0.4 | 多类群批量：`organise-sra all Polynoidae Nereididae ...`，汇总一张跨类群 Summary | 用户常同时盘点多个科 |
+| 0.4 | 多类群批量：`organise-sra inventory --taxon Polynoidae --taxon Nereididae ...`（未实现，设想），汇总一张跨类群 Summary | 用户常同时盘点多个科 |
 
 不做：ENA 作为检索入口（实测召回不全）；自己实现下载；`sra-db-be` 等非官方接口（iSeq issue #67 记录其元数据不完整、重复）。
 
 ## 9. 与 yzz 分类工作流的关系
 
-yzz 的 `python3 yzz.py sra ...` 将改为调用本包（同 gb2taxonomy 的做法：`vendor/organise_sra`，`pip install -e`），输出目录用 `--outdir projects/<Taxon>/02_原始数据/sra --report-dir projects/<Taxon>/04_处理数据/sra`，保持现有路径不变。本包本身不知道 yzz 的目录约定。
+yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`，yzz 须改调 `inventory` 与输入源参数（未做）。yzz 将改为调用本包（同 gb2taxonomy 的做法：`vendor/organise_sra`，`pip install -e`），输出目录用 `--outdir projects/<Taxon>/02_原始数据/sra --report-dir projects/<Taxon>/04_处理数据/sra`，保持现有路径不变。本包本身不知道 yzz 的目录约定。
 
 ## 10. 竞品对比
 
@@ -144,6 +216,10 @@ yzz 的 `python3 yzz.py sra ...` 将改为调用本包（同 gb2taxonomy 的做�
 - **实测**（Polynoidae 525 run，同机同网络）：kingfisher、pysradb、EDirect 与我们取回的数据**逐 run 一致**（EDirect RunInfo 47 列逐格相同），说明数据源与解析正确。差别在于：只有 organise_sra 能按类群取全、带分类阶元和数据类型、出 Excel；依赖 0 个（其他工具 33–154 个 conda 包）；kingfisher/pysradb 有 48–49 个 run 文本乱码；pysradb metadata 一次超过约 270 个 run 即崩溃（HTTP 414）；ffq 不含 LibraryStrategy 与样本属性，且对 DRR 全部失败；EDirect 取 RunInfo 要 6–7 分钟。
 - **调研**（24 个工具）：没有工具同时做到"类群入口 + 条数核对 + 样本全部属性 + 门–种阶元 + 数据类型 + Excel/下载清单 + 零依赖"。最接近的是 kingfisher（元数据最全，但无类群入口与阶元）和 EDirect（积木，需要自己拼）。
 - **我们的不足**（已按实测修复两项）：BioProject 不回填 → 已修复；`SAMPLE/DESCRIPTION` 漏取 → 已修复；缺机构地址、read 长度等列，ERR 样本地名未归一 → 路线图。
+
+## 11. 版本与兼容
+
+0.7.0 不兼容 0.6.x：无 `all`、无位置参数 taxon、无别名与 shim、无目录迁移。0.6 的扁平输出目录须重跑。数据契约不变：`runinfo.tsv` / `table.tsv` 的列、`_derived` 后缀、增量结果与全量逐列一致（`tests/golden/` 的 0.6.0 基线逐文件比对保证）。
 
 ## 附录：需求表（沿用 yzz sra 模块）
 
@@ -176,4 +252,6 @@ yzz 的 `python3 yzz.py sra ...` 将改为调用本包（同 gb2taxonomy 的做�
 | 25 | 精简登录号表（科/属/种/数据类型/登录号）与科级分布表 | 用户 2026-12-04 | ✅ 0.6.0 `brief` / `dist` |
 | 26 | WGA 归入 WGS 阈值；mt 可拼性；只到属记录的 id_level | 用户 2026-12-04 | ✅ 0.6.0 `mt_assembly_derived` `id_level_derived` |
 | 27 | 按学名核对 WoRMS；中间文件可清理 | 用户 2026-12-04 | ✅ 0.6.0 `worms` `clean`；按 WoRMS 体系出表、heatmap 移植、改名 ogs 待做 |
-| 18 | 元数据可用本工具或 kingfisher annotate | 用户 2026-10-27 | ✅ `annotate --kingfisher`（§5） |
+| 28 | 元数据可用本工具或 kingfisher annotate | 用户 2026-10-27 | ✅ `annotate --annotations`（§5；0.6 为 `--kingfisher`） |
+| 29 | 一次性大重构，升 0.7.0；不兼容 0.6，不写兼容层与迁移 | 用户 2026-12-04 | ✅ 0.7.0 |
+| 30 | 按 BioProject 取 HiFi/ONT 长读长并限量（默认每项目 20 GB，按 SRA 大小） | 用户 2026-12-04 | ✅ 0.7.0 `download --long-read`（§6.1） |
