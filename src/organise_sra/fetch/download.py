@@ -15,7 +15,6 @@
 输出 (--outdir, 默认 ./<taxon>_sra): fastq/ (--fastq-dir), fastq/logs/<run>.log,
   download_status.tsv, runs_failed.txt (可直接作 --runs 重跑), download_history.tsv (每次尝试追加一行)
 """
-import argparse
 import datetime
 import gzip
 import json
@@ -26,6 +25,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from ..cli.parser import parse_strict
 from ..fetch.kingfisher import auto_methods, check, find_kingfisher, report
 from ..io.tsv import write_tsv
 from ..paths import add_common, data_dir, identity, summary
@@ -206,9 +206,7 @@ def write_done(path, run, method, files, sec):
                                 "files": {p.name: p.stat().st_size for p in files}}, ensure_ascii=False))
 
 
-def main(argv):
-    p = argparse.ArgumentParser(prog="organise-sra download", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+def add_arguments(p):
     add_common(p)
     src = p.add_argument_group("输入 (任选其一; 都不给则用 <outdir>/run_list_<tag>.txt)")
     src.add_argument("--tag", default="default", help="select 步骤的 --tag [default]")
@@ -229,7 +227,7 @@ def main(argv):
     kfo.add_argument("-t", "--extraction-threads", type=int, default=8, help="fasterq-dump/pigz 线程 [8]")
     kfo.add_argument("--no-md5", action="store_true", help="不校验 md5 (默认校验; 同旧脚本 --disable-md5)")
     kfo.add_argument("--conda-env", "--conda_env", help="kingfisher 所在 conda 环境名或目录 (自动激活) [自动找 kingfisher]")
-    kfo.add_argument("--kingfisher", help="kingfisher 可执行文件或其环境目录 [自动: $KINGFISHER, PATH, <conda>/envs/kingfisher]")
+    kfo.add_argument("--kingfisher-bin", help="kingfisher 可执行文件或其环境目录 [自动: $KINGFISHER, PATH, <conda>/envs/kingfisher]")
     kfo.add_argument("--ascp-key", help="ascp 私钥 [自动: ~/.aspera/sdk/aspera_bypass_rsa.pem]")
     kfo.add_argument("--no-check", action="store_true", help="不检查软件/网络, 直接用 -m 或默认方法")
     kfo.add_argument("--kingfisher-args", default="", help="原样追加给 kingfisher get 的参数, 如 '--allow-paid'")
@@ -241,7 +239,14 @@ def main(argv):
     run.add_argument("--no-verify", action="store_true", help="已有文件不做 gzip 完整性检查, 直接视为完成 (旧脚本行为)")
     run.add_argument("--check-only", action="store_true", help="只检查已下载情况, 不下载 (同旧脚本 --only-check)")
     run.add_argument("--dry-run", action="store_true", help="只打印 kingfisher 命令")
-    a, _ = p.parse_known_args(argv)
+
+
+def main(argv):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "download"))
+
+
+def run(a):
     d = data_dir(a)
 
     # 输入: --runs 文件 / -r / -p 可组合; 清单和 -r 里混有的项目号 (PRJ*/SRP/ERP/DRP) 自动展开为 run
@@ -299,7 +304,7 @@ def main(argv):
     kf, env = None, None
 
     if not a.check_only:
-        kf = find_kingfisher(a.kingfisher, a.conda_env)
+        kf = find_kingfisher(a.kingfisher_bin, a.conda_env)
         if not kf:
             print("[06_download] 找不到 kingfisher. 安装: bash scripts/install_kingfisher.sh, 或 mamba create -n "
                   "kingfisher -c conda-forge -c bioconda kingfisher; 已装在别处用 --conda-env / --kingfisher")

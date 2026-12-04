@@ -7,13 +7,13 @@ XML 中缺失的 run 超过 1% 时退出码 1.
 增量 (01 为增量时): 保留上次 annotate.tsv 中未变的 run, 只重取 runs_changed.txt 与上次缺的 run;
   要重取的超过一半时仍按全量取. --full 强制全量.
 """
-import argparse
 import csv
 import io
 import json
 import time
 from pathlib import Path
 
+from ..cli.parser import parse_strict
 from ..io.tsv import columns, read_tsv, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import parse_sra_packages
@@ -45,19 +45,25 @@ def read_kingfisher(path):
     return rows
 
 
-def main(argv, eutils=None):
-    p = argparse.ArgumentParser()
+def add_arguments(p):
     add_common(p)
-    p.add_argument("--kingfisher", help="kingfisher annotate -a -f tsv 的输出; 给了就不联网")
+    p.add_argument("--annotations", help="kingfisher annotate -a -f tsv 的输出; 给了就不联网")
     p.add_argument("--full", action="store_true", help="不增量, 全部重取")
-    a, _ = p.parse_known_args(argv)
+
+
+def main(argv, eutils=None):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "annotate"), eutils=eutils)
+
+
+def run(a, eutils=None):
     eu = eutils or Eutils(*identity(a))
     d = data_dir(a)
     runs = [r["Run"] for r in read_tsv(d / "runinfo.tsv")[1] if r.get("Run")]
     mf = d / "manifest.json"
     manifest = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {}
     rows, kept = [], {}
-    if manifest.get("incremental") and not a.full and not a.kingfisher and (d / "annotate.tsv").exists():
+    if manifest.get("incremental") and not a.full and not a.annotations and (d / "annotate.tsv").exists():
         changed = set((d / "runs_changed.txt").read_text().split()) if (d / "runs_changed.txt").exists() else set()
         want = set(runs)
         kept = {r["Run"]: r for r in read_tsv(d / "annotate.tsv")[1] if r["Run"] in want and r["Run"] not in changed}
@@ -65,8 +71,8 @@ def main(argv, eutils=None):
             kept = {}
     todo = [x for x in runs if x not in kept]
     try:
-        if a.kingfisher:
-            rows = read_kingfisher(a.kingfisher)
+        if a.annotations:
+            rows = read_kingfisher(a.annotations)
         elif kept:
             for page in eu.map_parallel(lambda b: eu.efetch_ids("sra", b),
                                         [todo[i:i + ACC_BATCH] for i in range(0, len(todo), ACC_BATCH)]):
@@ -98,7 +104,7 @@ def main(argv, eutils=None):
         if x["Run"] in want and x["Run"] not in got:
             got[x["Run"]] = x
     again = [x for x in todo if x not in got]
-    if again and not a.kingfisher and len(again) <= 2000:
+    if again and not a.annotations and len(again) <= 2000:
         # 补取一次: 2026-10-28 Annelida 增量, 刚修改的 4 个 run 在批量 efetch 中缺失, 单独再取即有 (NCBI 更新中)
         try:
             for page in eu.map_parallel(lambda b: eu.efetch_ids("sra", b),
@@ -115,7 +121,7 @@ def main(argv, eutils=None):
     (d / "annotate_missing.txt").write_text("".join(x + "\n" for x in missing))
     write_tsv(d / "annotate.tsv", cols, df)
     bad = len(runs) and len(missing) / len(runs) > 0.01
-    src = f" (来自 kingfisher: {a.kingfisher})" if a.kingfisher else ""
+    src = f" (来自 kingfisher: {a.annotations})" if a.annotations else ""
     if kept:
         src += f"; 增量: 沿用 {len(kept)}, 重取 {len(todo)}"
     lines = [f"{len(df)}/{len(runs)} run 取到注释, {len(cols) - 1} 列 (含样本属性){src}", f"-> {d / 'annotate.tsv'}"]

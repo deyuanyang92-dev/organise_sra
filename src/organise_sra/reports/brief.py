@@ -5,8 +5,8 @@
 species 列只在鉴定到种时填 (id_level_derived=species); 只到属/科的记录种列留空, NCBI 原名要看加 --add ScientificName,id_level_derived.
 --add 的列名取自 table.tsv (Excel 总表 Runs 页的列).
 """
-import argparse
 
+from ..cli.parser import parse_strict
 from ..exceptions import UsageError
 from ..io.tsv import read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
@@ -29,12 +29,18 @@ def brief_rows(table, types=None, add=()):
     return BASE + [c for c in add if c not in BASE], out
 
 
-def main(argv):
-    p = argparse.ArgumentParser()
+def add_arguments(p):
     add_common(p)
     p.add_argument("--type", help="只要这些数据类型 (逗号分隔), 默认全部")
     p.add_argument("--add", help="追加列 (逗号分隔, 取自 table.tsv 的列名)")
-    a, _ = p.parse_known_args(argv)
+
+
+def main(argv):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "brief"))
+
+
+def run(a):
     d = data_dir(a)
     tcols, table = read_tsv(d / "table.tsv")
     add = [c.strip() for c in (a.add or "").split(",") if c.strip()]

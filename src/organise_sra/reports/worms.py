@@ -8,7 +8,6 @@
 异名: 用有效名再查一次, worms_family/worms_valid_* 取有效名的分类.
 worms.tsv 的 family_agree: NCBI 科与 WoRMS 科是否一致 (如 Travisia: NCBI Opheliidae / WoRMS Travisiidae).
 """
-import argparse
 import json
 import time
 import urllib.error
@@ -18,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .. import runlog
 from ..classify import id_level
+from ..cli.parser import parse_strict
 from ..exceptions import DataError
 from ..io.tsv import read_tsv, write_tsv
 from ..paths import add_common, data_dir, summary
@@ -98,11 +98,17 @@ def build(tax_rows, matches, valid_matches):
     return rows, unmatched
 
 
-def main(argv, fetch=http_get):
-    p = argparse.ArgumentParser()
+def add_arguments(p):
     add_common(p)
     p.add_argument("--marine-only", action="store_true", help="只匹配海洋种 (默认不限, 淡水/半咸水也查)")
-    a, _ = p.parse_known_args(argv)
+
+
+def main(argv, fetch=http_get):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "worms"), fetch=fetch)
+
+
+def run(a, fetch=http_get):
     d = data_dir(a)
     tax = read_tsv(d / "taxonomy.tsv")[1]
     names = sorted({query_name(t)[1] for t in tax} - {""})

@@ -6,7 +6,6 @@
   organise-sra tools --no-probe               # 不试 ascp 下载
   organise-sra tools --reprobe                # 重新试 ascp (如刚打开代理 TUN 模式)
 """
-import argparse
 import json
 import os
 import shutil
@@ -15,6 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from ..cli.parser import parse_strict
 from ..exceptions import UsageError
 
 CONDA_BASES = ("~/miniforge3", "~/mambaforge", "~/miniconda3", "~/anaconda3", "/opt/conda")
@@ -190,16 +190,21 @@ def report(info):
     return lines
 
 
-def main(argv):
-    p = argparse.ArgumentParser(prog="organise-sra tools", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+def add_arguments(p):
     p.add_argument("--conda-env", "--conda_env", help="kingfisher 所在 conda 环境名或目录 [自动: kingfisher]")
-    p.add_argument("--kingfisher", help="kingfisher 可执行文件或其 conda 环境目录")
+    p.add_argument("--kingfisher-bin", help="kingfisher 可执行文件或其 conda 环境目录")
     p.add_argument("--no-probe", action="store_true", help="不试下载 (ascp 可用性未知时不启用 ena-ascp)")
     p.add_argument("--reprobe", action="store_true", help=f"忽略 {PROBE_HOURS} 小时内的 ascp 试下载结果, 重新测")
-    p.add_argument("--json", action="store_true")
-    a, _ = p.parse_known_args(argv)
-    info = check(find_kingfisher(a.kingfisher, a.conda_env), probe=not a.no_probe, refresh=a.reprobe)
+    p.add_argument("--json", action="store_true", help="以 JSON 输出检查结果")
+
+
+def main(argv):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "kingfisher"))
+
+
+def run(a):
+    info = check(find_kingfisher(a.kingfisher_bin, a.conda_env), probe=not a.no_probe, refresh=a.reprobe)
     if a.json:
         print(json.dumps({k: v for k, v in info.items() if not k.startswith("_")}, ensure_ascii=False, indent=1))
     else:

@@ -109,7 +109,7 @@ def test_runs_not_found(project, tmp_path):
 
 
 def test_runinfo_file_quirks(project):
-    rc, t = run01([TAXON, "--runinfo", str(FIX / "runinfo.csv")], [])
+    rc, t = run01([TAXON, "--runinfo-file", str(FIX / "runinfo.csv")], [])
     assert rc == 0 and t.urls == []
     m = manifest(project)
     assert m["mode"] == "runinfo" and m["runs"] == 3
@@ -183,7 +183,7 @@ def test_runs_case_and_invalid(project, tmp_path):
 def test_runinfo_file_without_required_columns(project, tmp_path):
     f = tmp_path / "x.csv"
     f.write_text("Run;LibraryStrategy\nSRR1;WGS\n")
-    rc, _ = run01([TAXON, "--runinfo", str(f)], [])
+    rc, _ = run01([TAXON, "--runinfo-file", str(f)], [])
     assert rc == 1
 
 
@@ -191,5 +191,5 @@ def test_runs_not_found_cleared_in_other_modes(project, tmp_path):
     d = project
     d.mkdir(parents=True)
     (d / "runs_not_found.txt").write_text("SRR_OLD\n")
-    run01([TAXON, "--runinfo", str(FIX / "runinfo.csv")], [])
+    run01([TAXON, "--runinfo-file", str(FIX / "runinfo.csv")], [])
     assert (d / "runs_not_found.txt").read_text() == ""

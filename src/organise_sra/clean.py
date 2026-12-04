@@ -6,8 +6,8 @@
       以及全部最终结果 (xlsx, brief.tsv, dist.tsv, run_list_*.txt, selected_*.tsv, worms.tsv ...).
 清理后 brief/dist/select 需先重跑 table.
 """
-import argparse
 
+from .cli.parser import parse_strict
 from .paths import add_common, data_dir, summary
 
 REMOVABLE = ["table.tsv", "samples.tsv", "species_summary.tsv", "table.stamp.json"]
@@ -21,11 +21,17 @@ def clean(d, dry=False):
     return gone
 
 
-def main(argv):
-    p = argparse.ArgumentParser()
+def add_arguments(p):
     add_common(p)
-    p.add_argument("--dry-run", action="store_true")
-    a, _ = p.parse_known_args(argv)
+    p.add_argument("--dry-run", action="store_true", help="只列出要删的文件, 不删")
+
+
+def main(argv):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "clean"))
+
+
+def run(a):
     gone = clean(data_dir(a), a.dry_run)
     summary("clean", [("将删除 " if a.dry_run else "已删除 ") + (", ".join(gone) or "无"),
                       "保留: runinfo/annotate/taxonomy/manifest/sra_uids/update_history 与最终结果"])

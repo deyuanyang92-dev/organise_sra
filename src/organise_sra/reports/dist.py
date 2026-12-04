@@ -5,10 +5,10 @@
 输出: dist.tsv (长表, 全部登录号), <Taxon>_dist_<date>.xlsx: Long (同 dist.tsv, 登录号超 Excel 单格上限时截断并注明) + Matrix (行=科/属/种, 列=数据类型, 值=样本数).
 分组键 = TaxID (不同 TaxID 不会被并成一行, 如多个只到属的未定种).
 """
-import argparse
 import math
 
 from ..classify import ordered_categories
+from ..cli.parser import parse_strict
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import MAX_CELL, write_xlsx
 from ..paths import add_common, data_dir, report_dir, summary, today
@@ -52,10 +52,16 @@ def matrix(rows):
     return cols, [dict(zip(cols, k), **{c: v.get(c, 0) for c in cats}) for k, v in g.items()]
 
 
-def main(argv):
-    p = argparse.ArgumentParser()
+def add_arguments(p):
     add_common(p)
-    a, _ = p.parse_known_args(argv)
+
+
+def main(argv):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "dist"))
+
+
+def run(a):
     d = data_dir(a)
     rows = dist_rows(read_tsv(d / "table.tsv")[1])
     write_tsv(d / "dist.tsv", COLS, rows)

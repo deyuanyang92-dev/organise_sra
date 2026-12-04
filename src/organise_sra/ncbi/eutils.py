@@ -8,6 +8,7 @@
 - 失败: HTTP 错误、HTML 错误页、JSON "error"、XML <ERROR> 都算失败, 指数退避重试, 仍失败抛 EutilsError.
 - transport 可注入 (测试用): callable(url) -> str.
 """
+import contextvars
 import json
 import os
 import threading
@@ -128,7 +129,8 @@ class Eutils:
         if len(items) <= 1 or self.workers <= 1:
             return [fn(x) for x in items]
         with ThreadPoolExecutor(max_workers=min(self.workers, len(items))) as ex:
-            return list(ex.map(fn, items))
+            ctxs = [contextvars.copy_context() for _ in items]       # 每个任务一份上下文: 日志实例随之带入线程
+            return list(ex.map(lambda c_x: c_x[0].run(fn, c_x[1]), zip(ctxs, items)))
 
     def get(self, endpoint, params, expect=None):
         p = {k: v for k, v in params.items() if v not in (None, "")}

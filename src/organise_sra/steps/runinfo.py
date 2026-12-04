@@ -23,6 +23,7 @@ import re
 import time
 from pathlib import Path
 
+from ..cli.parser import parse_strict
 from ..io.tsv import columns, read_tsv, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError, resolve_taxid
 from ..ncbi.parse import parse_runinfo
@@ -118,19 +119,25 @@ def read_runs(path, column=None, sheet=None):
     return seen, bad
 
 
-def main(argv, eutils=None):
-    p = argparse.ArgumentParser()
+def add_arguments(p):
     add_common(p)
-    p.add_argument("--taxid")
-    p.add_argument("--query")
+    p.add_argument("--taxid", help="NCBI TaxID (不给则按类群名解析)")
+    p.add_argument("--query", help="附加的 Entrez 检索式, 与类群用 AND 连接")
     p.add_argument("--runs", help="run 列表; 或任意 TSV/CSV/xlsx 表, 配合 --column")
     p.add_argument("--column", help="--runs 为表格时, run 号所在列 (列名或 1 起列号); xlsx 不给则自动识别")
     p.add_argument("--sheet", help="--runs 为 xlsx 时的工作表名 [第一个]")
-    p.add_argument("--runinfo")
-    p.add_argument("--max-experiments", type=int, default=200000)
+    p.add_argument("--runinfo-file", help="网页导出的 SraRunInfo.csv; 给了就不联网取 RunInfo")
+    p.add_argument("--max-experiments", type=int, default=200000, help="experiment 数超过此值时停止 [200000]")
     p.add_argument("--full", action="store_true", help="不增量, 全部重取 (0.4.0 及以前的行为)")
     p.add_argument("--full-days", type=int, default=30, help="距上次全量超过这么多天自动全量 [30]")
-    a, _ = p.parse_known_args(argv)
+
+
+def main(argv, eutils=None):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "runinfo"), eutils=eutils)
+
+
+def run(a, eutils=None):
     eu = eutils or Eutils(*identity(a))
     out = data_dir(a)
     m = {"taxon": a.taxon, "date": today(), "taxid": "", "term": "", "esearch_count": None,
@@ -139,12 +146,12 @@ def main(argv, eutils=None):
     prev, refetched, removed, uids, t0 = None, None, [], None, time.time()
     (out / "runs_not_found.txt").write_text("")     # 清掉上次 --runs 留下的清单
     try:
-        if a.runinfo:
+        if a.runinfo_file:
             m["mode"] = "runinfo"
-            rows = parse_runinfo(Path(a.runinfo).read_text(encoding="utf-8-sig", errors="replace"))
+            rows = parse_runinfo(Path(a.runinfo_file).read_text(encoding="utf-8-sig", errors="replace"))
             lack = [c for c in REQUIRED if not rows or c not in rows[0]]
             if lack:
-                print(f"[01_runinfo] {a.runinfo} 不是 NCBI SraRunInfo 表 (0 行或缺列 {', '.join(lack)}); "
+                print(f"[01_runinfo] {a.runinfo_file} 不是 NCBI SraRunInfo 表 (0 行或缺列 {', '.join(lack)}); "
                       "请用网页 Send to → File → RunInfo 导出的 csv")
                 return 1
         elif a.runs:
@@ -214,7 +221,7 @@ def main(argv, eutils=None):
     if m["mode"] == "taxon" and m["experiments"] != m["esearch_count"]:
         if prev:                                    # 增量合并后对不上 -> 自动全量重取一次
             print(f"[01_runinfo] 增量结果 Experiment {m['experiments']} != {m['esearch_count']}, 改为全量")
-            return main(list(argv) + ["--full"], eutils=eu)
+            return run(argparse.Namespace(**{**vars(a), "full": True}), eutils=eu)
         hard.append(f"唯一 Experiment {m['experiments']} != esearch Count {m['esearch_count']}")
     m["problems"] = hard + m["problems"]
     m["ok"] = not hard
@@ -245,7 +252,7 @@ def main(argv, eutils=None):
     (out / "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     how = (f"增量 (上次 {prev[0]['date']}): 新增 {len(added)}、更新 {len(upd)}、删除 {len(removed)} run"
            if prev else "全量")
-    lines = [f"{m['mode']}: {m['term'] or a.runs or a.runinfo}",
+    lines = [f"{m['mode']}: {m['term'] or a.runs or a.runinfo_file}",
              f"{m['experiments']} experiment / {m['runs']} run; BioProject 为空 {m['empty_bioproject']}",
              f"{how}; {time.time() - t0:.1f} s" + ("; 新 run 见 runs_new.txt" if added and old_rows else ""),
              f"-> {out / 'runinfo.tsv'}"]

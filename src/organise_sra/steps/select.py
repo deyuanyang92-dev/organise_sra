@@ -8,25 +8,34 @@
 分组 = TaxID × BioProject × 数据类型, 按数据量从大到小取 --top 个样本, 并带上样本的全部 run.
 输出: selected_<tag>.tsv, run_list_<tag>.txt
 """
-import argparse
 
 from ..classify import select_samples
+from ..cli.parser import parse_strict
 from ..io.tsv import num, read_tsv, write_tsv
 from ..paths import add_common, data_dir, summary
 
+DEFAULT_TYPES = "shallow_WGS,deep_WGS,RNA-Seq"
+
+
+def add_arguments(p):
+    add_common(p)
+    p.add_argument("--type", help="只要这些数据类型 (逗号分隔); select 默认 shallow_WGS,deep_WGS,RNA-Seq, "
+                   "brief/result 默认全部")
+    p.add_argument("--platform", help="只要这些测序平台 (逗号分隔, 如 ILLUMINA,DNBSEQ)")
+    p.add_argument("--layout", default="PAIRED", choices=["PAIRED", "SINGLE", "ALL"], help="文库布局 [PAIRED]")
+    p.add_argument("--top", type=int, default=3, help="每组取前 N 个样本 (--per run 时为 run) [3]")
+    p.add_argument("--per", default="sample", choices=["sample", "run"], help="按样本还是按 run 取前 N [sample]")
+    p.add_argument("--tag", default="default", help="输出文件名标签: selected_<tag>.tsv, run_list_<tag>.txt [default]")
+
 
 def main(argv):
-    p = argparse.ArgumentParser()
-    add_common(p)
-    p.add_argument("--type", default="shallow_WGS,deep_WGS,RNA-Seq")
-    p.add_argument("--platform")
-    p.add_argument("--layout", default="PAIRED", choices=["PAIRED", "SINGLE", "ALL"])
-    p.add_argument("--top", type=int, default=3)
-    p.add_argument("--per", default="sample", choices=["sample", "run"])
-    p.add_argument("--tag", default="default")
-    a, _ = p.parse_known_args(argv)
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "select"))
+
+
+def run(a):
     d = data_dir(a)
-    types = [x.strip() for x in a.type.split(",") if x.strip()]
+    types = [x.strip() for x in (a.type or DEFAULT_TYPES).split(",") if x.strip()]
     plats = [x.strip() for x in a.platform.split(",")] if a.platform else None
     if a.per == "run":
         cols, table = read_tsv(d / "table.tsv")
@@ -45,7 +54,7 @@ def main(argv):
     out = d / f"run_list_{a.tag}.txt"
     out.write_text("".join(r + "\n" for r in runs))
     gb = sum(num(x.get("total_Gb")) for x in sel)
-    summary("05_select", [f"{a.type} | {a.layout} | 每组前 {a.top} 个{'样本' if a.per == 'sample' else ' run'}",
+    summary("05_select", [f"{a.type or DEFAULT_TYPES} | {a.layout} | 每组前 {a.top} 个{'样本' if a.per == 'sample' else ' run'}",
                           f"{len(sel)} 个{'样本' if a.per == 'sample' else ' run'}, {len(runs)} run, 约 {gb:.1f} Gb",
                           f"-> {out}",
                           f"下载: organise-sra download {a.taxon}" + (f" --tag {a.tag}" if a.tag != "default" else "")])

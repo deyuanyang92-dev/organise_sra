@@ -52,7 +52,7 @@ def test_download_from_run_list_and_resume(project, tmp_path):
     kf = fake_kf(tmp_path)
     project.mkdir(parents=True)
     (project / "run_list_default.txt").write_text("SRR1\nSRR10\n")
-    assert download.main([TAXON, "--kingfisher", kf, "--no-check"]) == 0
+    assert download.main([TAXON, "--kingfisher-bin", kf, "--no-check"]) == 0
     fq = project / "fastq"
     assert sorted(p.name for p in fq.glob("*.gz")) == ["SRR10_1.fastq.gz", "SRR10_2.fastq.gz",
                                                       "SRR1_1.fastq.gz", "SRR1_2.fastq.gz"]
@@ -63,7 +63,7 @@ def test_download_from_run_list_and_resume(project, tmp_path):
     calls = (project / "calls.txt").read_text().splitlines()
     assert len(calls) == 2 and "--check-md5sums" in calls[0] and "-m aws-http prefetch ena-ftp" in calls[0]
     # 重跑: 有完成标记, 不再调用 kingfisher
-    assert download.main([TAXON, "--kingfisher", kf]) == 0
+    assert download.main([TAXON, "--kingfisher-bin", kf]) == 0
     assert len((project / "calls.txt").read_text().splitlines()) == 2
 
 
@@ -75,7 +75,7 @@ def test_existing_files_verified_or_redownloaded(project, tmp_path):
     gz(fq / "SRR1_2.fastq.gz")                       # 旧脚本下好的, 完整
     gz(fq / "SRR2_1.fastq.gz")                       # 中途被杀: 缺 _2
     (fq / "SRR3.fastq.gz").write_bytes(gzip.compress(b"@r\nACGT\n+\nIIII\n" * 100)[:40])   # 截断
-    assert download.main([TAXON, "-r", "SRR1", "SRR2", "SRR3", "--kingfisher", kf]) == 0
+    assert download.main([TAXON, "-r", "SRR1", "SRR2", "SRR3", "--kingfisher-bin", kf]) == 0
     st = status(project)
     assert "完整性检查通过" in st["SRR1"]["note"]
     calls = (project / "calls.txt").read_text().splitlines()
@@ -86,7 +86,7 @@ def test_existing_files_verified_or_redownloaded(project, tmp_path):
 def test_failed_run_listed_for_retry(project, tmp_path, monkeypatch):
     kf = fake_kf(tmp_path)
     monkeypatch.setenv("FAKE_FAIL", "FAIL SRR9")
-    assert download.main([TAXON, "-r", "SRR9", "SRR8", "--kingfisher", kf, "--retries", "1"]) == 1
+    assert download.main([TAXON, "-r", "SRR9", "SRR8", "--kingfisher-bin", kf, "--retries", "1"]) == 1
     st = status(project)
     assert st["SRR9"]["status"] == "failed" and "No more specified" in st["SRR9"]["note"]
     assert (project / "runs_failed.txt").read_text() == "SRR9\n"
@@ -109,7 +109,7 @@ def test_check_only_and_exclude(project, tmp_path):
 
 def test_dry_run_and_options(project, tmp_path):
     kf = fake_kf(tmp_path)
-    assert download.main([TAXON, "-r", "SRR1", "--kingfisher", kf, "--dry-run", "-m", "ena-ftp",
+    assert download.main([TAXON, "-r", "SRR1", "--kingfisher-bin", kf, "--dry-run", "-m", "ena-ftp",
                           "--no-md5", "--download-threads", "40", "-f", "fastq", "fastq.gz"]) == 0
     cmd = status(project)["SRR1"]["note"]
     assert "-m ena-ftp" in cmd and "--check-md5sums" not in cmd and "--download-threads 16" in cmd
@@ -175,7 +175,7 @@ def test_ascp_key_passed_to_kingfisher(project, tmp_path, monkeypatch):
     kf = fake_kf(tmp_path)
     key = tmp_path / "rsa.pem"
     key.write_text("k")
-    assert download.main([TAXON, "-r", "SRR1", "--kingfisher", kf, "-m", "ena-ascp", "aws-http",
+    assert download.main([TAXON, "-r", "SRR1", "--kingfisher-bin", kf, "-m", "ena-ascp", "aws-http",
                           "--ascp-key", str(key), "--dry-run"]) == 0
     assert f"--ascp-ssh-key {key}" in status(project)["SRR1"]["note"]
 
@@ -203,7 +203,7 @@ def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
     _fake_projects(monkeypatch, {"PRJEB1": ["SRR5", "SRR1"], "SRP9": ["SRR7"]})
     lst = tmp_path / "mix.txt"
     lst.write_text("srr1\nSRR2\nprjeb1\nSRP9\nSRR1\nbogus\n")
-    assert download.main([TAXON, "--runs", str(lst), "-r", "SRR3", "-p", "PRJEB1", "--kingfisher", kf,
+    assert download.main([TAXON, "--runs", str(lst), "-r", "SRR3", "-p", "PRJEB1", "--kingfisher-bin", kf,
                           "--no-check", "--dry-run"]) == 0
     st = status(project)
     assert list(st) == ["SRR1", "SRR2", "SRR3", "SRR5", "SRR7"]          # 合并 + 去重, 保序; 项目展开的排在显式 run 后
@@ -216,7 +216,7 @@ def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
 def test_project_only_via_dash_p_and_dash_r(project, tmp_path, monkeypatch):
     kf = fake_kf(tmp_path)
     _fake_projects(monkeypatch, {"PRJNA2": ["SRR8"]})
-    assert download.main([TAXON, "-r", "prjna2", "SRR4", "--kingfisher", kf, "--no-check"]) == 0
+    assert download.main([TAXON, "-r", "prjna2", "SRR4", "--kingfisher-bin", kf, "--no-check"]) == 0
     assert sorted(status(project)) == ["SRR4", "SRR8"]
 
 
@@ -225,7 +225,7 @@ def test_project_without_runs_fails_before_download(project, tmp_path, monkeypat
     _fake_projects(monkeypatch, {})
     lst = tmp_path / "mix.txt"
     lst.write_text("SRR1\nPRJEB404\n")
-    assert download.main([TAXON, "--runs", str(lst), "--kingfisher", kf, "--no-check"]) == 1
+    assert download.main([TAXON, "--runs", str(lst), "--kingfisher-bin", kf, "--no-check"]) == 1
     assert "PRJEB404" in capsys.readouterr().out and not (project / "calls.txt").exists()
 
 
@@ -235,7 +235,7 @@ def test_project_query_error_fails(project, tmp_path, monkeypatch, capsys):
     def boom(eu, accs):
         raise EutilsError("HTTP 500")
     monkeypatch.setattr(download, "bioproject_runs", boom)
-    assert download.main([TAXON, "-p", "PRJEB1", "--kingfisher", fake_kf(tmp_path), "--no-check"]) == 1
+    assert download.main([TAXON, "-p", "PRJEB1", "--kingfisher-bin", fake_kf(tmp_path), "--no-check"]) == 1
     assert "失败" in capsys.readouterr().out
 
 

@@ -6,8 +6,8 @@ Gb = bases of that run / 1e9 (run level; sample-level totals used for category_d
 species keeps the NCBI name for records that are only identified to genus (e.g. 'Genus sp. A1'); with --worms
 family / genus / species of species-level records use the WoRMS accepted name, records WoRMS did not match keep NCBI names.
 """
-import argparse
 
+from ..cli.parser import parse_strict
 from ..exceptions import DataError
 from ..io.tsv import read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
@@ -43,12 +43,18 @@ def result_rows(table, types=None, worms=None):
     return out
 
 
-def main(argv):
-    p = argparse.ArgumentParser()
+def add_arguments(p):
     add_common(p)
     p.add_argument("--type", help="only these category_derived values (comma separated), default all")
     p.add_argument("--worms", action="store_true", help="use worms.tsv (run the worms step first)")
-    a, _ = p.parse_known_args(argv)
+
+
+def main(argv):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "result"))
+
+
+def run(a):
     d = data_dir(a)
     table = read_tsv(d / "table.tsv")[1]
     worms = {}

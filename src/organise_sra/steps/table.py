@@ -5,13 +5,13 @@
 输出: table.tsv, samples.tsv, species_summary.tsv, <Taxon>_SRA_<date>.xlsx (--report-dir)
 输入三表与规则都没变 (table.stamp.json 记录其 sha1) 且输出还在时跳过, 沿用上次的 Excel; --full 强制重做.
 """
-import argparse
 import hashlib
 import json
 from collections import Counter
 from pathlib import Path
 
 from ..classify import add_id_level, classify_runs, load_rules, ordered_categories, summarize_samples, summarize_species
+from ..cli.parser import parse_strict
 from ..io.tsv import read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
 from ..ncbi.parse import norm_taxid
@@ -99,13 +99,19 @@ def fingerprint(d, rules, xlsx_dir):
     return h.hexdigest()
 
 
-def main(argv):
-    p = argparse.ArgumentParser()
+def add_arguments(p):
     add_common(p)
-    p.add_argument("--rules")
+    p.add_argument("--rules", help="分类规则 json, 替换内置 rules.json")
     p.add_argument("--mt-min-gb", type=float, help="mt_assembly_derived 的界限 (Gb/样本), 默认 rules.json 的 mt_min_gb=2")
     p.add_argument("--full", action="store_true", help="输入没变也重做")
-    a, _ = p.parse_known_args(argv)
+
+
+def main(argv):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "table"))
+
+
+def run(a):
     d = data_dir(a)
     stamp = d / "table.stamp.json"
     rules = load_rules(a.rules)

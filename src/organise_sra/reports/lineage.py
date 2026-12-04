@@ -11,9 +11,9 @@
 新列: ScientificName, TaxID, rank, phylum, class, order, family, genus, species, BioProject, LibraryStrategy,
       Platform, Gb, lineage_note (查不到/一格多个 run 时说明).
 """
-import argparse
 from pathlib import Path
 
+from ..cli.parser import parse_strict
 from ..io.intable import ACC, runs_from_table, tokens
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
@@ -24,17 +24,22 @@ RUN_COLS = ["ScientificName", "TaxID"]
 EXTRA = ["BioProject", "LibraryStrategy", "Platform"]
 
 
-def main(argv, eutils=None):
-    p = argparse.ArgumentParser(prog="organise-sra lineage", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+def add_arguments(p):
     p.add_argument("table", help="SRR 清单或 TSV/CSV/xlsx 表")
     p.add_argument("--column", help="run 号所在列: 列名或 1 起列号 [自动识别]")
     p.add_argument("--sheet", help="xlsx 工作表名 [第一个]")
     p.add_argument("-o", "--outdir", help="输出目录 [./<文件名>_sra]")
-    p.add_argument("--full", action="store_true", help="另跑 annotate/table, 得到样本属性与 Excel 总表")
-    p.add_argument("--email")
-    p.add_argument("--api-key")
-    a = p.parse_args(argv)
+    p.add_argument("--with-metadata", action="store_true", help="另跑 annotate/table, 得到样本属性与 Excel 总表")
+    p.add_argument("--email", help="NCBI 联系邮箱 (也可用 NCBI_EMAIL)")
+    p.add_argument("--api-key", help="NCBI API key (也可用 NCBI_API_KEY)")
+
+
+def main(argv, eutils=None):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "lineage"), eutils=eutils)
+
+
+def run(a, eutils=None):
     src = Path(a.table)
     if not src.exists():
         print(f"[lineage] 找不到 {src}")
@@ -55,7 +60,7 @@ def main(argv, eutils=None):
         return rc
     if taxonomy.main(common, eutils=eutils):
         return 1
-    if a.full:
+    if a.with_metadata:
         from ..steps import annotate, table
         annotate.main(common, eutils=eutils)
         table.main(common)

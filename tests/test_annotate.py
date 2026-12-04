@@ -114,7 +114,7 @@ def test_step02_from_kingfisher_file(project, tmp_path):
     import csv
     d = write_runinfo(project, ["SRR1", "SRR2", "SRR3"])
     eu, t = fake_eutils([])                                   # 不应联网
-    assert load_step("02_annotate").main([TAXON, "--kingfisher", str(kf_file(tmp_path))], eutils=eu) == 1
+    assert load_step("02_annotate").main([TAXON, "--annotations", str(kf_file(tmp_path))], eutils=eu) == 1
     assert t.urls == []
     rows = list(csv.DictReader((d / "annotate.tsv").open(encoding="utf-8"), delimiter="\t"))
     assert [r["Run"] for r in rows] == ["SRR1", "SRR2"]
@@ -128,4 +128,4 @@ def test_step02_from_kingfisher_file(project, tmp_path):
 def test_step02_from_kingfisher_csv(project, tmp_path):
     write_runinfo(project, ["SRR1", "SRR2"])
     eu, _ = fake_eutils([])
-    assert load_step("02_annotate").main([TAXON, "--kingfisher", str(kf_file(tmp_path, ","))], eutils=eu) == 0
+    assert load_step("02_annotate").main([TAXON, "--annotations", str(kf_file(tmp_path, ","))], eutils=eu) == 0

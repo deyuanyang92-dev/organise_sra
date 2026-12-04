@@ -23,12 +23,12 @@
 输出 (<outdir>/genome/): genome_species.tsv, genome_runs.tsv, genome_assemblies.tsv, <Taxon>_genome_<日期>.xlsx,
   run_lists/<物种>_<TaxID>/<role>.txt 与 all.txt, run_list_<role>.txt (全部物种)
 """
-import argparse
 import json
 import re
 import shlex
 from pathlib import Path
 
+from ..cli.parser import parse_strict
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
 from ..ncbi.eutils import Eutils, EutilsError
@@ -148,26 +148,42 @@ def tier_of(gb, size_mb, a):
     return "D", why
 
 
-def main(argv, eutils=None):
-    p = argparse.ArgumentParser(prog="organise-sra genome", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+def add_arguments(p):
     add_common(p)
     p.add_argument("--refresh", action="store_true", help="忽略已有 table.tsv, 重新跑 01–04")
     p.add_argument("--genome-size", type=float, help="所有物种的基因组大小 (Mb)")
     p.add_argument("--genome-sizes", help="TaxID/物种名 与 基因组大小 (Mb) 两列表")
     p.add_argument("--no-assembly", action="store_true", help="不查询 NCBI 已有组装")
-    p.add_argument("--long-gb", type=float, default=15)
-    p.add_argument("--hic-gb", type=float, default=10)
-    p.add_argument("--short-gb", type=float, default=30)
-    p.add_argument("--long-x", type=float, default=20)
-    p.add_argument("--hic-x", type=float, default=10)
-    p.add_argument("--short-x", type=float, default=50)
-    a, _ = p.parse_known_args(argv)
+    p.add_argument("--long-gb", type=float, default=15, help="长读长 (HiFi/ONT) 够用的最小数据量 Gb [15]")
+    p.add_argument("--hic-gb", type=float, default=10, help="Hi-C 够用的最小数据量 Gb [10]")
+    p.add_argument("--short-gb", type=float, default=30, help="短读长 WGS 够用的最小数据量 Gb [30]")
+    p.add_argument("--long-x", type=float, default=20, help="长读长所需覆盖度 x [20]")
+    p.add_argument("--hic-x", type=float, default=10, help="Hi-C 所需覆盖度 x [10]")
+    p.add_argument("--short-x", type=float, default=50, help="短读长所需覆盖度 x [50]")
+
+
+def main(argv, eutils=None):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "genome"), eutils=eutils)
+
+
+def _common_argv(a):
+    """传给 01–04 各步骤的公共参数 (项目名、目录、NCBI 身份)."""
+    out = [a.taxon]
+    for flag, v in (("-o", a.outdir), ("--report-dir", a.report_dir), ("--email", a.email),
+                    ("--api-key", a.api_key), ("--ncbi-proxy", a.ncbi_proxy)):
+        if v:
+            out += [flag, str(v)]
+    return out
+
+
+def run(a, eutils=None):
     d = data_dir(a)
     if a.refresh or not (d / "table.tsv").exists():
         from ..steps import annotate, runinfo, table, taxonomy
         for name, mod in (("runinfo", runinfo), ("annotate", annotate), ("taxonomy", taxonomy), ("table", table)):
-            rc = mod.main(argv, eutils=eutils) if name != "table" else mod.main(argv)
+            sub = parse_strict(_common_argv(a), mod.add_arguments, name)
+            rc = mod.run(sub, eutils=eutils) if name != "table" else mod.run(sub)
             if rc and name in ("runinfo", "table"):
                 print(f"[genome] {name} 失败 (exit {rc}); 修复后重跑 organise-sra genome {a.taxon}")
                 return rc

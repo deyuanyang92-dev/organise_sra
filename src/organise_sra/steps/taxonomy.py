@@ -5,11 +5,11 @@
 本地缓存: ~/.cache/organise_sra/taxonomy.tsv (或 $ORGANISE_SRA_CACHE/), 90 天内查过的 TaxID 不再联网;
 未命中的每 100 个一批, 批间并行.
 """
-import argparse
 import datetime
 import os
 from pathlib import Path
 
+from ..cli.parser import parse_strict
 from ..io.tsv import read_tsv, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import RANKS, norm_taxid, parse_taxonomy_xml
@@ -37,11 +37,17 @@ def save_cache(cache):
     tmp.replace(p)                                  # 原子替换, 并行运行时不留半个文件
 
 
-def main(argv, eutils=None):
-    p = argparse.ArgumentParser()
+def add_arguments(p):
     add_common(p)
     p.add_argument("--no-cache", action="store_true", help="不用本地缓存, 全部重新查询")
-    a, _ = p.parse_known_args(argv)
+
+
+def main(argv, eutils=None):
+    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
+    return run(parse_strict(argv, add_arguments, "taxonomy"), eutils=eutils)
+
+
+def run(a, eutils=None):
     eu = eutils or Eutils(*identity(a))
     d = data_dir(a)
     ids = []
