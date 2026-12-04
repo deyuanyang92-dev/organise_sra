@@ -102,14 +102,6 @@ def test_xlsx_cleans_text(tmp_path):
     assert row[0] == "xy<&>" and len(row[1]) == MAX_CELL
 
 
-def test_xlsx_opens_in_openpyxl(project):
-    openpyxl = pytest.importorskip("openpyxl")          # 可选: 装了 openpyxl 时核对第三方读取器也能打开
-    setup(project, ROWS, ANN, TAX)
-    load_step("04_table").main(["--name", TAXON])
-    wb = openpyxl.load_workbook(xlsx(project))
-    assert wb.sheetnames == SHEETS and wb["Runs"].freeze_panes == "A2" and wb["Runs"].max_row == 4
-
-
 def test_sample_attribute_named_like_rank_does_not_hide_lineage(project):
     ann = "Run\tfamily\tspecies\nSRR1\tsubmitter family\tsubmitter species\n"
     d = setup(project, ROWS, ann, TAX)

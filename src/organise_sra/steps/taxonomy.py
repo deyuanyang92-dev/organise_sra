@@ -1,6 +1,6 @@
 """03 taxonomy: TaxID -> 门/纲/目/科/属/种 (NCBI Taxonomy, 不依赖 ete3 本地库).
 
-用法: organise-sra taxonomy <Taxon> [--no-cache]
+用法: organise-sra taxonomy --name <项目名> [--no-cache]
 输入: runinfo.tsv   输出: taxonomy.tsv (以 TaxID 为键), lists/taxonomy_missing.txt (空则不写)
 本地缓存: ~/.cache/organise_sra/taxonomy.tsv (或 $ORGANISE_SRA_CACHE/), 90 天内查过的 TaxID 不再联网;
 未命中的每 100 个一批, 批间并行.

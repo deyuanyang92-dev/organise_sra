@@ -4,6 +4,7 @@ import urllib.parse
 
 from conftest import TAXON
 
+from organise_sra import runlog
 from organise_sra.reports import worms
 
 
@@ -25,3 +26,14 @@ def test_worms_phylum_mismatch(project):
     t = {r.split("\t")[0]: dict(zip(lines[0].split("\t"), r.split("\t"))) for r in lines[1:]}
     assert t["1"]["worms_family"] == "Fam" and t["1"]["worms_note"] == "phylum_mismatch"
     assert t["2"]["worms_note"] == ""
+
+
+def test_worms_requests_reach_run_log(tmp_path):
+    """线程池里的 WoRMS 请求也写进 run.log (ContextVar 须随任务带入线程)."""
+    runlog.start(tmp_path, ["worms"], "0")
+    try:
+        worms.match_names(["Foo", "Bar", "Baz", "Qux"], fetch=fetch, sleep=lambda s: None)
+    finally:
+        runlog.finish(0)
+    log = (tmp_path / "run.log").read_text(encoding="utf-8")
+    assert log.count("AphiaRecordsByName") == 4

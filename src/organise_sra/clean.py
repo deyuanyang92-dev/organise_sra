@@ -1,6 +1,6 @@
 """clean: 删除可再生的中间文件, 留下增量更新要读的输入和最终结果.
 
-用法: organise-sra clean <Taxon> [--dry-run]     (all 加 --clean 等价于跑完后执行)
+用法: organise-sra clean --name <项目名> [--dry-run]
 删除: table.tsv samples.tsv species_summary.tsv state/table.stamp.json (重跑 table 即可再生成).
 保留: runinfo.tsv annotate.tsv taxonomy.tsv 与 state/ 下的 sra_uids.txt manifest.json update_history.tsv (增量更新/重跑要读),
       以及全部最终结果 (reports/, brief.tsv, dist.tsv, lists/, worms.tsv ...).

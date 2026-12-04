@@ -2,7 +2,7 @@
 
   organise-sra tools                          # 检查 (默认 conda 环境 kingfisher)
   organise-sra tools --conda-env kf2          # 指定 conda 环境名
-  organise-sra tools --kingfisher /path/to/env_or_bin/kingfisher
+  organise-sra tools --kingfisher-bin /path/to/env_or_bin/kingfisher
   organise-sra tools --no-probe               # 不试 ascp 下载
   organise-sra tools --reprobe                # 重新试 ascp (如刚打开代理 TUN 模式)
 """

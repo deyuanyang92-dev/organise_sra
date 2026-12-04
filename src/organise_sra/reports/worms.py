@@ -1,6 +1,6 @@
-"""worms: 用学名到 WoRMS 核对科/属/种 (不按 taxid), 标出与 NCBI 不一致处. 可选步骤, 不在 all 里.
+"""worms: 用学名到 WoRMS 核对科/属/种 (不按 taxid), 标出与 NCBI 不一致处. 可选步骤, 不在 inventory 里.
 
-用法: organise-sra worms <Taxon> [--marine-only]
+用法: organise-sra worms --name <项目名> [--marine-only]
 输入: taxonomy.tsv (03 taxonomy)     输出: worms.tsv, worms_unmatched.txt
 查询名: 鉴定到种用种名, 只到属用属名, 只到科用科名 (名称带 sp. 的按属查; 不拿 'Genus sp. A123' 去匹配).
 接口: WoRMS REST AphiaRecordsByName/<name>?like=false (标准库 urllib, 逐名称, 3 路并行; 批量接口 MatchNames 实测会挂起故不用).
@@ -9,6 +9,7 @@ worms.tsv 的 worms_note: 没有与 NCBI 同门的记录而回退取了其他门
 异名: 用有效名再查一次, worms_family/worms_valid_* 取有效名的分类.
 worms.tsv 的 family_agree: NCBI 科与 WoRMS 科是否一致 (如 Travisia: NCBI Opheliidae / WoRMS Travisiidae).
 """
+import contextvars
 import json
 import time
 import urllib.error
@@ -53,8 +54,9 @@ def match_names(names, marine_only=False, fetch=http_get, sleep=time.sleep):
         runlog.request("WoRMS", "AphiaRecordsByName", {"name": n, "marine_only": marine_only}, len(body))
         sleep(0.2)
         return n, json.loads(body) or []
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        return dict(ex.map(one, names))
+    with ThreadPoolExecutor(max_workers=3) as ex:     # 每个任务一份上下文: run.log 的日志实例随之带入线程
+        ctxs = [contextvars.copy_context() for _ in names]
+        return dict(ex.map(lambda cn: cn[0].run(one, cn[1]), zip(ctxs, names)))
 
 
 def query_name(t):

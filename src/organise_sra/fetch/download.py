@@ -13,7 +13,7 @@
 断点续跑: 每个 run 下载成功后写 <fastq-dir>/.done/<run>.json; 重跑时有标记的 run 直接跳过.
 已有文件但无标记 (旧脚本下的、中途被杀的): 先做完整性检查 (gzip -t, 双端须 _1 _2 成对),
 通过则补标记跳过, 不通过则用 kingfisher --force 重下 (删除前写入日志).
-输出 (--outdir, 默认 ./<taxon>_sra): fastq/ (--fastq-dir), fastq/logs/<run>.log,
+输出 (--outdir, 默认 ./<name>_sra): fastq/ (--fastq-dir), fastq/logs/<run>.log,
   download_status.tsv, runs_failed.txt (可直接作 --runs 重跑), state/download_history.tsv (每次尝试追加一行)
 """
 import datetime
@@ -32,6 +32,7 @@ from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
 from ..fetch import longread
 from ..fetch.kingfisher import auto_methods, check, find_kingfisher, report
+from ..io.intable import PROJ
 from ..io.tsv import write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import parse_runinfo
@@ -247,7 +248,7 @@ def check_long_read(a):
         raise UsageError(f"--confirm-gb 须为正数, 收到 {a.confirm_gb:g}")
     if not (a.runs or a.run_identifiers or a.bioprojects or a.runinfo_file):
         raise UsageError("--long-read 须给输入: -p 项目号、带项目号的 --runs 或 --runinfo-file")
-    runs = [x for x in a.run_identifiers or [] if not re.match(r"^(PRJ[A-Z]+\d+|[SED]RP\d+)$", x, re.I)]
+    runs = [x for x in a.run_identifiers or [] if not PROJ.match(x.upper())]
     if runs:
         raise UsageError("--long-read 只接受项目号 (PRJ*/SRP/ERP/DRP); -r 里有: " + " ".join(runs[:10]))
 
@@ -374,7 +375,7 @@ def run(a, eutils=None):
         kf = find_kingfisher(a.kingfisher_bin, a.conda_env)
         if not kf:
             print("[06_download] 找不到 kingfisher. 安装: bash scripts/install_kingfisher.sh, 或 mamba create -n "
-                  "kingfisher -c conda-forge -c bioconda kingfisher; 已装在别处用 --conda-env / --kingfisher")
+                  "kingfisher -c conda-forge -c bioconda kingfisher; 已装在别处用 --conda-env / --kingfisher-bin")
             return 1
         info = check(kf, probe=not a.no_check and not a.methods and not a.dry_run)
         env = info["_env"]

@@ -64,8 +64,6 @@ def check(a, need=False):
     if len(used) > 1:
         raise UsageError(f"{used[0][0]} 与 {used[1][0]} 不能同时使用: 类群检索 (--taxon/--taxid/--query)、"
                          "--runinfo-file、清单 (--runs/-r/-p) 三选一")
-    if t == ["--query"]:
-        raise UsageError("--query 须和 --taxon 或 --taxid 一起用")
     if need and not used:
         raise UsageError("没有输入源: 请给 --taxon/--taxid、--runinfo-file 或 --runs/-r/-p 之一")
 
@@ -150,7 +148,7 @@ def expand_projects(eu, projects, max_runs=DEFAULT_MAX_RUNS):
 
 
 def forward_attrs(a):
-    """同 forward_argv, 但返回 {属性名: 值} (不经 argparse)."""
+    """把输入源选项转给另一个步骤 (genome 转给 runinfo 用): 返回 {属性名: 值}, 不经 argparse."""
     out = {}
     for attr, _ in TAXON_GROUP + FILE_GROUP + [("runs", "--runs"), ("column", "--column"), ("sheet", "--sheet")]:
         if getattr(a, attr, None):
@@ -163,17 +161,4 @@ def forward_attrs(a):
     return out
 
 
-def forward_argv(a):
-    """把输入源选项原样转给另一个步骤的 argv (genome 转给 runinfo 用)."""
-    out = []
-    for attr, opt in TAXON_GROUP + FILE_GROUP + [("runs", "--runs"), ("column", "--column"), ("sheet", "--sheet")]:
-        v = getattr(a, attr, None)
-        if v:
-            out += [opt, str(v)]
-    for attr, opt in (("run_identifiers", "-r"), ("bioprojects", "-p")):
-        v = getattr(a, attr, None)
-        if v:
-            out += [opt] + list(v)
-    if getattr(a, "max_runs", None) is not None:
-        out += ["--max-runs", str(a.max_runs)]
-    return out
+

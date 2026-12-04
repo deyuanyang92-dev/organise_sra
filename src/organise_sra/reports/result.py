@@ -1,7 +1,7 @@
 """result: the one-table deliverable - family, genus, species, category_derived, Run, Gb (one row per run).
 
-Usage: organise-sra result <Taxon> [-o TEMPDIR] --report-dir RESULTDIR [--worms] [--type RNA-Seq,deep_WGS]
-Input : table.tsv (04 table) [+ worms.tsv with --worms]     Output: <Taxon>_result_<date>.xlsx and .tsv in --report-dir
+Usage: organise-sra result --name <项目名> [-o TEMPDIR] --report-dir RESULTDIR [--worms] [--type RNA-Seq,deep_WGS]
+Input : table.tsv (04 table) [+ worms.tsv with --worms]     Output: <项目名>_result_<date>.xlsx and .tsv in --report-dir
 Gb = bases of that run / 1e9 (run level; sample-level totals used for category_derived are in table.tsv).
 species keeps the NCBI name for records that are only identified to genus (e.g. 'Genus sp. A1'); with --worms
 family / genus / species of species-level records use the WoRMS accepted name, records WoRMS did not match keep NCBI names.
@@ -61,7 +61,7 @@ def run(a):
     worms = {}
     if a.worms:
         if not (d / "worms.tsv").exists():
-            raise DataError("worms.tsv not found; run: organise-sra worms " + name_of(a))
+            raise DataError("worms.tsv not found; run: organise-sra worms --name " + name_of(a))
         worms = {norm_taxid(w["TaxID"]): w for w in read_tsv(d / "worms.tsv")[1]}
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
     rows = result_rows(table, types, worms)

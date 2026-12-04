@@ -1,12 +1,12 @@
 """genome: 整理全基因组组装可用的 SRA 数据, 按物种汇总并评级, 给出每个物种可直接下载的 run 清单.
 
 用法:
-  organise-sra genome Nereididae                  # 科; 也可 Annelida (门) 或 "Perinereis aibuhitensis" (种)
-  organise-sra genome Nereididae --genome-size 800          # 所有物种按 800 Mb 估算覆盖度
-  organise-sra genome Nereididae --genome-sizes sizes.tsv   # 两列: TaxID 或物种名, 基因组大小 Mb
-  organise-sra genome 我的项目 --runs list.txt               # 任意 run 清单
-  organise-sra genome Nereididae --refresh                  # 重新联网 (默认复用 <outdir>/table.tsv)
-没有 table.tsv 时先自动跑 runinfo/annotate/taxonomy/table (同 organise-sra all 的前四步).
+  organise-sra genome --taxon Nereididae          # 科; 也可 Annelida (门) 或 "Perinereis aibuhitensis" (种)
+  organise-sra genome --taxon Nereididae --genome-size 800          # 所有物种按 800 Mb 估算覆盖度
+  organise-sra genome --taxon Nereididae --genome-sizes sizes.tsv   # 两列: TaxID 或物种名, 基因组大小 Mb
+  organise-sra genome --name 我的项目 --runs list.txt            # 任意 run 清单
+  organise-sra genome --taxon Nereididae --refresh                  # 重新联网 (默认复用 <outdir>/table.tsv)
+没有 table.tsv 时先自动跑 runinfo/annotate/taxonomy/table (即 inventory 的 runinfo/annotate/taxonomy/table 四步).
 
 数据角色 (role, 每个 run 一个; 宏基因组、扩增子、RAD 等不算):
   HiFi      PacBio HiFi/CCS: 按 classify.long_type 的级联规则 (原始文件名 > Model > 文本 > 字节/碱基比)
@@ -20,7 +20,8 @@
 评级 (tier): A 长读长+Hi-C 均达标 (可做染色体级) > B 长读长达标 > C 二代 WGS 达标 > D 数据不足.
 达标: 有基因组大小时按覆盖度 (--long-x 20, --hic-x 10, --short-x 50), 否则按数据量 (--long-gb 15, --hic-gb 10,
 --short-gb 30). 基因组大小来源: --genome-sizes > --genome-size > NCBI 已有组装的 total_length.
-输出 (<outdir>/genome/): genome_species.tsv, genome_runs.tsv, genome_assemblies.tsv, <Taxon>_genome_<日期>.xlsx,
+输出 (<outdir>/genome/): genome_species.tsv, genome_runs.tsv, genome_assemblies.tsv;
+  Excel <项目名>_genome_<日期>.xlsx 在 reports/ (--report-dir);
   run_lists/<物种>_<TaxID>/<role>.txt 与 all.txt, run_list_<role>.txt (全部物种)
 """
 import json
@@ -150,7 +151,7 @@ def tier_of(gb, size_mb, a):
 def add_arguments(p):
     add_common(p)
     add_source_arguments(p)
-    p.add_argument("--refresh", action="store_true", help="忽略已有 table.tsv, 重新跑 01–04")
+    p.add_argument("--refresh", action="store_true", help="忽略已有 table.tsv, 重新跑 runinfo/annotate/taxonomy/table")
     p.add_argument("--genome-size", type=float, help="所有物种的基因组大小 (Mb)")
     p.add_argument("--genome-sizes", help="TaxID/物种名 与 基因组大小 (Mb) 两列表")
     p.add_argument("--no-assembly", action="store_true", help="不查询 NCBI 已有组装")
@@ -168,7 +169,7 @@ def main(argv, eutils=None):
 
 
 def _common_attrs(a):
-    """传给 01–04 各步骤的公共参数 (项目名、目录、NCBI 身份); 以属性字典给出, 不经 argparse."""
+    """传给 runinfo/annotate/taxonomy/table 各步骤的公共参数 (项目名、目录、NCBI 身份); 以属性字典给出, 不经 argparse."""
     out = {"name": name_of(a)}
     for attr in ("outdir", "report_dir", "email", "api_key", "ncbi_proxy"):
         v = getattr(a, attr, None)

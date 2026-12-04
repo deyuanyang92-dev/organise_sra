@@ -5,7 +5,7 @@
   organise-sra lineage samples.xlsx --column Run          # 任意 TSV/CSV/xlsx 的一列 (列名或 1 起列号)
   organise-sra lineage samples.tsv                        # 不给 --column: 自动取 run 号最多的列
   organise-sra lineage samples.xlsx --sheet Sheet2 -o out_dir
-  organise-sra lineage samples.tsv --full                 # 另跑 annotate + table, 得到完整元数据与 Excel 总表
+  organise-sra lineage samples.tsv --with-metadata        # 另跑 annotate + table, 得到完整元数据与 Excel 总表
 内部 = runinfo (--runs) + taxonomy 两步, 只需两三次 NCBI 请求/200 run.
 输出 (-o, 默认 ./<文件名>_sra): <文件名>_lineage.tsv / .xlsx (原表全部列 + 新列), 以及 runinfo.tsv、taxonomy.tsv 等.
 新列: ScientificName, TaxID, rank, phylum, class, order, family, genus, species, BioProject, LibraryStrategy,
@@ -13,7 +13,7 @@
 """
 from pathlib import Path
 
-from ..cli.parser import parse_strict
+from ..cli.parser import namespace_for, parse_strict
 from ..io.intable import ACC, runs_from_table, tokens
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
@@ -53,17 +53,20 @@ def run(a, eutils=None):
     out.mkdir(parents=True, exist_ok=True)
     lst = out / "lineage_runs.txt"
     lst.write_text("".join(r + "\n" for r in runs))
-    common = ["--name", stem, "-o", str(out)] + sum(([f"--{k}", v] for k, v in
-                                           (("email", a.email), ("api-key", a.api_key), ("ncbi-proxy", a.ncbi_proxy)) if v), [])
-    rc = runinfo.main(common + ["--runs", str(lst)], eutils=eutils)
+    common = {"name": stem, "outdir": str(out), "email": a.email, "api_key": a.api_key, "ncbi_proxy": a.ncbi_proxy}
+
+    def sub(mod, name, **kw):
+        return namespace_for(mod.add_arguments, name, **dict(common, **kw))
+
+    rc = runinfo.run(sub(runinfo, "runinfo", runs=str(lst)), eutils=eutils)
     if rc and not (out / "runinfo.tsv").exists():
         return rc
-    if taxonomy.main(common, eutils=eutils):
+    if taxonomy.run(sub(taxonomy, "taxonomy"), eutils=eutils):
         return 1
     if a.with_metadata:
         from ..steps import annotate, table
-        annotate.main(common, eutils=eutils)
-        table.main(common)
+        annotate.run(sub(annotate, "annotate"), eutils=eutils)
+        table.run(sub(table, "table"))
 
     info = {r["Run"]: r for r in read_tsv(out / "runinfo.tsv")[1]}
     tax = {r["TaxID"]: r for r in read_tsv(out / "taxonomy.tsv", required=False)[1]}

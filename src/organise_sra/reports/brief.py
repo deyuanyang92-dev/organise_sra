@@ -1,7 +1,7 @@
 """brief: 精简登录号表 — 默认只有 科/属/种/数据类型/登录号 (一行一个 run).
 
-用法: organise-sra brief <Taxon> [--type shallow_WGS,deep_WGS] [--add BioProject,Platform,geo_loc_name]
-输入: table.tsv (04 table)   输出: brief.tsv, <Taxon>_brief_<date>.xlsx (--report-dir)
+用法: organise-sra brief --name <项目名> [--type shallow_WGS,deep_WGS] [--add BioProject,Platform,geo_loc_name]
+输入: table.tsv (04 table)   输出: brief.tsv, <项目名>_brief_<date>.xlsx (--report-dir)
 species 列只在鉴定到种时填 (id_level_derived=species); 只到属/科的记录种列留空, NCBI 原名要看加 --add ScientificName,id_level_derived.
 --add 的列名取自 table.tsv (Excel 总表 Runs 页的列).
 """

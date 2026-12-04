@@ -1,10 +1,10 @@
 """05 select: 按数据类型/平台/文库布局筛选, 输出可直接交给 kingfisher 的 run 清单 (本工具不下载).
 
 用法:
-  organise-sra select <Taxon>                                   # 默认 shallow_WGS,deep_WGS,RNA-Seq; PAIRED; 每组前 3
-  organise-sra select <Taxon> --type RNA-Seq --top 1 --tag rna
-  organise-sra select <Taxon> --platform ILLUMINA,DNBSEQ --layout ALL
-  organise-sra select <Taxon> --per run                         # 旧脚本行为: 按 run 取前 N
+  organise-sra select --name <项目名>                              # 默认 shallow_WGS,deep_WGS,RNA-Seq; PAIRED; 每组前 3
+  organise-sra select --name <项目名> --type RNA-Seq --top 1 --tag rna
+  organise-sra select --name <项目名> --platform ILLUMINA,DNBSEQ --layout ALL
+  organise-sra select --name <项目名> --per run                        # 旧脚本行为: 按 run 取前 N
 分组 = TaxID × BioProject × 数据类型, 按数据量从大到小取 --top 个样本, 并带上样本的全部 run.
 输出: lists/selected_<tag>.tsv, lists/run_list_<tag>.txt (没有选中的 run 时清单不写)
 """

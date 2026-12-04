@@ -1,8 +1,8 @@
 """dist: 某类群 SRA 数据分布 — 科 × 属 × 种 × 数据类型 的样本数 / run 数 / 数据量 / 登录号.
 
-用法: organise-sra dist <Taxon>
+用法: organise-sra dist --name <项目名>
 输入: table.tsv (04 table)
-输出: dist.tsv (长表, 全部登录号), <Taxon>_dist_<date>.xlsx: Long (同 dist.tsv, 登录号超 Excel 单格上限时截断并注明) + Matrix (行=科/属/种, 列=数据类型, 值=样本数).
+输出: dist.tsv (长表, 全部登录号), <项目名>_dist_<date>.xlsx: Long (同 dist.tsv, 登录号超 Excel 单格上限时截断并注明) + Matrix (行=科/属/种, 列=数据类型, 值=样本数).
 分组键 = TaxID (不同 TaxID 不会被并成一行, 如多个只到属的未定种).
 """
 import math

@@ -99,7 +99,6 @@ def report_dir(a):
 
 def identity(a):
     if getattr(a, "ncbi_proxy", None):
-        import os
         os.environ["ORGANISE_SRA_PROXY"] = a.ncbi_proxy
     return load_identity(a.email, a.api_key)
 
