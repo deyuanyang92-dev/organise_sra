@@ -56,7 +56,8 @@ def test_genome_from_existing_table(project):
             run(Run="R3", TaxID="22", ScientificName="Worma two", bases="5e9", spots="3e7", BioSample="S3"),
             run(Run="R4", TaxID="22", ScientificName="Worma two", LibraryStrategy="AMPLICON", bases="1e6")]
     write_tsv(d / "table.tsv", list(rows[0]) + ["experiment_title", "family"], rows)
-    (d / "manifest.json").write_text(json.dumps({"mode": "taxon", "taxid": "6340"}))
+    (d / "state").mkdir(exist_ok=True)
+    (d / "state" / "manifest.json").write_text(json.dumps({"mode": "taxon", "taxid": "6340"}))
     eu, t = fake_eutils([("esearch", json.dumps({"esearchresult": {"count": "1", "webenv": "W", "querykey": "1",
                                                                    "idlist": ["1"]}})), ("esummary", ASM)])
     assert genome.main(["--name", TAXON], eutils=eu) == 0

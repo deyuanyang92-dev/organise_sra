@@ -72,7 +72,7 @@ def run01(argv, rules):
 
 
 def manifest(project):
-    return json.loads((project / "manifest.json").read_text(encoding="utf-8"))
+    return json.loads((project / "state" / "manifest.json").read_text(encoding="utf-8"))
 
 
 def test_step01_taxon_invariant_ok(project):
@@ -105,7 +105,7 @@ def test_runs_not_found(project, tmp_path):
     rc, t = run01(["--name", TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
     assert rc == 0
     assert len(t.urls) == 1 and "id=SRR1%2CSRR2%2CSRR3%2CSRR999" in t.urls[0] and "rettype=runinfo" in t.urls[0]
-    nf = (project / "runs_not_found.txt").read_text().split()
+    nf = (project / "lists" / "runs_not_found.txt").read_text().split()
     assert nf == ["SRR999"]
     assert manifest(project)["not_found"] == 1
 
@@ -179,7 +179,7 @@ def test_runs_case_and_invalid(project, tmp_path):
     lst.write_text("srr1\nSRR2,SRR3\nSRR99\n")
     rc, t = run01(["--name", TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
     assert rc == 0
-    assert (project / "runs_not_found.txt").read_text().split() == ["SRR99"]
+    assert (project / "lists" / "runs_not_found.txt").read_text().split() == ["SRR99"]
 
 
 def test_runinfo_file_without_required_columns(project, tmp_path):
@@ -192,6 +192,7 @@ def test_runinfo_file_without_required_columns(project, tmp_path):
 def test_runs_not_found_cleared_in_other_modes(project, tmp_path):
     d = project
     d.mkdir(parents=True)
-    (d / "runs_not_found.txt").write_text("SRR_OLD\n")
+    (d / "lists").mkdir()
+    (d / "lists" / "runs_not_found.txt").write_text("SRR_OLD\n")
     run01(["--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")], [])
-    assert not (d / "runs_not_found.txt").exists()
+    assert not (d / "lists" / "runs_not_found.txt").exists()

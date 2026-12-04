@@ -58,7 +58,7 @@ def test_brief_default_columns_and_add(project):
     assert lines[0] == "family\tgenus\tspecies\tdata_type\taccession\tBioProject"
     assert "F\tA\t\tshallow_WGS\tSRR2\tP1" in lines            # 只到属: 种列留空
     assert "F\tA\tA b\tshallow_WGS\tSRR1\tP1" in lines
-    assert list(project.glob("*_brief_*.xlsx"))
+    assert list((project / "reports").glob("*_brief_*.xlsx"))
     assert cli.main(["brief", "--name", TAXON, "--type", "RNA-Seq"]) == 0
     assert len((d / "brief.tsv").read_text().splitlines()) == 2
 
@@ -71,23 +71,25 @@ def test_dist_groups_by_taxid(project):
                       for x in (d / "table.tsv").read_text().splitlines()[1:]])
     assert {(r["TaxID"], r["data_type"]): (r["n_samples"], r["n_runs"]) for r in rows} == {
         ("11", "shallow_WGS"): (1, 1), ("11", "RNA-Seq"): (1, 1), ("12", "shallow_WGS"): (1, 1)} and c
-    wb = Book(next(project.glob("*_dist_*.xlsx")))
+    wb = Book(next((project / "reports").glob("*_dist_*.xlsx")))
     assert wb.sheetnames == ["Long", "Matrix"]
 
 
 def test_clean_keeps_incremental_inputs(project):
     d = setup(project, ROWS, None, TAX)
-    (d / "sra_uids.txt").write_text("1\n")
-    (d / "update_history.tsv").write_text("x\n")
+    (d / "state").mkdir(exist_ok=True)
+    (d / "state" / "sra_uids.txt").write_text("1\n")
+    (d / "state" / "update_history.tsv").write_text("x\n")
     load_step("04_table").main(["--name", TAXON])
     cli.main(["brief", "--name", TAXON])
     assert cli.main(["clean", "--name", TAXON, "--dry-run"]) == 0 and (d / "table.tsv").exists()
     assert cli.main(["clean", "--name", TAXON]) == 0
     for gone in ("table.tsv", "samples.tsv", "species_summary.tsv", "table.stamp.json"):
         assert not (d / gone).exists()
-    for kept in ("runinfo.tsv", "taxonomy.tsv", "manifest.json", "sra_uids.txt", "update_history.tsv", "brief.tsv"):
+    for kept in ("runinfo.tsv", "taxonomy.tsv", "state/manifest.json", "state/sra_uids.txt", "state/update_history.tsv",
+                 "brief.tsv"):
         assert (d / kept).exists()
-    assert list(project.glob("*_SRA_*.xlsx"))
+    assert list((project / "reports").glob("*_SRA_*.xlsx"))
     assert load_step("04_table").main(["--name", TAXON]) == 0 and (d / "table.tsv").exists()   # 可再生
 
 

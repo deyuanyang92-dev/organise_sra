@@ -1,8 +1,8 @@
 """06 download: 用 kingfisher 批量下载 fastq, 可断点续跑 (本步骤只调度 kingfisher, 不自己下载).
 
 用法:
-  organise-sra download --name Polynoidae                         # 下载 ./Polynoidae_sra/run_list_default.txt
-  organise-sra download --name Polynoidae --tag rna               # 下载 run_list_rna.txt
+  organise-sra download --name Polynoidae                         # 下载 ./Polynoidae_sra/lists/run_list_default.txt
+  organise-sra download --name Polynoidae --tag rna               # 下载 lists/run_list_rna.txt
   organise-sra download --runs sra_list.txt        # SRR/ERR/DRR 列表文件 (一行一个)
   organise-sra download -r SRR12118866 ERR1739691
   organise-sra download -p PRJNA621514            # BioProject/SRP -> 先查出全部 run, 再逐个下载
@@ -14,7 +14,7 @@
 已有文件但无标记 (旧脚本下的、中途被杀的): 先做完整性检查 (gzip -t, 双端须 _1 _2 成对),
 通过则补标记跳过, 不通过则用 kingfisher --force 重下 (删除前写入日志).
 输出 (--outdir, 默认 ./<taxon>_sra): fastq/ (--fastq-dir), fastq/logs/<run>.log,
-  download_status.tsv, runs_failed.txt (可直接作 --runs 重跑), download_history.tsv (每次尝试追加一行)
+  download_status.tsv, runs_failed.txt (可直接作 --runs 重跑), state/download_history.tsv (每次尝试追加一行)
 """
 import datetime
 import gzip
@@ -27,7 +27,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .. import source
+from .. import layout, source
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
 from ..fetch import longread
@@ -197,7 +197,7 @@ def add_arguments(p):
     lr.add_argument("--confirm-gb", type=float, default=DEFAULT_CONFIRM_GB,
                     help="长读长计划总量超过此值 (GiB) 时, 即使给了 --yes 也须在终端确认 [%(default)g]")
     lr.add_argument("--yes", action="store_true", help="长读长模式: 不询问, 直接下载")
-    src = p.add_argument_group("输入 (--runs/-r/-p 都不给则用 <outdir>/run_list_<tag>.txt)")
+    src = p.add_argument_group("输入 (--runs/-r/-p 都不给则用 <outdir>/lists/run_list_<tag>.txt)")
     src.add_argument("--tag", default="default", help="select 步骤的 --tag [default]")
     src.add_argument("--exclude", help="已下载 run 列表 (每行第一列), 跳过 (同旧脚本 --compared-files)")
     kfo = p.add_argument_group("kingfisher 选项")
@@ -302,7 +302,7 @@ def run_long_read(a, eutils):
     pl, sm, src = plan_long_read(a, eu)
     d = data_dir(a)
     sel = longread.write(d, pl, sm)["selected"]
-    where = d / "lists" / "longread_plan.tsv"
+    where = layout.at(d, "longread_plan.tsv")
     if a.dry_run:
         print(f"[06_download] --dry-run: 计划 -> {where}; 选 {len(sel)} run, 未下载")
         return None, 0, src
@@ -328,7 +328,7 @@ def run(a, eutils=None):
             return 1
         if runs is None:
             return d
-        projects, srcs = [], [f"{d / 'lists' / 'run_list_longread.txt'} ({src})"]
+        projects, srcs = [], [f"{layout.at(d, 'run_list_longread.txt')} ({src})"]
     elif a.runs or a.run_identifiers or a.bioprojects:
         source.check(a)
         ids = source.read_inputs(a)
@@ -338,7 +338,7 @@ def run(a, eutils=None):
     if not a.long_read:
         d = data_dir(a)
     if ids is None and not a.long_read:
-        path = d / f"run_list_{a.tag}.txt"
+        path = layout.at(d, f"run_list_{a.tag}.txt")
         if not path.exists():
             print(f"[06_download] 找不到 run 清单 {path}: 先运行 organise-sra select, 或用 --runs / -r / -p")
             return 1
@@ -363,7 +363,7 @@ def run(a, eutils=None):
     src_desc = " + ".join(srcs) + (f" (含项目 {' '.join(projects)})" if projects else "")
     runs = list(dict.fromkeys(runs))
     if projects:
-        (d / "run_list_expanded.txt").write_text("".join(x + "\n" for x in runs))
+        layout.out(d, "run_list_expanded.txt").write_text("".join(x + "\n" for x in runs))
     excl = read_exclude(a.exclude)
     todo = [r for r in runs if r not in excl]
 
@@ -387,7 +387,7 @@ def run(a, eutils=None):
     fq = Path(a.fastq_dir) if a.fastq_dir else d / "fastq"
     for sub in ("", ".done", "logs"):
         (fq / sub).mkdir(parents=True, exist_ok=True)
-    hist = d / "download_history.tsv"
+    hist = layout.out(d, "download_history.tsv")
     if not hist.exists():
         hist.write_text("time\tRun\tevent\tmethod\tseconds\tnote\n")
 

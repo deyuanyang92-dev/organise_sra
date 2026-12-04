@@ -40,7 +40,7 @@ def test_fetch_state_dir_incremental(tmp_path, monkeypatch):
     st = tmp_path / "state"
     for out in ("a.tsv", "b.tsv"):
         assert cli.main(["fetch", "--runinfo-file", str(FIX), "--out", out, "--state-dir", str(st)]) == 0
-    assert (st / "runinfo.tsv").exists() and (st / "manifest.json").exists()
+    assert (st / "runinfo.tsv").exists() and (st / "state" / "manifest.json").exists()
     assert (tmp_path / "a.tsv").read_text() == (tmp_path / "b.tsv").read_text()
     assert not (st / "run.log").exists() and not list(tmp_path.glob("*_sra"))
 

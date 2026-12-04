@@ -32,9 +32,9 @@ def esummary(mapping):
 def full_run(project):
     eu, _ = fake_eutils([esearch(["1", "2"]), ("efetch", RUNINFO)])
     assert load_step("01_runinfo").main(["--name", TAXON, "--taxid", "46593"], eutils=eu) == 0
-    m = json.loads((project / "manifest.json").read_text())
+    m = json.loads((project / "state" / "manifest.json").read_text())
     assert m["incremental"] is False and m["last_full"] == m["date"]
-    assert (project / "sra_uids.txt").read_text().split() == ["1", "2"]
+    assert (project / "state" / "sra_uids.txt").read_text().split() == ["1", "2"]
     return m
 
 
@@ -47,14 +47,14 @@ def test_taxon_incremental_new_and_removed(project):
     # uid 1 (SRX1: SRR1, SRR2) 撤回, uid 3 (SRX3) 新增
     eu, t = fake_eutils([esearch(["2", "3"]), esummary({"1": "SRX1"}), ("efetch", NEW_RUN)])
     assert load_step("01_runinfo").main(["--name", TAXON, "--taxid", "46593"], eutils=eu) == 0
-    m = json.loads((project / "manifest.json").read_text())
+    m = json.loads((project / "state" / "manifest.json").read_text())
     assert m["incremental"] is True and m["ok"] is True
     assert (m["new_runs"], m["removed_runs"], m["update"]["removed_experiments"]) == (1, 2, 1)
     assert sorted(runs_of(project)) == ["SRR3", "SRR37048088"]
     efetch = [u for u in t.urls if "efetch" in u]
     assert len(efetch) == 1 and "id=3&" in efetch[0]                   # 只取新增的 UID
-    assert (project / "runs_new.txt").read_text().split() == ["SRR37048088"]
-    hist = (project / "update_history.tsv").read_text().splitlines()
+    assert (project / "state" / "runs_new.txt").read_text().split() == ["SRR37048088"]
+    hist = (project / "state" / "update_history.tsv").read_text().splitlines()
     assert sum("\tremoved\tSRR" in x for x in hist) == 2 and any("\tadded\tSRR37048088" in x for x in hist)
 
     # 02: 沿用 SRR3 的旧注释, 只取 SRR37048088
@@ -71,9 +71,9 @@ def test_taxon_modified_experiment_refetched(project):
     changed = HEAD + "\n" + "SRR3,2025-01-01,10,9000000000,2000,SRX2" + "," * (HEAD.count(",") - 5) + "\n"
     eu, _ = fake_eutils([esearch(["1", "2"], mdat_ids=["2"]), ("efetch", changed)])
     assert load_step("01_runinfo").main(["--name", TAXON, "--taxid", "46593"], eutils=eu) == 0
-    m = json.loads((project / "manifest.json").read_text())
+    m = json.loads((project / "state" / "manifest.json").read_text())
     assert (m["new_runs"], m["updated_runs"], m["removed_runs"]) == (0, 1, 0)
-    assert (project / "runs_changed.txt").read_text().split() == ["SRR3"]
+    assert (project / "state" / "runs_changed.txt").read_text().split() == ["SRR3"]
     assert "9000000000" in (project / "runinfo.tsv").read_text()
 
 
@@ -81,16 +81,16 @@ def test_unknown_removed_uid_falls_back_to_full(project):
     full_run(project)
     eu, _ = fake_eutils([esearch(["2"]), esummary({}), ("efetch", RUNINFO.split("\n\n")[1])])
     assert load_step("01_runinfo").main(["--name", TAXON, "--taxid", "46593"], eutils=eu) == 0
-    m = json.loads((project / "manifest.json").read_text())
+    m = json.loads((project / "state" / "manifest.json").read_text())
     assert m["incremental"] is False and runs_of(project) == ["SRR3"]
-    assert sum("\tremoved\t" in x for x in (project / "update_history.tsv").read_text().splitlines()) == 2
+    assert sum("\tremoved\t" in x for x in (project / "state" / "update_history.tsv").read_text().splitlines()) == 2
 
 
 def test_full_flag_keeps_old_behaviour(project):
     full_run(project)
     eu, t = fake_eutils([esearch(["1", "2"]), ("efetch", RUNINFO)])
     assert load_step("01_runinfo").main(["--name", TAXON, "--taxid", "46593", "--full"], eutils=eu) == 0
-    assert json.loads((project / "manifest.json").read_text())["incremental"] is False
+    assert json.loads((project / "state" / "manifest.json").read_text())["incremental"] is False
     assert any("WebEnv" in u for u in t.urls)
 
 
@@ -105,7 +105,7 @@ def test_runs_mode_fetches_only_new(project, tmp_path):
     assert load_step("01_runinfo").main(["--name", TAXON, "--runs", str(lst)], eutils=eu) == 0
     assert len(t.urls) == 1 and "id=SRR3&" in t.urls[0]
     assert runs_of(project) == ["SRR1", "SRR2", "SRR3"]
-    assert (project / "runs_new.txt").read_text().split() == ["SRR3"]
+    assert (project / "state" / "runs_new.txt").read_text().split() == ["SRR3"]
 
 
 def test_table_skipped_when_inputs_unchanged(project, capsys):

@@ -6,12 +6,13 @@
   organise-sra select <Taxon> --platform ILLUMINA,DNBSEQ --layout ALL
   organise-sra select <Taxon> --per run                         # 旧脚本行为: 按 run 取前 N
 分组 = TaxID × BioProject × 数据类型, 按数据量从大到小取 --top 个样本, 并带上样本的全部 run.
-输出: selected_<tag>.tsv, run_list_<tag>.txt
+输出: lists/selected_<tag>.tsv, lists/run_list_<tag>.txt (没有选中的 run 时清单不写)
 """
 
+from .. import layout
 from ..classify import select_samples
 from ..cli.parser import parse_strict
-from ..io.tsv import num, read_tsv, write_tsv
+from ..io.tsv import num, read_tsv, write_list, write_tsv
 from ..paths import add_common, data_dir, name_of, summary
 
 DEFAULT_TYPES = "shallow_WGS,deep_WGS,RNA-Seq"
@@ -50,9 +51,9 @@ def run(a):
             if r and r not in seen:
                 seen.add(r)
                 runs.append(r)
-    write_tsv(d / f"selected_{a.tag}.tsv", cols, sel)
-    out = d / f"run_list_{a.tag}.txt"
-    out.write_text("".join(r + "\n" for r in runs))
+    write_tsv(layout.out(d, f"selected_{a.tag}.tsv"), cols, sel)
+    out = layout.at(d, f"run_list_{a.tag}.txt")
+    write_list(out, runs)
     gb = sum(num(x.get("total_Gb")) for x in sel)
     summary("05_select", [f"{a.type or DEFAULT_TYPES} | {a.layout} | 每组前 {a.top} 个{'样本' if a.per == 'sample' else ' run'}",
                           f"{len(sel)} 个{'样本' if a.per == 'sample' else ' run'}, {len(runs)} run, 约 {gb:.1f} Gb",

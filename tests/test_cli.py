@@ -30,7 +30,7 @@ def test_real_step_runs(project):
 def test_outdir_option(tmp_path):
     out = tmp_path / "x" / "y"
     assert cli.main(["runinfo", "--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv"), "-o", str(out)]) == 0
-    assert (out / "runinfo.tsv").exists() and (out / "manifest.json").exists()
+    assert (out / "runinfo.tsv").exists() and (out / "state" / "manifest.json").exists()
 
 
 @pytest.mark.parametrize("argv", [["nope", TAXON], ["all", TAXON], ["01", TAXON]])

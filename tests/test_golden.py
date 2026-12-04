@@ -16,8 +16,21 @@ from organise_sra.cli import main as cli  # noqa: E402
 from organise_sra.steps import annotate, taxonomy  # noqa: E402
 
 GOLD = FIX / "golden"
-# 基线文件名 -> 新输出里的相对路径 (目前仍是平铺布局; 输出目录分层 (v2 6) 落地后在此改映射)
-LAYOUT = {}
+# 基线文件名 -> 新输出里的相对路径 (输出目录分层, design v2 6)
+LAYOUT = {
+    "_test_sra_SRA_2026-01-01.xlsx": "reports/_test_sra_SRA_2026-01-01.xlsx",
+    "_test_sra_brief_2026-01-01.xlsx": "reports/_test_sra_brief_2026-01-01.xlsx",
+    "_test_sra_dist_2026-01-01.xlsx": "reports/_test_sra_dist_2026-01-01.xlsx",
+    "run_list_default.txt": "lists/run_list_default.txt",
+    "selected_default.tsv": "lists/selected_default.tsv",
+    "annotate_missing.txt": "lists/annotate_missing.txt",
+    "runs_not_found.txt": "lists/runs_not_found.txt",
+    "taxonomy_missing.txt": "lists/taxonomy_missing.txt",
+    "manifest.json": "state/manifest.json",
+    "runs_new.txt": "state/runs_new.txt",
+    "runs_changed.txt": "state/runs_changed.txt",
+    "table.stamp.json": "state/table.stamp.json",
+}
 
 
 def _drop_new_cols(rows):
@@ -49,5 +62,5 @@ def test_inventory_matches_v060(tmp_path, monkeypatch):
     diffs = compare.compare(out, LAYOUT, drop_cols=compare.DROP)
     sra = "_test_sra_SRA_2026-01-01.xlsx"
     assert [d for d in diffs if not d.startswith(sra)] == []
-    assert _xlsx_diffs(compare.BASE / sra, out / LAYOUT.get(sra, sra)) == []
+    assert _xlsx_diffs(compare.BASE / sra, out / LAYOUT[sra]) == []
     assert len(list(compare.BASE.iterdir())) == 21

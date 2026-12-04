@@ -30,6 +30,7 @@ def write_list(path, items):
         if path.exists():
             path.unlink()
         return 0
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(x + "\n" for x in items), encoding="utf-8")
     return len(items)
 

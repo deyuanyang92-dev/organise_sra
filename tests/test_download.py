@@ -52,7 +52,8 @@ def status(d):
 def test_download_from_run_list_and_resume(project, tmp_path):
     kf = fake_kf(tmp_path)
     project.mkdir(parents=True)
-    (project / "run_list_default.txt").write_text("SRR1\nSRR10\n")
+    (project / "lists").mkdir(parents=True, exist_ok=True)
+    (project / "lists" / "run_list_default.txt").write_text("SRR1\nSRR10\n")
     assert download.main(["--name", TAXON, "--kingfisher-bin", kf, "--no-check"]) == 0
     fq = project / "fastq"
     assert sorted(p.name for p in fq.glob("*.gz")) == ["SRR10_1.fastq.gz", "SRR10_2.fastq.gz",
@@ -82,7 +83,7 @@ def test_existing_files_verified_or_redownloaded(project, tmp_path):
     assert "完整性检查通过" in st["SRR1"]["note"]
     calls = (project / "calls.txt").read_text().splitlines()
     assert len(calls) == 2 and all("--force" in c for c in calls)
-    assert "remove_incomplete" in (project / "download_history.tsv").read_text()
+    assert "remove_incomplete" in (project / "state" / "download_history.tsv").read_text()
 
 
 def test_failed_run_listed_for_retry(project, tmp_path, monkeypatch):
@@ -214,7 +215,7 @@ def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
                           "--no-check", "--dry-run"]) == 0
     st = status(project)
     assert list(st) == ["SRR1", "SRR2", "SRR3", "SRR5", "SRR7"]          # 合并 + 去重, 保序; 项目展开的排在显式 run 后
-    assert (project / "run_list_expanded.txt").read_text().split() == list(st)
+    assert (project / "lists" / "run_list_expanded.txt").read_text().split() == list(st)
     out = capsys.readouterr().out
     assert "PRJEB1 -> 2 run" in out
     assert not (project / "calls.txt").exists()                             # dry-run 不下载

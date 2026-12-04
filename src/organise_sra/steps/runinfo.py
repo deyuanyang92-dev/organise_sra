@@ -6,8 +6,8 @@
   organise-sra runinfo <项目名> --runs list.txt          # SRR/ERR/DRR 列表 (一行一个)
   organise-sra runinfo <项目名> --runs samples.xlsx --column Run   # 任意表格中的一列
   organise-sra runinfo <项目名> --runinfo SraRunInfo.csv  # 网页下载的 RunInfo
-输出 (--outdir, 默认 ./<taxon>_sra): runinfo.tsv, manifest.json, sra_uids.txt, runs_new.txt, runs_changed.txt,
-      update_history.tsv (每次新增/修改/删除的 run), (runs_not_found.txt)
+输出 (--outdir, 默认 ./<taxon>_sra): runinfo.tsv; state/ 下 manifest.json, sra_uids.txt, runs_new.txt,
+      runs_changed.txt, update_history.tsv (每次新增/修改/删除的 run); lists/ 下 runs_not_found.txt (空则不写)
 核对: 类群模式下 唯一 Experiment 数 必须 = esearch Count (db=sra 按 experiment 计数).
 
 增量更新 (默认): 同一输出目录已有上次结果时, 只取变化的部分 ——
@@ -22,7 +22,7 @@ import json
 import time
 from pathlib import Path
 
-from .. import source
+from .. import layout, source
 from ..cli.parser import parse_strict
 from ..io.tsv import columns, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError, resolve_taxid
@@ -49,7 +49,7 @@ def fetch(eu, term, r=None):
 def previous(out, mode, key, full_days):
     """上次同模式、同检索式的成功结果 -> (manifest, 行); 不能增量时 None."""
     try:
-        old = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        old = json.loads(layout.at(out, "manifest.json").read_text(encoding="utf-8"))
         rows = read_tsv(out / "runinfo.tsv", required=False)[1]
     except (OSError, ValueError):
         return None
@@ -91,7 +91,7 @@ def update_taxon(eu, term, old, old_rows, old_uids):
 
 def log_changes(out, added, changed, removed, reason):
     """update_history.tsv 追加: 日期, 动作, Run, Experiment, 原因 (删除的行在此留底)."""
-    f = out / "update_history.tsv"
+    f = layout.out(out, "update_history.tsv")
     new = not f.exists()
     with open(f, "a", encoding="utf-8") as h:
         if new:
@@ -123,7 +123,7 @@ def run(a, eutils=None):
          "not_found": 0, "problems": []}
     hard = []                                       # 使结果不可信的问题 -> ok=false, 退出码 1
     prev, refetched, removed, uids, t0 = None, None, [], None, time.time()
-    write_list(out / "runs_not_found.txt", [])      # 清掉上次 --runs 留下的清单
+    write_list(layout.at(out, "runs_not_found.txt"), [])      # 清掉上次 --runs 留下的清单
     try:
         if a.runinfo_file:
             m["mode"] = "runinfo"
@@ -161,20 +161,19 @@ def run(a, eutils=None):
             got_runs = {r["Run"] for r in rows}
             missing = [x for x in want if x not in got_runs] + bad
             m["esearch_count"], m["not_found"] = total, len(missing)
-            write_list(out / "runs_not_found.txt", missing)
+            write_list(layout.at(out, "runs_not_found.txt"), missing)
             if empty:
-                (out / "lists").mkdir(exist_ok=True)
-                (out / "lists" / "projects_empty.txt").write_text("".join(x + "\n" for x in empty))
+                write_list(layout.at(out, "projects_empty.txt"), empty)
                 m["problems"].append(f"{len(empty)} 个项目 NCBI 与 ENA 都没有 run: {' '.join(empty)} (见 lists/projects_empty.txt)")
             if missing:
-                m["problems"].append(f"{len(missing)} 个 run 查不到或不是 SRR/ERR/DRR 号, 见 runs_not_found.txt")
+                m["problems"].append(f"{len(missing)} 个 run 查不到或不是 SRR/ERR/DRR 号, 见 lists/runs_not_found.txt")
         else:
             m["mode"] = "taxon"
             m["taxid"] = a.taxid or resolve_taxid(eu, a.taxon)
             term = f"txid{m['taxid']}[Organism:exp]" + (f" AND ({a.query})" if a.query else "")
             m["term"] = m["key"] = term
             prev = None if a.full else previous(out, "taxon", term, a.full_days)
-            old_uids = (out / "sra_uids.txt").read_text().split() if (out / "sra_uids.txt").exists() else []
+            old_uids = layout.at(out, "sra_uids.txt").read_text().split() if layout.at(out, "sra_uids.txt").exists() else []
             res = update_taxon(eu, term, prev[0], prev[1], old_uids) if prev and old_uids else None
             if res:
                 uids, rows, refetched, removed, m["update"] = res
@@ -221,7 +220,7 @@ def run(a, eutils=None):
     m["incremental"] = bool(prev)
     m["last_full"] = prev[0]["last_full"] if prev else today()
     try:
-        same = json.loads((out / "manifest.json").read_text(encoding="utf-8")).get("key") == m.get("key")
+        same = json.loads(layout.at(out, "manifest.json").read_text(encoding="utf-8")).get("key") == m.get("key")
     except (OSError, ValueError):
         same = False
     old_rows = prev[1] if prev else read_tsv(out / "runinfo.tsv", required=False)[1] if same else []
@@ -236,18 +235,18 @@ def run(a, eutils=None):
     m["new_runs"], m["updated_runs"], m["removed_runs"] = len(added), len(upd), len(removed)
     if old_rows:
         log_changes(out, added, upd, removed, "NCBI 检索不再返回 (撤回/改类群)")
-    write_list(out / "runs_new.txt", [r["Run"] for r in added])
+    write_list(layout.at(out, "runs_new.txt"), [r["Run"] for r in added])
     # 02 annotate 据此只重取这些 run 的 XML; 全量时为空文件且 incremental=false
-    write_list(out / "runs_changed.txt", refetched or [])
+    write_list(layout.at(out, "runs_changed.txt"), refetched or [])
     if m["mode"] == "taxon":
-        (out / "sra_uids.txt").write_text("".join(u + "\n" for u in (uids or [])))
+        layout.out(out, "sra_uids.txt").write_text("".join(u + "\n" for u in (uids or [])))
     write_tsv(out / "runinfo.tsv", cols, df)
-    (out / "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+    layout.out(out, "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     how = (f"增量 (上次 {prev[0]['date']}): 新增 {len(added)}、更新 {len(upd)}、删除 {len(removed)} run"
            if prev else "全量")
     lines = [f"{m['mode']}: {m['term'] or a.runs or a.runinfo_file or 'runs/projects'}",
              f"{m['experiments']} experiment / {m['runs']} run; BioProject 为空 {m['empty_bioproject']}",
-             f"{how}; {time.time() - t0:.1f} s" + ("; 新 run 见 runs_new.txt" if added and old_rows else ""),
+             f"{how}; {time.time() - t0:.1f} s" + ("; 新 run 见 state/runs_new.txt" if added and old_rows else ""),
              f"-> {out / 'runinfo.tsv'}"]
     lines += [f"警告: {x}" for x in m["problems"]]
     summary("01_runinfo", lines)

@@ -1,7 +1,7 @@
 """03 taxonomy: TaxID -> 门/纲/目/科/属/种 (NCBI Taxonomy, 不依赖 ete3 本地库).
 
 用法: organise-sra taxonomy <Taxon> [--no-cache]
-输入: runinfo.tsv   输出: taxonomy.tsv (以 TaxID 为键), taxonomy_missing.txt
+输入: runinfo.tsv   输出: taxonomy.tsv (以 TaxID 为键), lists/taxonomy_missing.txt (空则不写)
 本地缓存: ~/.cache/organise_sra/taxonomy.tsv (或 $ORGANISE_SRA_CACHE/), 90 天内查过的 TaxID 不再联网;
 未命中的每 100 个一批, 批间并行.
 """
@@ -9,6 +9,7 @@ import datetime
 import os
 from pathlib import Path
 
+from .. import layout
 from ..cli.parser import parse_strict
 from ..io.tsv import read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
@@ -80,13 +81,13 @@ def run(a, eutils=None):
             got[r["TaxID"]] = r
     df = list(got.values())
     missing = [x for x in ids if x not in got]
-    write_list(d / "taxonomy_missing.txt", missing)
+    write_list(layout.at(d, "taxonomy_missing.txt"), missing)
     write_tsv(d / "taxonomy.tsv", cols, df)
     lines = [f"{len(df)}/{len(ids)} 个 TaxID 取到阶元; 科 {len({r['family'] for r in df} - {''})} 个, "
              f"种级 {sum(r['rank_derived'] == 'species' for r in df)} 个; 缓存命中 {len(ids) - len(todo)}, "
              f"联网 {len(todo)}", f"-> {d / 'taxonomy.tsv'}"]
     if missing:
-        lines.append(f"警告: {len(missing)} 个 TaxID 查不到, 见 taxonomy_missing.txt")
+        lines.append(f"警告: {len(missing)} 个 TaxID 查不到, 见 lists/taxonomy_missing.txt")
     summary("03_taxonomy", lines)
     return 0
 

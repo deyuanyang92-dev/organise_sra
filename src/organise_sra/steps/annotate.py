@@ -2,9 +2,9 @@
 
 用法: organise-sra annotate <Taxon>
       organise-sra annotate <Taxon> --kingfisher kf.tsv   # 改用 kingfisher annotate -a 的结果, 不联网
-输入: runinfo.tsv (01)   输出: annotate.tsv (以 Run 为键), annotate_missing.txt
+输入: runinfo.tsv (01)   输出: annotate.tsv (以 Run 为键), lists/annotate_missing.txt (空则不写)
 XML 中缺失的 run 超过 1% 时退出码 1.
-增量 (01 为增量时): 保留上次 annotate.tsv 中未变的 run, 只重取 runs_changed.txt 与上次缺的 run;
+增量 (01 为增量时): 保留上次 annotate.tsv 中未变的 run, 只重取 state/runs_changed.txt 与上次缺的 run;
   要重取的超过一半时仍按全量取. --full 强制全量.
 """
 import csv
@@ -13,6 +13,7 @@ import json
 import time
 from pathlib import Path
 
+from .. import layout
 from ..cli.parser import parse_strict
 from ..io.tsv import columns, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
@@ -60,11 +61,12 @@ def run(a, eutils=None):
     eu = eutils or Eutils(*identity(a))
     d = data_dir(a)
     runs = [r["Run"] for r in read_tsv(d / "runinfo.tsv")[1] if r.get("Run")]
-    mf = d / "manifest.json"
+    mf = layout.at(d, "manifest.json")
     manifest = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {}
     rows, kept = [], {}
     if manifest.get("incremental") and not a.full and not a.annotations and (d / "annotate.tsv").exists():
-        changed = set((d / "runs_changed.txt").read_text().split()) if (d / "runs_changed.txt").exists() else set()
+        rc = layout.at(d, "runs_changed.txt")
+        changed = set(rc.read_text().split()) if rc.exists() else set()
         want = set(runs)
         kept = {r["Run"]: r for r in read_tsv(d / "annotate.tsv")[1] if r["Run"] in want and r["Run"] not in changed}
         if len(runs) - len(kept) > len(runs) / 2:
@@ -118,7 +120,7 @@ def run(a, eutils=None):
     df = [got[x] for x in runs if x in got]
     cols = columns(df) if df else ["Run"]
     missing = [x for x in runs if x not in got]
-    write_list(d / "annotate_missing.txt", missing)
+    write_list(layout.at(d, "annotate_missing.txt"), missing)
     write_tsv(d / "annotate.tsv", cols, df)
     bad = len(runs) and len(missing) / len(runs) > 0.01
     src = f" (来自 kingfisher: {a.annotations})" if a.annotations else ""
@@ -126,7 +128,7 @@ def run(a, eutils=None):
         src += f"; 增量: 沿用 {len(kept)}, 重取 {len(todo)}"
     lines = [f"{len(df)}/{len(runs)} run 取到注释, {len(cols) - 1} 列 (含样本属性){src}", f"-> {d / 'annotate.tsv'}"]
     if missing:
-        lines.append(f"{'错误' if bad else '警告'}: {len(missing)} 个 run 无 XML 记录, 见 annotate_missing.txt")
+        lines.append(f"{'错误' if bad else '警告'}: {len(missing)} 个 run 无 XML 记录, 见 lists/annotate_missing.txt")
     summary("02_annotate", lines)
     return 1 if bad else 0
 

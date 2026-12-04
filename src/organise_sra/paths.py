@@ -3,7 +3,7 @@ import datetime
 import os
 from pathlib import Path
 
-from . import runlog
+from . import layout, project, runlog
 from .exceptions import UsageError
 from .ncbi.eutils import load_identity
 
@@ -21,7 +21,7 @@ def add_name(p):
 def add_common(p):
     add_name(p)
     p.add_argument("-o", "--outdir", help="输出目录, 默认 ./<name>_sra (清单模式 --runs/-r/-p 为当前目录)")
-    p.add_argument("--report-dir", help="Excel 输出目录, 默认同 --outdir")
+    p.add_argument("--report-dir", help="Excel 输出目录, 默认 <outdir>/reports")
     add_ncbi(p)
 
 
@@ -52,6 +52,9 @@ def name_of(a):
     if g("outdir"):
         n = Path(g("outdir")).name
         return n[:-4] if n.endswith("_sra") else n
+    found = project.detect()
+    if found is not None:
+        return project.name_of(found)
     raise UsageError("没有项目名: 请给 --name、--taxon、--taxid、--runs、--runinfo-file、-p 或 -o")
 
 
@@ -62,11 +65,23 @@ def list_mode(a):
         g("taxon") or g("taxid") or g("query") or g("runinfo_file"))
 
 
+def _has_name(a):
+    """命令行里有没有能推出项目名的参数 (没有时 outdir_of 才去找已有的项目目录)."""
+    return any(getattr(a, k, None) for k in ("name", "taxon", "taxid", "runs", "runinfo_file", "bioprojects",
+                                             "run_identifiers"))
+
+
 def outdir_of(a):
     """-o 缺省: 类群模式 ./<name>_sra; 清单模式 (--runs/-r/-p) 为当前目录."""
     if a.outdir:
         return Path(a.outdir)
-    return Path(".") if list_mode(a) else Path(f"{name_of(a)}_sra")
+    if list_mode(a):
+        return Path(".")
+    if not _has_name(a):
+        found = project.detect()
+        if found is not None:
+            return found
+    return Path(f"{name_of(a)}_sra")
 
 
 def data_dir(a):
@@ -77,9 +92,7 @@ def data_dir(a):
 
 
 def report_dir(a):
-    if not a.report_dir:
-        return data_dir(a)
-    d = Path(a.report_dir)
+    d = Path(a.report_dir) if a.report_dir else data_dir(a) / layout.REPORTS
     d.mkdir(parents=True, exist_ok=True)
     return d
 

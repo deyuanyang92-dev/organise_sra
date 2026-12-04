@@ -36,7 +36,7 @@ def test_step03_dedup_ids(project):
     assert len(t.urls) == 1 and "id=3682672%2C46594%2C5" in t.urls[0]
     lines = (d / "taxonomy.tsv").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 3
-    assert (d / "taxonomy_missing.txt").read_text().split() == ["5"]
+    assert (d / "lists" / "taxonomy_missing.txt").read_text().split() == ["5"]
 
 
 def test_step03_cache_skips_network(project):

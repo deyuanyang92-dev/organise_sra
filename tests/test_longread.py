@@ -378,7 +378,7 @@ def test_plain_download_unchanged(tmp_path, monkeypatch):
     out = tmp_path / "o"
     assert _cli("download", "-p", "PRJEB1", "-o", str(out), "--kingfisher-bin", kf, "--no-check") == 0
     assert sorted((out / "fastq").glob("*_1.fastq.gz"))[0].name == "SRR1_1.fastq.gz"
-    assert not (out / "lists").exists()          # 不做类型过滤, 也不写长读长计划
+    assert not (out / "lists" / "longread_plan.tsv").exists()          # 不做类型过滤, 也不写长读长计划
 
 
 def test_runinfo_file_input(tmp_path, monkeypatch):

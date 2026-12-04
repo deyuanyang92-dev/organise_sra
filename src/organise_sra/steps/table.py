@@ -2,7 +2,7 @@
 
 用法: organise-sra table <Taxon> [--rules rules.json]
 输入: runinfo.tsv (必需), annotate.tsv, taxonomy.tsv, manifest.json (可缺)
-输出: table.tsv, samples.tsv, species_summary.tsv, <Taxon>_SRA_<date>.xlsx (--report-dir)
+输出: table.tsv, samples.tsv, species_summary.tsv, reports/<Taxon>_SRA_<date>.xlsx (--report-dir), state/table.stamp.json
 输入三表与规则都没变 (table.stamp.json 记录其 sha1) 且输出还在时跳过, 沿用上次的 Excel; --full 强制重做.
 """
 import hashlib
@@ -10,6 +10,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from .. import layout
 from ..classify import add_id_level, classify_runs, load_rules, ordered_categories, summarize_samples, summarize_species
 from ..cli.parser import parse_strict
 from ..io.tsv import read_tsv, write_tsv
@@ -80,9 +81,9 @@ def qc_table(cols, t, d, manifest, rules):
         rows += [{"issue": "empty_BioProject", "Run": r["Run"],
                   "detail": f"BioProject_derived={r['BioProject_derived']} (from SRA XML)" if r.get("BioProject_derived") else ""}
                  for r in t if r["BioProject"] == ""]
-    rows += [{"issue": "run_not_found", "Run": x, "detail": "not in NCBI SRA"} for x in lines_of(d / "runs_not_found.txt")]
-    rows += [{"issue": "annotate_missing", "Run": x, "detail": "no SRA XML"} for x in lines_of(d / "annotate_missing.txt")]
-    rows += [{"issue": "taxonomy_missing", "Run": "", "detail": f"TaxID {x}"} for x in lines_of(d / "taxonomy_missing.txt")]
+    rows += [{"issue": "run_not_found", "Run": x, "detail": "not in NCBI SRA"} for x in lines_of(layout.at(d, "runs_not_found.txt"))]
+    rows += [{"issue": "annotate_missing", "Run": x, "detail": "no SRA XML"} for x in lines_of(layout.at(d, "annotate_missing.txt"))]
+    rows += [{"issue": "taxonomy_missing", "Run": "", "detail": f"TaxID {x}"} for x in lines_of(layout.at(d, "taxonomy_missing.txt"))]
     rows += [{"issue": "manifest", "Run": "", "detail": x} for x in manifest.get("problems", [])]
     return ["issue", "Run", "detail"], rows
 
@@ -113,7 +114,7 @@ def main(argv):
 
 def run(a):
     d = data_dir(a)
-    stamp = d / "table.stamp.json"
+    stamp = layout.at(d, "table.stamp.json")
     rules = load_rules(a.rules)
     if a.mt_min_gb is not None:
         rules["mt_min_gb"] = a.mt_min_gb
@@ -128,7 +129,7 @@ def run(a):
     runinfo = read_tsv(d / "runinfo.tsv")
     annotate = read_tsv(d / "annotate.tsv", required=False)
     taxonomy = read_tsv(d / "taxonomy.tsv", required=False)
-    mf = d / "manifest.json"
+    mf = layout.at(d, "manifest.json")
     manifest = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {}
 
     if runinfo[1]:
@@ -157,7 +158,7 @@ def run(a):
         if not c:
             sheets[name] = (["(empty)"], [])
     path = write_xlsx(report_dir(a) / f"{name_of(a)}_SRA_{today()}.xlsx", sheets)
-    stamp.write_text(json.dumps({"sha1": fp, "xlsx": str(path), "date": today()}), encoding="utf-8")
+    layout.out(d, "table.stamp.json").write_text(json.dumps({"sha1": fp, "xlsx": str(path), "date": today()}), encoding="utf-8")
 
     counts = Counter(r["category_derived"] for r in t)
     top = ", ".join(f"{c} {counts[c]}" for c in ordered_categories(counts)[:6])

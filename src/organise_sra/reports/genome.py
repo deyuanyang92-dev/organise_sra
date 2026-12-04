@@ -28,6 +28,7 @@ import re
 import shlex
 from pathlib import Path
 
+from .. import layout
 from ..classify import long_type
 from ..cli.parser import parse_strict
 from ..io.tsv import num, read_tsv, write_tsv
@@ -187,7 +188,7 @@ def run(a, eutils=None):
                 print(f"[genome] {name} 失败 (exit {rc}); 修复后重跑 organise-sra genome --name {name_of(a)}")
                 return rc
     _, runs = read_tsv(d / "table.tsv")
-    mf = d / "manifest.json"
+    mf = layout.at(d, "manifest.json")
     manifest = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {}
 
     g_rows = []

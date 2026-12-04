@@ -49,12 +49,13 @@ def test_step02_missing_runs_reported(project):
     d = write_runinfo(project, ["SRR37048088", "SRR0000001"])
     eu, _ = fake_eutils([("esearch", ESEARCH), ("efetch", XML)])
     assert load_step("02_annotate").main(["--name", TAXON], eutils=eu) == 1
-    assert (d / "annotate_missing.txt").read_text().split() == ["SRR0000001"]
+    assert (d / "lists" / "annotate_missing.txt").read_text().split() == ["SRR0000001"]
 
 
 def test_step02_taxon_mode_reuses_term(project):
     d = write_runinfo(project, ["SRR37048088"])
-    (d / "manifest.json").write_text(json.dumps({"mode": "taxon", "term": "txid46593[Organism:exp]"}))
+    (d / "state").mkdir(exist_ok=True)
+    (d / "state" / "manifest.json").write_text(json.dumps({"mode": "taxon", "term": "txid46593[Organism:exp]"}))
     eu, t = fake_eutils([("esearch", ESEARCH), ("efetch", XML)])
     assert load_step("02_annotate").main(["--name", TAXON], eutils=eu) == 0
     assert "txid46593" in t.urls[0] and "accn" not in t.urls[0]
@@ -122,7 +123,7 @@ def test_step02_from_kingfisher_file(project, tmp_path):
     assert rows[1]["collected_by"] == "李四 Zhang"               # 本来正确的不动
     assert rows[0]["bioproject"] == "PRJDB1" and rows[0]["study_links"] == ""
     assert not any("contact" in k for k in rows[0])             # 不带联系人
-    assert (d / "annotate_missing.txt").read_text().split() == ["SRR3"]
+    assert (d / "lists" / "annotate_missing.txt").read_text().split() == ["SRR3"]
 
 
 def test_step02_from_kingfisher_csv(project, tmp_path):

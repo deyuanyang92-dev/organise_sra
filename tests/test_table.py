@@ -20,7 +20,8 @@ def setup(project, runinfo_rows, annotate=None, taxonomy=None):
         (d / "annotate.tsv").write_text(annotate, encoding="utf-8")
     if taxonomy is not None:
         (d / "taxonomy.tsv").write_text(taxonomy, encoding="utf-8")
-    (d / "manifest.json").write_text(json.dumps({"taxon": TAXON, "mode": "taxon", "term": "txid1[Organism:exp]",
+    (d / "state").mkdir(exist_ok=True)
+    (d / "state" / "manifest.json").write_text(json.dumps({"taxon": TAXON, "mode": "taxon", "term": "txid1[Organism:exp]",
                                                  "runs": len(runinfo_rows), "problems": []}))
     return d
 
@@ -33,7 +34,7 @@ TAX = "TaxID\trank_derived\tphylum\tclass\torder\tfamily\tgenus\tspecies\n11\tsp
 
 
 def xlsx(project):
-    return next(project.glob("*_SRA_*.xlsx"))
+    return next((project / "reports").glob("*_SRA_*.xlsx"))
 
 
 def test_merge_preserves_rows(project):
