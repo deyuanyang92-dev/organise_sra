@@ -9,8 +9,8 @@
 没有 table.tsv 时先自动跑 runinfo/annotate/taxonomy/table (同 organise-sra all 的前四步).
 
 数据角色 (role, 每个 run 一个; 宏基因组、扩增子、RAD 等不算):
-  HiFi      PacBio HiFi/CCS: Model=Revio, 或文库名/实验标题/设计含 HiFi/CCS
-  PacBio    其余 PacBio 基因组数据 (CLR 或未注明)
+  HiFi      PacBio HiFi/CCS: 按 classify.long_type 的级联规则 (原始文件名 > Model > 文本 > 字节/碱基比)
+  PacBio    其余 PacBio 基因组数据 (CLR 或未判定)
   ONT       Oxford Nanopore 基因组数据
   WGS       二代基因组 (WGS/WGA, 非宏基因组; 标题含 Hi-C 的除外)
   HiC       LibraryStrategy=Hi-C / 染色质构象 (Tethered CCC 等), 或标题/文库名含 Hi-C/Omni-C (实测
@@ -28,6 +28,7 @@ import re
 import shlex
 from pathlib import Path
 
+from ..classify import long_type
 from ..cli.parser import parse_strict
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
@@ -40,7 +41,6 @@ ROLES = ["HiFi", "PacBio", "ONT", "WGS", "HiC", "RNA", "IsoSeq"]
 LONG = ("HiFi", "PacBio", "ONT")
 TEXT_COLS = ("LibraryName", "experiment_title", "design_description", "LibrarySelection")
 HIC_RE = re.compile(r"\bhi-?c\b|omni-?c|chromatin conformation|proximity ligation|\b3c\b", re.I)
-HIFI_RE = re.compile(r"hifi|\bccs\b|circular consensus", re.I)
 SHORT_RNA = {"RNA-SEQ", "SSRNA-SEQ", "FL-CDNA", "EST"}
 LEVEL = {"Complete Genome": 4, "Chromosome": 3, "Scaffold": 2, "Contig": 1}
 
@@ -65,11 +65,8 @@ def assign_role(r, meta_sources=("METAGENOMIC", "METATRANSCRIPTOMIC")):
         return ("RNA", f"LibraryStrategy={r.get('LibraryStrategy')}") if strat != "EST" else ("", "EST")
     if strat in ("WGS", "WGA") or (strat == "OTHER" and long_plat and src == "GENOMIC"):
         if plat == "PACBIO_SMRT":
-            if "revio" in model.lower():
-                return "HiFi", "PacBio Revio (仅产 HiFi)"
-            if HIFI_RE.search(text):
-                return "HiFi", "PacBio, 标题/文库名含 HiFi/CCS"
-            return "PacBio", f"PacBio {model} (CLR 或未注明 HiFi)"
+            lt, why = long_type(r)              # 与 classify 同一个函数 (design v2 5.2)
+            return ("HiFi" if lt == "HiFi" else "PacBio"), f"{lt}: {why}"
         if plat == "OXFORD_NANOPORE":
             return "ONT", f"Nanopore {model}"
         if plat in ("CAPILLARY", ""):

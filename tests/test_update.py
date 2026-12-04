@@ -1,5 +1,6 @@
 """增量更新: 01 只取新增/修改/删除的 experiment, 02 只重取变化的 run, 04 输入不变则跳过."""
 import json
+from pathlib import Path
 
 from conftest import FIX, TAXON, fake_eutils, load_step
 
@@ -94,6 +95,7 @@ def test_full_flag_keeps_old_behaviour(project):
 
 
 def test_runs_mode_fetches_only_new(project, tmp_path):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     lst = tmp_path / "l.txt"
     lst.write_text("SRR1\nSRR2\n")
     eu, _ = fake_eutils([("efetch", RUNINFO.split("\n\n")[0])])

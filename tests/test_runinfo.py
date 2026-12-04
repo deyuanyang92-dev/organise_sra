@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from conftest import FIX, TAXON, fake_eutils, load_step
@@ -98,6 +99,7 @@ def test_max_experiments_guard(project):
 
 
 def test_runs_not_found(project, tmp_path):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     lst = tmp_path / "runs.txt"
     lst.write_text("SRR1\nSRR2\n\nSRR3\nSRR3\nSRR999\n")
     rc, t = run01(["--name", TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
@@ -172,6 +174,7 @@ def test_runs_mode_batches_in_parallel(project, tmp_path):
 
 
 def test_runs_case_and_invalid(project, tmp_path):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     lst = tmp_path / "runs.txt"
     lst.write_text("srr1\nSRR2,SRR3\nSRR99\n")
     rc, t = run01(["--name", TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])
@@ -191,4 +194,4 @@ def test_runs_not_found_cleared_in_other_modes(project, tmp_path):
     d.mkdir(parents=True)
     (d / "runs_not_found.txt").write_text("SRR_OLD\n")
     run01(["--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")], [])
-    assert (d / "runs_not_found.txt").read_text() == ""
+    assert not (d / "runs_not_found.txt").exists()

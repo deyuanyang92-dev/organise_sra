@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 from ..cli.parser import parse_strict
-from ..io.tsv import read_tsv, write_tsv
+from ..io.tsv import read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import RANKS, norm_taxid, parse_taxonomy_xml
 from ..paths import add_common, data_dir, identity, summary
@@ -80,7 +80,7 @@ def run(a, eutils=None):
             got[r["TaxID"]] = r
     df = list(got.values())
     missing = [x for x in ids if x not in got]
-    (d / "taxonomy_missing.txt").write_text("".join(x + "\n" for x in missing))
+    write_list(d / "taxonomy_missing.txt", missing)
     write_tsv(d / "taxonomy.tsv", cols, df)
     lines = [f"{len(df)}/{len(ids)} 个 TaxID 取到阶元; 科 {len({r['family'] for r in df} - {''})} 个, "
              f"种级 {sum(r['rank_derived'] == 'species' for r in df)} 个; 缓存命中 {len(ids) - len(todo)}, "

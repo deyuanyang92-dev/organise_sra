@@ -29,7 +29,7 @@ from .. import source
 from ..cli.parser import parse_strict
 from ..exceptions import UsageError
 from ..fetch.kingfisher import auto_methods, check, find_kingfisher, report
-from ..io.tsv import write_tsv
+from ..io.tsv import write_list, write_tsv
 from ..paths import add_common, data_dir, identity, summary
 from ..source import add_list_arguments
 
@@ -288,7 +288,7 @@ def run(a):
 
     write_tsv(d / "download_status.tsv", STATUS_COLS, rows)
     bad_runs = [r["Run"] for r in rows if r["status"] in ("failed", "missing", "incomplete", "skipped")]
-    (d / "runs_failed.txt").write_text("".join(x + "\n" for x in bad_runs))
+    write_list(d / "runs_failed.txt", bad_runs)
     n = {s: sum(r["status"] == s for r in rows) for s in ("done", "failed", "missing", "incomplete", "skipped",
                                                           "dry_run", "excluded")}
     lines = [f"{src_desc}: {len(runs)} run -> {fq}",

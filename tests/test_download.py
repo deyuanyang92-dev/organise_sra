@@ -1,6 +1,7 @@
 import gzip
 import json
 import stat
+from pathlib import Path
 
 import pytest
 from conftest import TAXON
@@ -68,6 +69,7 @@ def test_download_from_run_list_and_resume(project, tmp_path):
 
 
 def test_existing_files_verified_or_redownloaded(project, tmp_path):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     kf = fake_kf(tmp_path)
     fq = project / "fastq"
     fq.mkdir(parents=True)
@@ -84,6 +86,7 @@ def test_existing_files_verified_or_redownloaded(project, tmp_path):
 
 
 def test_failed_run_listed_for_retry(project, tmp_path, monkeypatch):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     kf = fake_kf(tmp_path)
     monkeypatch.setenv("FAKE_FAIL", "FAIL SRR9")
     assert download.main(["--name", TAXON, "-r", "SRR9", "SRR8", "--kingfisher-bin", kf, "--retries", "1"]) == 1
@@ -94,6 +97,7 @@ def test_failed_run_listed_for_retry(project, tmp_path, monkeypatch):
 
 
 def test_check_only_and_exclude(project, tmp_path):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     fq = project / "fastq"
     fq.mkdir(parents=True)
     gz(fq / "SRR1.fastq.gz")
@@ -108,6 +112,7 @@ def test_check_only_and_exclude(project, tmp_path):
 
 
 def test_dry_run_and_options(project, tmp_path):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     kf = fake_kf(tmp_path)
     assert download.main(["--name", TAXON, "-r", "SRR1", "--kingfisher-bin", kf, "--dry-run", "-m", "ena-ftp",
                           "--no-md5", "--download-threads", "40", "-f", "fastq", "fastq.gz"]) == 0
@@ -172,6 +177,7 @@ def test_ascp_used_only_when_reachable(tmp_path, monkeypatch):
 
 
 def test_ascp_key_passed_to_kingfisher(project, tmp_path, monkeypatch):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     kf = fake_kf(tmp_path)
     key = tmp_path / "rsa.pem"
     key.write_text("k")
@@ -199,6 +205,7 @@ def _fake_projects(monkeypatch, mapping):
 
 
 def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     kf = fake_kf(tmp_path)
     _fake_projects(monkeypatch, {"PRJEB1": ["SRR5", "SRR1"], "SRP9": ["SRR7"]})
     lst = tmp_path / "mix.txt"
@@ -214,6 +221,7 @@ def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
 
 
 def test_project_only_via_dash_p_and_dash_r(project, tmp_path, monkeypatch):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     kf = fake_kf(tmp_path)
     _fake_projects(monkeypatch, {"PRJNA2": ["SRR8"]})
     assert download.main(["--name", TAXON, "-r", "prjna2", "SRR4", "--kingfisher-bin", kf, "--no-check"]) == 0

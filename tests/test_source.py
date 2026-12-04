@@ -1,5 +1,6 @@
 """输入源: 互斥/严格校验、清单读取、BioProject 展开 (NCBI 优先, ENA 兜底)."""
 import json
+from pathlib import Path
 
 from conftest import FIX, TAXON, fake_eutils
 
@@ -66,6 +67,7 @@ def test_intable_invalid_exit2(tmp_path, monkeypatch, capsys):
 
 
 def test_expand_umbrella_via_ena(project, monkeypatch):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     rules = [("PRJEB53560%5BBioProject%5D", esearch_json(0)), ("filereport", ENA), ("efetch", RUNINFO53559)]
     rc, t = run_cli(["runinfo", "--name", TAXON, "-p", "PRJEB53560"], rules, monkeypatch)
     assert rc == 0
@@ -77,6 +79,7 @@ def test_expand_umbrella_via_ena(project, monkeypatch):
 
 
 def test_expand_empty_project_listed(project, monkeypatch):
+    project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     empty = "run_accession\tstudy_accession\n"
     rules = [("esearch", esearch_json(0)), ("filereport", empty)]
     rc, _ = run_cli(["runinfo", "--name", TAXON, "-p", "PRJEB0000"], rules, monkeypatch)

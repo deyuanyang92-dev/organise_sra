@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from ..cli.parser import parse_strict
-from ..io.tsv import columns, read_tsv, write_tsv
+from ..io.tsv import columns, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import parse_sra_packages
 from ..paths import add_common, data_dir, identity, summary
@@ -118,7 +118,7 @@ def run(a, eutils=None):
     df = [got[x] for x in runs if x in got]
     cols = columns(df) if df else ["Run"]
     missing = [x for x in runs if x not in got]
-    (d / "annotate_missing.txt").write_text("".join(x + "\n" for x in missing))
+    write_list(d / "annotate_missing.txt", missing)
     write_tsv(d / "annotate.tsv", cols, df)
     bad = len(runs) and len(missing) / len(runs) > 0.01
     src = f" (来自 kingfisher: {a.annotations})" if a.annotations else ""

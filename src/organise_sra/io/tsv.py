@@ -22,6 +22,18 @@ def read_tsv(path, required=True):
     return cols, rows
 
 
+def write_list(path, items):
+    """一行一项写清单; 清单为空时不生成文件, 并删掉上次留下的同名旧文件. -> 写入的条数."""
+    path = Path(path)
+    items = list(items)
+    if not items:
+        if path.exists():
+            path.unlink()
+        return 0
+    path.write_text("".join(x + "\n" for x in items), encoding="utf-8")
+    return len(items)
+
+
 def columns(rows, first=()):
     """各行键的并集, 按首次出现顺序 (first 中的列排最前)."""
     out = dict.fromkeys(first)

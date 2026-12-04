@@ -33,6 +33,75 @@ def _v(r, name):
     return "" if v is None else str(v)
 
 
+_B = r"(?:^|[^a-z0-9])"          # 单词边界 (文件名里 _ 与 . 也算边界, \b 不行)
+_E = r"(?:[^a-z0-9]|$)"
+FILE_HIFI = re.compile(rf"hifi|\.ccs\.|_ccs[._]|ccs\.(bam|fastq|fq|fasta|fa)|{_B}ccs{_E}")
+FILE_CLR = re.compile(rf"subreads?|\.ba[sx]\.h5|scraps|{_B}clr{_E}")
+TEXT_HIFI = re.compile(rf"hifi|circular consensus|deepconsensus|{_B}ccs{_E}")
+TEXT_CLR = re.compile(rf"{_B}clr{_E}|continuous long read|subreads?")
+HIFI_MODELS = {"revio", "sequel iie", "vega"}
+CLR_MODELS = {"pacbio rs", "pacbio rs ii"}
+LONG_STRATEGIES = {"WGS", "WGA", "OTHER"}
+LONG_TYPES = ["HiFi", "CLR", "PacBio_unknown", "ONT", "short_read", "other_strategy"]
+
+
+def _side(hifi, clr, text):
+    """两个正则只命中一边时返回 'HiFi' 或 'CLR', 否则 None."""
+    h, c = hifi.search(text), clr.search(text)
+    if h and not c:
+        return "HiFi"
+    if c and not h:
+        return "CLR"
+    return None
+
+
+def long_type(r):
+    """长读长类型 (design v2 5.2) -> (long_type_derived, long_type_rule_derived); 取第一个命中的规则.
+    HiFi / CLR / PacBio_unknown / ONT / short_read / other_strategy. 只读 RunInfo + annotate 的列, 无网络."""
+    strat, src, sel = _v(r, "LibraryStrategy").upper(), _v(r, "LibrarySource").upper(), _v(r, "LibrarySelection")
+    plat, model = _v(r, "Platform").upper(), _v(r, "Model").strip()
+    ml = model.lower()
+    if src != "GENOMIC" or strat not in LONG_STRATEGIES or sel.strip().lower() == "cdna":
+        return "other_strategy", f"strategy={strat} source={src} selection={sel}"
+    if plat == "OXFORD_NANOPORE":
+        return "ONT", f"platform={plat}"
+    if plat != "PACBIO_SMRT":
+        return "short_read", f"platform={plat}"
+    if "onso" in ml:
+        return "short_read", f"model={model} (Onso 为短读长)"
+    files = _v(r, "original_files").lower()
+    if files:
+        s = _side(FILE_HIFI, FILE_CLR, files)
+        if s:
+            return s, f"file:{_v(r, 'original_files')}"
+    if ml in HIFI_MODELS:
+        return "HiFi", f"model={model}"
+    if ml in CLR_MODELS:
+        return "CLR", f"model={model}"
+    text = " ".join(_v(r, c) for c in ("LibraryName", "experiment_title", "design_description", "library_protocol"))
+    s = _side(TEXT_HIFI, TEXT_CLR, text.lower())
+    if s:
+        return s, f"text:{s}"
+    size, bases = num(r.get("size_MB")), num(r.get("bases"))
+    if size > 0 and bases > 0:
+        bpb = size * 1048576 / bases
+        if ml == "sequel ii" and bpb >= 0.28:
+            return "HiFi", f"bytes_per_base={bpb:.3f} (Sequel II >= 0.28)"
+        if ml == "sequel" and bpb < 0.26:
+            return "CLR", f"bytes_per_base={bpb:.3f} (Sequel < 0.26)"
+    return "PacBio_unknown", "no signal"
+
+
+def add_long_type(rows):
+    """每行加 long_type_derived / long_type_rule_derived (返回新行列表, 不改输入)."""
+    out = []
+    for r in rows:
+        r = dict(r)
+        r["long_type_derived"], r["long_type_rule_derived"] = long_type(r)
+        out.append(r)
+    return out
+
+
 def classify_runs(rows, rules):
     """每行加 platform_type_derived / sample_key_derived / sample_total_Gb_derived / category_derived /
     category_rule_derived; 返回新行列表 (不改输入)."""

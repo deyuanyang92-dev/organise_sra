@@ -20,7 +20,7 @@ def add_name(p):
 
 def add_common(p):
     add_name(p)
-    p.add_argument("-o", "--outdir", help="输出目录, 默认 ./<name>_sra")
+    p.add_argument("-o", "--outdir", help="输出目录, 默认 ./<name>_sra (清单模式 --runs/-r/-p 为当前目录)")
     p.add_argument("--report-dir", help="Excel 输出目录, 默认同 --outdir")
     add_ncbi(p)
 
@@ -55,8 +55,18 @@ def name_of(a):
     raise UsageError("没有项目名: 请给 --name、--taxon、--taxid、--runs、--runinfo-file、-p 或 -o")
 
 
+def list_mode(a):
+    """清单模式: 输入是 --runs / -r / -p (不是类群检索, 也不是 --runinfo-file)."""
+    g = lambda k: getattr(a, k, None)  # noqa: E731
+    return bool(g("runs") or g("run_identifiers") or g("bioprojects")) and not (
+        g("taxon") or g("taxid") or g("query") or g("runinfo_file"))
+
+
 def outdir_of(a):
-    return Path(a.outdir or f"{name_of(a)}_sra")
+    """-o 缺省: 类群模式 ./<name>_sra; 清单模式 (--runs/-r/-p) 为当前目录."""
+    if a.outdir:
+        return Path(a.outdir)
+    return Path(".") if list_mode(a) else Path(f"{name_of(a)}_sra")
 
 
 def data_dir(a):

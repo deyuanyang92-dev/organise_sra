@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .. import source
 from ..cli.parser import parse_strict
-from ..io.tsv import columns, read_tsv, write_tsv
+from ..io.tsv import columns, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError, resolve_taxid
 from ..ncbi.parse import parse_runinfo
 from ..paths import add_common, data_dir, identity, name_of, summary, today
@@ -123,7 +123,7 @@ def run(a, eutils=None):
          "not_found": 0, "problems": []}
     hard = []                                       # 使结果不可信的问题 -> ok=false, 退出码 1
     prev, refetched, removed, uids, t0 = None, None, [], None, time.time()
-    (out / "runs_not_found.txt").write_text("")     # 清掉上次 --runs 留下的清单
+    write_list(out / "runs_not_found.txt", [])      # 清掉上次 --runs 留下的清单
     try:
         if a.runinfo_file:
             m["mode"] = "runinfo"
@@ -161,7 +161,7 @@ def run(a, eutils=None):
             got_runs = {r["Run"] for r in rows}
             missing = [x for x in want if x not in got_runs] + bad
             m["esearch_count"], m["not_found"] = total, len(missing)
-            (out / "runs_not_found.txt").write_text("".join(x + "\n" for x in missing))
+            write_list(out / "runs_not_found.txt", missing)
             if empty:
                 (out / "lists").mkdir(exist_ok=True)
                 (out / "lists" / "projects_empty.txt").write_text("".join(x + "\n" for x in empty))
@@ -236,9 +236,9 @@ def run(a, eutils=None):
     m["new_runs"], m["updated_runs"], m["removed_runs"] = len(added), len(upd), len(removed)
     if old_rows:
         log_changes(out, added, upd, removed, "NCBI 检索不再返回 (撤回/改类群)")
-    (out / "runs_new.txt").write_text("".join(r["Run"] + "\n" for r in added))
+    write_list(out / "runs_new.txt", [r["Run"] for r in added])
     # 02 annotate 据此只重取这些 run 的 XML; 全量时为空文件且 incremental=false
-    (out / "runs_changed.txt").write_text("".join(x + "\n" for x in (refetched or [])))
+    write_list(out / "runs_changed.txt", refetched or [])
     if m["mode"] == "taxon":
         (out / "sra_uids.txt").write_text("".join(u + "\n" for u in (uids or [])))
     write_tsv(out / "runinfo.tsv", cols, df)

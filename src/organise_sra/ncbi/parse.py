@@ -28,6 +28,17 @@ def _text(el, path):
     return (x.text or "").strip() if x is not None and x.text else ""
 
 
+def _protocol(pkg):
+    """LIBRARY_CONSTRUCTION_PROTOCOL: 先取 LIBRARY_DESCRIPTOR 里的, 没有再取 EXPERIMENT_ATTRIBUTE 里同名 TAG 的."""
+    x = _text(pkg, "EXPERIMENT/DESIGN/LIBRARY_DESCRIPTOR/LIBRARY_CONSTRUCTION_PROTOCOL")
+    if x:
+        return x
+    for a in pkg.findall("EXPERIMENT/EXPERIMENT_ATTRIBUTES/EXPERIMENT_ATTRIBUTE"):
+        if _text(a, "TAG") == "LIBRARY_CONSTRUCTION_PROTOCOL" and _text(a, "VALUE"):
+            return _text(a, "VALUE")
+    return ""
+
+
 def parse_sra_packages(xml):
     """efetch db=sra 完整 XML -> 每个 RUN 一行 (仿 kingfisher annotate 字段; 不取联系人姓名/邮箱).
 
@@ -56,6 +67,7 @@ def parse_sra_packages(xml):
             "sample_description": _text(pkg, "SAMPLE/DESCRIPTION"),
             "sample_alias": (pkg.find("SAMPLE").get("alias", "") if pkg.find("SAMPLE") is not None else ""),
             "number_of_runs_for_sample": str(len(pkg.findall("RUN_SET/RUN"))),
+            "library_protocol": _protocol(pkg),
         }
         for a in pkg.findall("SAMPLE/SAMPLE_ATTRIBUTES/SAMPLE_ATTRIBUTE"):
             tag, val = _text(a, "TAG"), a.find("VALUE")
@@ -65,7 +77,8 @@ def parse_sra_packages(xml):
                 else "sample_" + tag
             d[key] = val.text.strip()
         for run in pkg.findall("RUN_SET/RUN"):
-            rows.append({"Run": run.get("accession", ""), **d})
+            files = [f.get("filename", "") for f in run.findall('SRAFiles/SRAFile[@supertype="Original"]')]
+            rows.append({"Run": run.get("accession", ""), **d, "original_files": ";".join(x for x in files if x)})
     return rows
 
 
