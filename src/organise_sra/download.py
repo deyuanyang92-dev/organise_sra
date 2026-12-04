@@ -85,13 +85,42 @@ def read_exclude(path):
     return {ln.split()[0] for ln in Path(path).read_text(encoding="utf-8-sig").splitlines() if ln.strip()}
 
 
+PROJ = re.compile(r"^(PRJ[NED][A-Z]\d+|[SED]RP\d+)$")   # BioProject / SRA Study
+
+
+ENA_URL = ("https://www.ebi.ac.uk/ena/portal/api/filereport?result=read_run&fields=run_accession"
+           "&format=tsv&limit=0&accession=")
+
+
+def ena_runs(acc, opener=None):
+    """ENA portal: 项目/研究号 -> run 号. NCBI 查不到时的兜底 (如 ENA 上层项目 PRJEB53560, NCBI 里其 run 挂在
+    子项目 PRJEB53559 下, esearch 命中 0 条). 网络错误抛 OSError."""
+    import urllib.request
+    last = None
+    for i in range(3):
+        try:
+            with (opener or urllib.request.urlopen)(ENA_URL + acc, timeout=60) as r:
+                lines = r.read().decode("utf-8", "replace").splitlines()
+            return [x.strip() for x in lines[1:] if ACC.match(x.strip())]
+        except OSError as e:
+            last = e
+            time.sleep(1 + i)
+    raise OSError(f"ENA 查询 {acc} 失败: {last}")
+
+
 def bioproject_runs(eu, accs):
+    """-> {项目号: [run, ...]}. 先查 NCBI SRA (只收 BioProject 或 SRAStudy 列恰为该号的 run); 没有时用 ENA 兜底."""
     from .runinfo import fetch
-    out = []
+    out = {}
     for acc in accs:
         _, rows = fetch(eu, acc)
-        out += [r["Run"] for r in rows if r.get("Run") and (acc in (r.get("BioProject"), r.get("SRAStudy")))]
-    return list(dict.fromkeys(out))
+        out[acc] = list(dict.fromkeys(r["Run"] for r in rows
+                                      if r.get("Run") and acc in (r.get("BioProject"), r.get("SRAStudy"))))
+        if not out[acc]:
+            out[acc] = list(dict.fromkeys(ena_runs(acc)))
+            if out[acc]:
+                print(f"[06_download] {acc}: NCBI SRA 无结果, 改用 ENA 查到 {len(out[acc])} 个 run")
+    return out
 
 
 def build_cmd(kf, run, a, fq, force):
@@ -215,26 +244,53 @@ def main(argv):
     a, _ = p.parse_known_args(argv)
     d = data_dir(a)
 
-    if a.run_identifiers:
-        runs, bad = [x.upper() for x in a.run_identifiers if ACC.match(x.upper())], \
-            [x for x in a.run_identifiers if not ACC.match(x.upper())]
-        src_desc = "命令行 -r"
-    elif a.bioprojects:
-        from .eutils import Eutils, EutilsError
-        try:
-            runs, bad = bioproject_runs(Eutils(*identity(a)), a.bioprojects), []
-        except EutilsError as e:
-            print(f"[06_download] 查询 BioProject 失败: {e}")
-            return 1
-        src_desc = "BioProject " + " ".join(a.bioprojects)
+    # 输入: --runs 文件 / -r / -p 可组合; 清单和 -r 里混有的项目号 (PRJ*/SRP/ERP/DRP) 自动展开为 run
+    runs, projects, bad, srcs = [], [], [], []
+    if a.runs or a.run_identifiers or a.bioprojects:
+        if a.runs:
+            path = Path(a.runs)
+            if not path.exists():
+                print(f"[06_download] 找不到 run 清单 {path} (相对当前目录 {Path.cwd()})")
+                return 1
+            r_, b_ = read_runs(path, a.column, a.sheet)
+            runs += r_
+            bad += b_
+            srcs.append(str(path))
+        if a.run_identifiers:
+            toks = [x.upper() for x in a.run_identifiers]
+            runs += [x for x in toks if ACC.match(x)]
+            bad += [x for x in toks if not ACC.match(x)]
+            srcs.append("-r")
+        if a.bioprojects:
+            bad += [x.upper() for x in a.bioprojects]
+            srcs.append("-p")
     else:
-        path = Path(a.runs) if a.runs else d / f"run_list_{a.tag}.txt"
+        path = d / f"run_list_{a.tag}.txt"
         if not path.exists():
             print(f"[06_download] 找不到 run 清单 {path}: 先运行 organise-sra select, 或用 --runs / -r / -p")
             return 1
         runs, bad = read_runs(path, a.column, a.sheet)
-        src_desc = str(path)
+        srcs.append(str(path))
+    projects = list(dict.fromkeys(x for x in bad if PROJ.match(x)))
+    bad = [x for x in dict.fromkeys(bad) if not PROJ.match(x)]
+    if projects:
+        from .eutils import Eutils, EutilsError
+        try:
+            by_proj = bioproject_runs(Eutils(*identity(a)), projects)
+        except (EutilsError, OSError) as e:
+            print(f"[06_download] 查询项目 {' '.join(projects)} 失败: {e}")
+            return 1
+        empty = [x for x in projects if not by_proj[x]]
+        if empty:
+            print(f"[06_download] 项目没有查到可下载的 run: {' '.join(empty)}; 未开始下载 (去掉这些项目号后重跑)")
+            return 1
+        for x in projects:
+            runs += by_proj[x]
+        print("[06_download] 项目展开: " + "; ".join(f"{x} -> {len(by_proj[x])} run" for x in projects))
+    src_desc = " + ".join(srcs) + (f" (含项目 {' '.join(projects)})" if projects else "")
     runs = list(dict.fromkeys(runs))
+    if projects:
+        (d / "run_list_expanded.txt").write_text("".join(x + "\n" for x in runs))
     excl = read_exclude(a.exclude)
     todo = [r for r in runs if r not in excl]
     if bad:

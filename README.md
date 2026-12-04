@@ -66,7 +66,7 @@ organise-sra download Nereididae --runs Nereididae_sra/genome/run_lists/Alitta_v
 # 下载 (调用 kingfisher; 中断后重跑同一命令即续传)
 organise-sra download Polynoidae                         # run_list_default.txt -> Polynoidae_sra/fastq/
 organise-sra download Polynoidae --tag rna -j 4          # 下 select --tag rna 的清单, 同时 4 个 run
-organise-sra download 我的项目 --runs sra_list.txt        # 任意 SRR/ERR/DRR 列表
+organise-sra download 我的项目 --runs sra_list.txt        # SRR/ERR/DRR 与 PRJ*/SRP/ERP/DRP 可混写, 项目号自动展开 (NCBI 查不到时用 ENA); 其中 "我的项目" 只是项目名, 默认输出到 ./我的项目_sra/, 用 -o 改目录
 organise-sra download 我的项目 -r SRR12118866             # 单个 run;  -p PRJNA621514 整个 BioProject
 organise-sra download 我的项目 --runs sra_list.txt --check-only   # 只检查哪些已下好
 organise-sra download 我的项目 --runs list.txt --conda-env kingfisher   # 指定 kingfisher 所在 conda 环境 (自动激活)
@@ -110,7 +110,7 @@ bash scripts/install_kingfisher.sh      # conda 环境 kingfisher, kingfisher 0.
 | `lineage` (不在 `all` 中) | SRR 清单或 TSV/CSV/xlsx 的一列 → `<文件名>_lineage.tsv/.xlsx` | = runinfo + taxonomy 两步，结果按行写回原表；`--column`、`--sheet`、`--full` |
 | `genome` (不在 `all` 中) | 类群名 / `--runs` → `genome/genome_species.tsv`、`genome_runs.tsv`、`genome_assemblies.tsv`、`<Taxon>_genome_<date>.xlsx`、`genome/run_lists/` | 复用已有 `table.tsv`（没有则先跑 01–04）；角色判定与评级规则见 `organise-sra genome -h` |
 | `tools` | — | 检查 kingfisher 环境与各下载方法所需程序，ascp 真实试下载 |
-| `download` (06，不在 `all` 中) | `run_list_<tag>.txt` / `--runs` / `-r` / `-p` → `fastq/`、`download_status.tsv`、`runs_failed.txt`、`download_history.tsv` | 每个 run 一次 `kingfisher get`，`-j` 并行；成功写 `fastq/.done/<run>.json`；已有文件做 gzip/成对检查后才跳过 |
+| `download` (06，不在 `all` 中) | `run_list_<tag>.txt` / `--runs` / `-r` / `-p` → `fastq/`、`download_status.tsv`、`runs_failed.txt`、`download_history.tsv` | `--runs`/`-r`/`-p` 可组合，混合清单里的项目号展开为 run 后去重（展开结果存 `run_list_expanded.txt`；项目查不到 run 则不开始下载）；每个 run 一次 `kingfisher get`，`-j` 并行；成功写 `fastq/.done/<run>.json`；已有文件做 gzip/成对检查后才跳过 |
 
 ## 数据类型（`category_derived`，阈值在 `rules.json`，可用 `table --rules` 换）
 

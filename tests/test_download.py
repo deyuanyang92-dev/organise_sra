@@ -190,3 +190,86 @@ def test_probe_ascp_needs_real_file_and_caches(tmp_path, monkeypatch):
     good.chmod(0o755)
     assert probe(str(good), "k") is False                    # 6 小时内用缓存
     assert probe(str(good), "k", refresh=True) is True
+
+
+def _fake_projects(monkeypatch, mapping):
+    monkeypatch.setattr(download, "bioproject_runs", lambda eu, accs: {a: mapping.get(a, []) for a in accs})
+
+
+def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
+    kf = fake_kf(tmp_path)
+    _fake_projects(monkeypatch, {"PRJEB1": ["SRR5", "SRR1"], "SRP9": ["SRR7"]})
+    lst = tmp_path / "mix.txt"
+    lst.write_text("srr1\nSRR2\nprjeb1\nSRP9\nSRR1\nbogus\n")
+    assert download.main([TAXON, "--runs", str(lst), "-r", "SRR3", "-p", "PRJEB1", "--kingfisher", kf,
+                          "--no-check", "--dry-run"]) == 0
+    st = status(project)
+    assert list(st) == ["SRR1", "SRR2", "SRR3", "SRR5", "SRR7"]          # 合并 + 去重, 保序; 项目展开的排在显式 run 后
+    assert (project / "run_list_expanded.txt").read_text().split() == list(st)
+    out = capsys.readouterr().out
+    assert "PRJEB1 -> 2 run" in out and "忽略 1 个" in out and "BOGUS" in out
+    assert not (project / "calls.txt").exists()                             # dry-run 不下载
+
+
+def test_project_only_via_dash_p_and_dash_r(project, tmp_path, monkeypatch):
+    kf = fake_kf(tmp_path)
+    _fake_projects(monkeypatch, {"PRJNA2": ["SRR8"]})
+    assert download.main([TAXON, "-r", "prjna2", "SRR4", "--kingfisher", kf, "--no-check"]) == 0
+    assert sorted(status(project)) == ["SRR4", "SRR8"]
+
+
+def test_project_without_runs_fails_before_download(project, tmp_path, monkeypatch, capsys):
+    kf = fake_kf(tmp_path)
+    _fake_projects(monkeypatch, {})
+    lst = tmp_path / "mix.txt"
+    lst.write_text("SRR1\nPRJEB404\n")
+    assert download.main([TAXON, "--runs", str(lst), "--kingfisher", kf, "--no-check"]) == 1
+    assert "PRJEB404" in capsys.readouterr().out and not (project / "calls.txt").exists()
+
+
+def test_project_query_error_fails(project, tmp_path, monkeypatch, capsys):
+    from organise_sra.eutils import EutilsError
+
+    def boom(eu, accs):
+        raise EutilsError("HTTP 500")
+    monkeypatch.setattr(download, "bioproject_runs", boom)
+    assert download.main([TAXON, "-p", "PRJEB1", "--kingfisher", fake_kf(tmp_path), "--no-check"]) == 1
+    assert "失败" in capsys.readouterr().out
+
+
+def test_bioproject_runs_filters_by_project(monkeypatch):
+    rows = [{"Run": "SRR1", "BioProject": "PRJEB1", "SRAStudy": "ERP1"},
+            {"Run": "SRR2", "BioProject": "PRJEB2", "SRAStudy": "ERP2"},
+            {"Run": "SRR1", "BioProject": "PRJEB1", "SRAStudy": "ERP1"}]
+    import organise_sra.runinfo as ri
+    monkeypatch.setattr(ri, "fetch", lambda eu, acc: (3, rows))
+    assert download.bioproject_runs(None, ["PRJEB1", "ERP2"]) == {"PRJEB1": ["SRR1"], "ERP2": ["SRR2"]}
+
+
+def test_bioproject_runs_falls_back_to_ena(monkeypatch, capsys):
+    import organise_sra.runinfo as ri
+    monkeypatch.setattr(ri, "fetch", lambda eu, acc: (0, []))           # NCBI 命中 0 条
+    monkeypatch.setattr(download, "ena_runs", lambda acc: ["ERR1", "ERR2", "ERR1"])
+    assert download.bioproject_runs(None, ["PRJEB53560"]) == {"PRJEB53560": ["ERR1", "ERR2"]}
+    assert "改用 ENA" in capsys.readouterr().out
+
+
+def test_ena_runs_parses_and_retries(monkeypatch):
+    import io
+    monkeypatch.setattr(download.time, "sleep", lambda s: None)
+    calls = []
+
+    def flaky(url, timeout):
+        calls.append(url)
+        if len(calls) < 3:
+            raise OSError("reset")
+        return io.BytesIO(b"run_accession\nERR1\n\nERR2\nnot_a_run\n")
+    assert download.ena_runs("PRJEB9", flaky) == ["ERR1", "ERR2"]
+    assert calls[0].endswith("accession=PRJEB9") and len(calls) == 3
+    with pytest.raises(OSError):
+        download.ena_runs("PRJEB9", lambda url, timeout: (_ for _ in ()).throw(OSError("down")))
+
+
+def test_missing_runs_file_names_cwd(project, capsys):
+    assert download.main([TAXON, "--runs", "nope.txt"]) == 1
+    assert "nope.txt" in capsys.readouterr().out
