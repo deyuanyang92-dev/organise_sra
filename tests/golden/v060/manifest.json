@@ -1,0 +1,19 @@
+{
+ "taxon": "_test_sra",
+ "date": "2026-01-01",
+ "taxid": "",
+ "term": "",
+ "esearch_count": null,
+ "not_found": 0,
+ "problems": [],
+ "mode": "runinfo",
+ "runs": 3,
+ "experiments": 2,
+ "empty_bioproject": 0,
+ "ok": true,
+ "incremental": false,
+ "last_full": "2026-01-01",
+ "new_runs": 3,
+ "updated_runs": 0,
+ "removed_runs": 0
+}
