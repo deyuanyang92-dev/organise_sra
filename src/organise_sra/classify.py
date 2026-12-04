@@ -8,7 +8,7 @@ from . import typedict
 from .io.tsv import num
 
 HERE = Path(__file__).resolve().parent
-CATEGORY_ORDER = ["shallow_WGS", "deep_WGS", "long_read_WGS", "low_data_WGS", "RNA-Seq", "long_read_RNA", "Hi-C",
+CATEGORY_ORDER = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "long_read_RNA", "Hi-C",
                   "RAD-Seq", "AMPLICON", "WGS_metagenomic"]
 SAMPLE_INFO = ["experiment_title", "study_title", "geo_loc_name", "lat_lon", "collection_date",
                "specimen_voucher", "isolate", "tissue"]
@@ -23,7 +23,7 @@ def load_rules(path=None, typedict_path=None):
     rules.setdefault("long_platforms", td["platforms"]["long"])
     rules.setdefault("other_platforms", td["platforms"]["other"])
     rules.setdefault("metagenomic_sources", td["metagenomic_sources"])
-    order = ["low_max_gb", "shallow_max_gb", "mt_min_gb", "long_platforms", "other_platforms", "pcr_selections",
+    order = ["shallow_max_gb", "mt_min_gb", "long_platforms", "other_platforms", "pcr_selections",
              "metagenomic_sources"]       # 键序固定: Query 表里的 rules 文本与 0.7.0 逐字一致
     return {**{k: rules[k] for k in order if k in rules}, **{k: v for k, v in rules.items() if k not in order}}
 
@@ -99,6 +99,28 @@ def long_type(r, td=None):
                         cond = f">= {x['min']}" if "min" in x else f"< {x['max']}"
                         return x["type"], f"bytes_per_base={bpb:.3f} ({x['model']} {cond})"
     return "PacBio_unknown", "no signal"
+
+
+def split_empty(rows):
+    """按 bases == 0 (或空) 拆成 (有数据的 run, 空 run). 只看 bases, 不看 size_MB (<1 MB 的小文库 size_MB 取整为 0 也是正常的)."""
+    ok, empty = [], []
+    for r in rows:
+        (empty if num(r.get("bases")) == 0 else ok).append(r)
+    return ok, empty
+
+
+def empty_notice(empty, where):
+    """bases == 0 的提醒文字 (列表); 空则返回 []. where = 被排除出哪里 (如 'dist 统计和下载候选')."""
+    if not empty:
+        return []
+    bp = {}
+    for r in empty:
+        k = _v(r, "BioProject_derived") or _v(r, "BioProject") or _v(r, "input_bioproject") or "(无 BioProject)"
+        bp[k] = bp.get(k, 0) + 1
+    top = sorted(bp.items(), key=lambda x: (-x[1], x[0]))
+    return [f"提醒: {len(empty)} 个 run 的 bases=0 (RunInfo 无碱基数), 已排除出 {where}; 涉及 {len(bp)} 个 BioProject: "
+            + " ".join(f"{k}({n})" for k, n in top),
+            "  bases=0 可能是空壳占位, 也可能是 ENA 尚未同步完的项目, 请人工扫一眼; 清单见 lists/empty_runs.tsv (table 步骤)"]
 
 
 def add_long_type(rows, td=None):
@@ -181,7 +203,7 @@ def classify_runs(rows, rules):
     for k, gb, excluded in keys:
         total.setdefault(k, []).append(0 if excluded else gb)
     total = {k: math.fsum(v) for k, v in total.items()}
-    lo, hi = rules["low_max_gb"], rules["shallow_max_gb"]
+    hi = rules["shallow_max_gb"]      # 二代 WGS/WGA 只按 shallow_max_gb 二分 (low_data_WGS 已取消)
     for r, (k, gb, excluded) in zip(out, keys):
         g = round(gb if excluded else total[k], 3)
         r["sample_total_Gb_derived"] = g
@@ -192,10 +214,8 @@ def classify_runs(rows, rules):
         elif s == "WGS" and t == "long":
             c, w = "long_read_WGS", f"{sn} & {_v(r, 'Platform')} -> long_read_WGS"
         elif s == "WGS" and t == "short":
-            if g < lo:
-                c, rng = "low_data_WGS", f"< {lo:g}"
-            elif g < hi:
-                c, rng = "shallow_WGS", f"in [{lo:g},{hi:g})"
+            if g < hi:
+                c, rng = "shallow_WGS", f"< {hi:g}"
             else:
                 c, rng = "deep_WGS", f">= {hi:g}"
             w = f"{sn} & {_v(r, 'LibrarySelection').upper()} & short & {g:.2f} Gb {rng} -> {c}"

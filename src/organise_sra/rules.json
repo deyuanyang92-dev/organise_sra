@@ -1,5 +1,4 @@
 {
- "low_max_gb": 0.5,
  "shallow_max_gb": 10,
  "mt_min_gb": 2,
  "pcr_selections": [

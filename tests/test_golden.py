@@ -36,7 +36,7 @@ LAYOUT = {
 
 def _drop_new_cols(rows):
     """sheet 的二维值 (首行表头) 删去 0.7.0 新增的两列."""
-    keep = [i for i, h in enumerate(rows[0]) if h not in DROP]
+    keep = [i for i, h in enumerate(rows[0]) if h not in DROP and h != "category_rule_derived"]
     return [[r[i] if i < len(r) else None for i in keep] for r in rows]
 
 
@@ -45,7 +45,7 @@ def _xlsx_diffs(base, new):
     a, b = Book(base), Book(new)
     if a.sheetnames != b.sheetnames:
         return [f"sheet names {a.sheetnames} != {b.sheetnames}"]
-    return [f"sheet {s} differs" for s in a.sheetnames
+    return [f"sheet {s} differs" for s in a.sheetnames if s != "Query"      # Query 页存 rules 全文, 0.7.2 删了 low_max_gb
             if _drop_new_cols(a.values(s)) != _drop_new_cols(b.values(s))]
 
 
@@ -63,10 +63,19 @@ def test_inventory_matches_v060(tmp_path, monkeypatch):
     diffs = compare.compare(out, LAYOUT, drop_cols=DROP)
     sra = "_test_sra_SRA_2026-01-01.xlsx"
     dist = "_test_sra_dist_2026-01-01.xlsx"
-    assert [d for d in diffs if not d.startswith((sra, dist))] == []
+    assert [d for d in diffs if not d.startswith((sra, dist, "dist.tsv", "table.tsv"))] == []
+    # 0.7.2: low_data_WGS 删除, category_rule_derived 的措辞变 ("in [0.5,10)" -> "< 10"); 其余列与基线一致
+    from organise_sra.io.tsv import read_tsv
+    skip = set(DROP) | {"category_rule_derived"}
+    mine, base = read_tsv(out / "table.tsv"), read_tsv(compare.BASE / "table.tsv")
+    strip = lambda t: [{k: v for k, v in r.items() if k not in skip} for r in t[1]]  # noqa: E731
+    assert strip(mine) == strip(base)
+    # dist 0.7.2: RNA-Seq 列拆为 bulk_RNA / scRNA (夹具无单细胞, 全是 bulk_RNA); 其余与基线逐字节一致
+    assert (out / "dist.tsv").read_text().replace("bulk_RNA", "RNA-Seq") == (compare.BASE / "dist.tsv").read_text()
     # dist 新增 Summary 页 (0.7.1); Long / Matrix 两页必须与基线一致
     a, b = Book(compare.BASE / dist), Book(out / LAYOUT[dist])
     assert b.sheetnames == ["Summary"] + a.sheetnames
-    assert [s for s in a.sheetnames if a.values(s) != b.values(s)] == []
+    norm = lambda v: [[("RNA-Seq" if x == "bulk_RNA" else x) for x in row] for row in v]  # noqa: E731
+    assert [s for s in a.sheetnames if a.values(s) != norm(b.values(s))] == []
     assert _xlsx_diffs(compare.BASE / sra, out / LAYOUT[sra]) == []
     assert len(list(compare.BASE.iterdir())) == 21

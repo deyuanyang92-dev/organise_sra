@@ -16,7 +16,7 @@ from organise_sra.reports.dist import dist_rows
 def test_wga_same_thresholds_as_wgs():
     df = classify_runs([run(strategy="WGA", gb=3.0), run(run="R2", bs="S2", strategy="WGA", gb=0.1),
                         run(run="R3", bs="S3", strategy="WGA", gb=12)], R)
-    assert [r["category_derived"] for r in df] == ["shallow_WGS", "low_data_WGS", "deep_WGS"]
+    assert [r["category_derived"] for r in df] == ["shallow_WGS", "shallow_WGS", "deep_WGS"]
     assert "WGA" in df[0]["category_rule_derived"]
 
 
@@ -70,11 +70,11 @@ def test_dist_groups_by_taxid(project):
     rows = dist_rows([dict(zip(c := (d / "table.tsv").read_text().splitlines()[0].split("\t"), x.split("\t")))
                       for x in (d / "table.tsv").read_text().splitlines()[1:]])
     assert {(r["TaxID"], r["data_type"]): (r["n_samples"], r["n_runs"]) for r in rows} == {
-        ("11", "shallow_WGS"): (1, 1), ("11", "RNA-Seq"): (1, 1), ("12", "shallow_WGS"): (1, 1)} and c
+        ("11", "shallow_WGS"): (1, 1), ("11", "bulk_RNA"): (1, 1), ("12", "shallow_WGS"): (1, 1)} and c
     wb = Book(next((project / "reports").glob("*_dist_*.xlsx")))
     assert wb.sheetnames == ["Summary", "Long", "Matrix"]
     summ = wb.values("Summary")
-    assert summ[0][:4] == ["family", "genus", "shallow_WGS", "RNA-Seq"] and summ[-1][0] == "TOTAL"
+    assert summ[0][:4] == ["family", "genus", "shallow_WGS", "bulk_RNA"] and summ[-1][0] == "TOTAL"
     assert all(isinstance(x, (int, float)) for row in summ[1:] for x in row[2:])     # 数值块为纯数字
 
 
@@ -99,6 +99,19 @@ def test_dist_splits_long_reads():
     g, tot = out
     assert (g["HiFi"], g["CLR"], g["ONT"], g["long_RNA"], g["shallow_WGS"]) == (2, 1, 1, 1, 1)
     assert g["n_samples"] == 5 and g["Gb_HiFi"] == 4.0 and tot["family"] == "TOTAL" and tot["n_samples"] == 5
+
+
+def test_dist_splits_rna_and_drops_empty(project, capsys):
+    from organise_sra.reports.dist import dist_type
+    r = {"category_derived": "RNA-Seq", "rna_type_derived": "scRNA"}
+    assert dist_type(r) == "scRNA" and dist_type({**r, "rna_type_derived": "bulk_RNA"}) == "bulk_RNA"
+    assert dist_type({"category_derived": "long_read_RNA", "rna_type_derived": "long_RNA"}) == "long_RNA"
+    d = setup(project, ROWS + ["SRR4\tX4\tWGS\tRANDOM\tGENOMIC\tPAIRED\tILLUMINA\t0\tP9\tS4\t11\tA b\n"], None, TAX)
+    assert load_step("04_table").main(["--name", TAXON]) == 0
+    assert "bases=0" in capsys.readouterr().out and "P9" in (d / "lists" / "empty_runs.tsv").read_text()
+    assert "SRR4" in (d / "table.tsv").read_text() and "SRR4" not in (d / "samples.tsv").read_text()
+    assert cli.main(["dist", "--name", TAXON]) == 0
+    assert "SRR4" not in (d / "dist.tsv").read_text() and "P9" in capsys.readouterr().out
 
 
 def test_clean_keeps_incremental_inputs(project):

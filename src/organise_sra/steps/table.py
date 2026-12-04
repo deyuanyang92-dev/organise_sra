@@ -16,8 +16,10 @@ from ..classify import (
     add_long_type,
     add_rna_type,
     classify_runs,
+    empty_notice,
     load_rules,
     ordered_categories,
+    split_empty,
     summarize_samples,
     summarize_species,
 )
@@ -28,7 +30,7 @@ from ..ncbi.parse import norm_taxid
 from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
 
 CAT_SHEETS = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "Hi-C"]
-QC_CATS = ["WGS_metagenomic", "low_data_WGS"]
+QC_CATS = ["WGS_metagenomic"]
 DERIVED = ["platform_type_derived", "sample_key_derived", "BioProject_derived", "sample_total_Gb_derived", "category_derived",
            "category_rule_derived", "rna_type_derived", "rna_type_rule_derived", "long_type_derived", "long_type_rule_derived",
            "mt_assembly_derived", "id_level_derived", "id_qualifier_derived"]
@@ -159,9 +161,15 @@ def run(a):
         cols += [c for c in DERIVED if c not in cols]
     else:
         cols, t = runinfo[0] + ["category_derived", "category_rule_derived"], []
-    s_cols, samples = summarize_samples(t, cols)
+    ok, empty = split_empty(t)         # bases=0 的 run 留在 table.tsv / Runs 页, 但不进样本表 (samples / select / dist)
+    s_cols, samples = summarize_samples(ok, cols)
     sp_cols, species = summarize_species(samples, *taxonomy)
     write_tsv(d / "table.tsv", cols, t)
+    ep = layout.out(d, "empty_runs.tsv")
+    if empty:
+        write_tsv(ep, ["Run", "BioProject_derived", "Platform", "LibraryStrategy", "size_MB", "bases"], empty)
+    elif ep.exists():
+        ep.unlink()
     write_tsv(d / "samples.tsv", s_cols, samples)
     write_tsv(d / "species_summary.tsv", sp_cols, species)
 
@@ -171,6 +179,8 @@ def run(a):
     sheets["Other"] = (s_cols, [r for r in samples if r["category_derived"] not in CAT_SHEETS])
     sheets["Runs"] = (cols, t)
     sheets["QC"] = qc_table(cols, t, d, manifest, rules)
+    sheets["QC"][1].extend({"issue": "empty_run_bases0", "Run": r["Run"], "detail": r.get("BioProject_derived", "")}
+                           for r in empty)
     q = [("taxon", name_of(a))] + [(k, manifest.get(k, "")) for k in ("mode", "taxid", "term", "date", "esearch_count",
                                                                      "experiments")]
     q += [("runs", len(t)), ("rules", json.dumps(rules, ensure_ascii=False)), ("table_date", today())]
@@ -185,5 +195,7 @@ def run(a):
     top = ", ".join(f"{c} {counts[c]}" for c in ordered_categories(counts)[:6])
     summary("04_table", [f"{len(t)} run / {len(samples)} 样本×类型 / {len(species)} 个 TaxID",
                          f"run 数: {top or '无'}", f"QC {len(sheets['QC'][1])} 条", f"-> {path}"])
+    for line in empty_notice(empty, "样本表 / select / dist / 下载候选"):
+        print("   " + line)
     return 0
 

@@ -71,7 +71,7 @@ NCBI 没有"浅层测序"字段，按**样本**数据量推断（同一 BioSampl
 
 1. WGS + METAGENOMIC/METATRANSCRIPTOMIC → `WGS_metagenomic`
 2. WGS + PacBio/Nanopore → `long_read_WGS`
-3. WGS 短读长：< 0.5 Gb `low_data_WGS`；0.5–10 Gb `shallow_WGS`；≥ 10 Gb `deep_WGS`
+3. WGS/WGA 短读长：< `shallow_max_gb`(10 Gb) `shallow_WGS`；≥ 10 Gb `deep_WGS`。bases=0/空的 run 先剔除（`classify.split_empty`，不看 size_MB），不进样本表 / select / dist / 下载候选，写 `lists/empty_runs.tsv` 与 QC `empty_run_bases0`；dist 的 RNA-Seq 按 `rna_type_derived` 拆 bulk_RNA / scRNA
 4. RNA-Seq + 长读长 → `long_read_RNA`
 5. 其余 = LibraryStrategy 原值
 

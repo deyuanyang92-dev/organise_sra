@@ -20,7 +20,7 @@ def col(rows, name):
 def test_pcr_selection_classified_by_volume():
     # Annelida 2026-10-27: WGS+PCR are mostly genome skimming / genome data (PRJNA1075478, PRJNA551036)
     df = classify_runs([run(sel="PCR", gb=1.84), run(run="R2", bs="S2", sel="PCR", gb=0.08)], R)
-    assert col(df, "category_derived") == ["shallow_WGS", "low_data_WGS"]
+    assert col(df, "category_derived") == ["shallow_WGS", "shallow_WGS"]
     assert "PCR" in df[0]["category_rule_derived"]
 
 
@@ -35,7 +35,7 @@ def test_rule_long():
 
 def test_thresholds():
     rows = [run(run=f"R{i}", bs=f"S{i}", gb=g) for i, g in enumerate([0.49, 0.5, 9.99, 10.0])]
-    assert cat(*rows) == ["low_data_WGS", "shallow_WGS", "shallow_WGS", "deep_WGS"]
+    assert cat(*rows) == ["shallow_WGS", "shallow_WGS", "shallow_WGS", "deep_WGS"]
 
 
 def test_sample_sum_includes_pcr_runs_excludes_metagenomic():
@@ -63,7 +63,21 @@ def test_rnaseq_raw_and_long():
 
 def test_rule_text():
     df = classify_runs([run(gb=1.84)], R)
-    assert "1.84 Gb in [0.5,10) -> shallow_WGS" in df[0]["category_rule_derived"]
+    assert "1.84 Gb < 10 -> shallow_WGS" in df[0]["category_rule_derived"]
+
+
+def test_no_low_data_class():
+    assert cat(run(gb=0.01), run(run="R2", bs="S2", gb=0.5)) == ["shallow_WGS", "shallow_WGS"]
+
+
+def test_split_empty_uses_bases_only():
+    from organise_sra.classify import empty_notice, split_empty
+    rows = [dict(run(run="A", gb=0), size_MB="0"), dict(run(run="B"), bases=""),
+            dict(run(run="C", gb=0.0004), size_MB="0"), dict(run(run="D", bp="P2", gb=0), size_MB="5")]
+    ok, empty = split_empty(rows)
+    assert [r["Run"] for r in ok] == ["C"] and [r["Run"] for r in empty] == ["A", "B", "D"]   # size_MB=0 但有 bases 的不滤
+    msg = empty_notice(empty, "dist")
+    assert "3 个 run" in msg[0] and "P1(2)" in msg[0] and "P2(1)" in msg[0] and empty_notice([], "x") == []
 
 
 def test_case_insensitive():

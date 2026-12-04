@@ -60,7 +60,7 @@ text / attribute 只对 `strategies`（RNA 类策略）内的 run 生效。非 R
 
 `--type` 的取词顺序：预设名 → `category_derived` 名（如 shallow_WGS）→ SRA `LibraryStrategy` 词（如 ATAC-seq）→ 否则报错并列出可用预设。
 
-内置预设（`download --list-types` 打印名称、说明、筛选条件）：`wgs`（二代 WGS/WGA，排除宏基因组，bases=0 也算）、`shallow-wgs`（样本汇总 0.5–10 Gb）、`deep-wgs`（≥10 Gb）、`hifi`、`ont`、`long-read`、`rna`、`short-rna`（不含单细胞）、`long-rna`、`sc-rna`、`hi-c`、`atac`、`amplicon`。shallow/deep 的阈值只在 `rules.json`（`low_max_gb`、`shallow_max_gb`）一处，`inventory` 与 `download` 共用。预设键写 `not_<列>` 表示排除。`download --platform short|long|ILLUMINA,DNBSEQ,...` 与 `--type` 取交集。
+内置预设（`download --list-types` 打印名称、说明、筛选条件）：`wgs`（二代 WGS/WGA，排除宏基因组；bases=0 的 run 一律不入候选）、`shallow-wgs`（样本汇总 < 10 Gb）、`deep-wgs`（≥10 Gb）、`hifi`、`ont`、`long-read`、`rna`、`short-rna`（不含单细胞）、`long-rna`、`sc-rna`、`hi-c`、`atac`、`amplicon`。shallow/deep 的阈值只在 `rules.json`（`shallow_max_gb`）一处，`inventory` 与 `download` 共用。预设键写 `not_<列>` 表示排除。`download --platform short|long|ILLUMINA,DNBSEQ,...` 与 `--type` 取交集。
 
 ## 限量
 

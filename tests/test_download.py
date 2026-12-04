@@ -204,7 +204,7 @@ def test_probe_ascp_needs_real_file_and_caches(tmp_path, monkeypatch):
 def _fake_projects(monkeypatch, mapping, size_mb="10"):
     def fake(eu, accs, *_, **kw):
         by = {a: mapping.get(a, []) for a in accs}
-        rows = [{"Run": r, "input_bioproject": a, "size_MB": size_mb} for a in accs for r in by[a]]
+        rows = [{"Run": r, "input_bioproject": a, "size_MB": size_mb, "bases": "1000000000"} for a in accs for r in by[a]]
         return rows, by
     monkeypatch.setattr(download, "bioproject_runs", fake)
 

@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import layout, source, typedict
-from ..classify import add_long_type, add_rna_type, classify_runs, load_rules
+from ..classify import add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
 from ..fetch import longread
@@ -213,7 +213,7 @@ def add_arguments(p):
                          "先于项目上限生效; 默认不限")
     lr.add_argument("--type-dict", help="类型字典 JSON, 深合并到内置 typedict.json 上 (只写要改的键, null 删除); "
                                         "定义 --type 预设、长读长判别规则, 见 docs/typedict.md")
-    lr.add_argument("--rules", help="分类规则 json, 替换内置 rules.json (shallow-wgs / deep-wgs 的阈值 low_max_gb、"
+    lr.add_argument("--rules", help="分类规则 json, 替换内置 rules.json (shallow-wgs / deep-wgs 的阈值 "
                                     "shallow_max_gb 在这里)")
     lr.add_argument("--over-limit", choices=["skip", "smallest"],
                     help="一个 run 都放不进上限时: skip 选 0 个, smallest 选最小的 1 个 [skip]")
@@ -336,6 +336,9 @@ def plan_long_read(a, eu):
     """联网取 RunInfo 与注释, 算计划 (不写文件) -> (plan_rows, summary_rows, 来源说明)."""
     td = typedict.load(a.type_dict)
     rows, projects, src = long_read_rows(a, eu)
+    rows, zero = split_empty(rows)
+    for line in empty_notice(zero, "下载候选"):
+        print("[06_download] " + line)
     groups = {p: [] for p in projects}
     run_cap = None if a.max_run_gb is None else longread.cap_mib(a.max_run_gb)
     if not a.long_read:
@@ -439,8 +442,12 @@ def run(a, eutils=None):
         if empty:
             print(f"[06_download] 项目没有查到可下载的 run: {' '.join(empty)}; 未开始下载 (去掉这些项目号后重跑)")
             return 1
+        zero_runs = {r["Run"] for r in split_empty(proj_rows)[1]}
+        for line in empty_notice([r for r in proj_rows if r["Run"] in zero_runs], "下载候选"):
+            print("[06_download] " + line)
+        proj_rows = [r for r in proj_rows if r["Run"] not in zero_runs]
         for x in projects:
-            runs += by_proj[x]
+            runs += [y for y in by_proj[x] if y not in zero_runs]
         print("[06_download] 项目展开: " + "; ".join(f"{x} -> {len(by_proj[x])} run" for x in projects))
     src_desc = " + ".join(srcs) + (f" (含项目 {' '.join(projects)})" if projects else "")
     runs = list(dict.fromkeys(runs))

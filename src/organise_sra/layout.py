@@ -10,7 +10,7 @@ STATE = "state"
 
 _STATE_NAMES = {"manifest.json", "sra_uids.txt", "update_history.tsv", "runs_new.txt", "runs_changed.txt",
                 "table.stamp.json", "download_history.tsv"}
-_LIST_NAMES = {"runs_not_found.txt", "annotate_missing.txt", "taxonomy_missing.txt", "projects_empty.txt"}
+_LIST_NAMES = {"runs_not_found.txt", "annotate_missing.txt", "taxonomy_missing.txt", "projects_empty.txt", "empty_runs.tsv"}
 _LIST_PREFIXES = ("run_list_", "selected_", "longread_")
 
 

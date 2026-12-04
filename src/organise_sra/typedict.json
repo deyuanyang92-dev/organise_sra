@@ -288,7 +288,7 @@
  "presets": {
   "_doc": "download --type 的名字. 每个预设 = 列→取值列表 (列内 OR, 列间 AND); --type a,b 为各预设 OR. 列可为 category_derived / long_type_derived / platform_type_derived / LibraryStrategy / LibrarySource / LibrarySelection / Platform / Model / LibraryLayout. 用到 long_type_derived 的预设会自动补取注释.",
   "wgs": {
-   "desc": "二代全基因组 (浅层+深度, 含 bases=0; 排除宏基因组)",
+   "desc": "二代全基因组 (浅层+深度; 排除宏基因组; bases=0 的 run 另行剔除)",
    "LibraryStrategy": [
     "WGS",
     "WGA"
@@ -302,7 +302,7 @@
    ]
   },
   "shallow-wgs": {
-   "desc": "浅层基因组 / genome skimming (样本汇总碱基 low_max_gb–shallow_max_gb, 阈值在 rules.json, 默认 0.5–10 Gb)",
+   "desc": "浅层基因组 / genome skimming (样本汇总碱基 < shallow_max_gb, 阈值在 rules.json, 默认 10 Gb)",
    "LibraryStrategy": [
     "WGS",
     "WGA"

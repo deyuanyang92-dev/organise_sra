@@ -237,7 +237,9 @@ NCBI 没有"浅层"字段，按样本数据量推断。原列不改，派生列�
 
 1. WGS + LibrarySource METAGENOMIC/METATRANSCRIPTOMIC → `WGS_metagenomic`
 2. WGS + PacBio/Nanopore → `long_read_WGS`
-3. WGS 短读长，样本总量 < 0.5 Gb → `low_data_WGS`；0.5–10 Gb → `shallow_WGS`；≥ 10 Gb → `deep_WGS`
+3. WGS/WGA 短读长，样本总量 < `shallow_max_gb`（默认 10 Gb）→ `shallow_WGS`；≥ 10 Gb → `deep_WGS`（0.7.2 起不再有 `low_data_WGS`）
+   - `bases` = 0 或为空的 run（只看 bases，不看 size_MB）不进样本表、`select`、`dist` 和下载候选；仍留在 `table.tsv` / Runs 页，另列 `lists/empty_runs.tsv` 与 QC 页 `empty_run_bases0`，终端提醒条数与涉及的 BioProject
+   - `dist` 里短读长 RNA-Seq 按 `rna_type_derived` 拆成 `bulk_RNA` / `scRNA`，与 `long_RNA` 并列
 4. RNA-Seq + 长读长 → `long_read_RNA`
 5. 其余 = LibraryStrategy 原值（RNA-Seq、Hi-C、RAD-Seq、AMPLICON……）
 

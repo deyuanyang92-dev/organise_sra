@@ -34,7 +34,7 @@
 ## 试跑记录
 - Opheliidae（2026-12-04）：46 run、5 属、12 种，用时约 18 秒，manifest ok=true。结果在 /mnt/p/organise_sra_runs/Opheliidae_sra/（dist_summary.tsv、accessions_brief.tsv 由临时脚本生成，以后应改由软件命令生成）。
   - 发现 1：LibraryStrategy=WGA（全基因组扩增，5 run）没有归入 WGS 系列，单列为 WGA，需要决定怎么归类。
-    - **已定（用户 2026-12-04）**：WGA 按样本数据量，与短读长 WGS 用同一套阈值，归入 low_data / shallow / deep_WGS；在 category_rule_derived 注明来源是 WGA。
+    - **已定（用户 2026-12-04）**：WGA 按样本数据量，与短读长 WGS 用同一套阈值，归入 shallow / deep_WGS (low_data 已于 0.7.2 删除)；在 category_rule_derived 注明来源是 WGA。
   - 发现 2：只鉴定到属的 TaxID（如 Ophelina，2 run）species 列为空，精简表里需要显示占位。
     - ~~**已定**：种名写成 "<属名> sp."，例如 "Ophelina sp."。~~ 已作废，见上方"补充决定"。
   - 发现 3：NCBI Taxonomy 把 Travisia 放在 Opheliidae 下，WoRMS 是另立 Travisiidae。是否按 WoRMS 校正、是否标注差异，待定。

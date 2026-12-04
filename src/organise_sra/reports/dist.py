@@ -6,11 +6,13 @@
   Summary (行=科/属 + 合计行, 左块=各数据类型样本数, 右块 Gb_* = 各数据类型数据量, 均为纯数字) +
   Long (同 dist.tsv, 登录号超 Excel 单格上限时截断并注明) + Matrix (行=科/属/种, 列=数据类型, 值=样本数).
 数据类型 data_type: 长读长按 long_type_derived 拆成 HiFi / CLR / ONT / PacBio_unknown (与 download --type hifi/ont 同一口径),
-长读长转录组记 long_RNA, 其余沿用 category_derived.
+长读长转录组记 long_RNA, 短读长 RNA-Seq 按 rna_type_derived 拆 bulk_RNA / scRNA, 其余沿用 category_derived.
+bases=0 (或空) 的 run 不进统计 (只看 bases, 不看 size_MB), 终端提醒条数与 BioProject.
 分组键 = TaxID (不同 TaxID 不会被并成一行, 如多个只到属的未定种).
 """
 import math
 
+from ..classify import empty_notice, split_empty
 from ..cli.parser import parse_strict
 from ..io.sheets import write_report
 from ..io.tsv import num, read_tsv, write_tsv
@@ -19,7 +21,7 @@ from ..ncbi.parse import norm_taxid
 from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
 
 LONG_GENOMIC = ("HiFi", "CLR", "ONT", "PacBio_unknown")
-DIST_ORDER = ["shallow_WGS", "deep_WGS", "HiFi", "CLR", "PacBio_unknown", "ONT", "low_data_WGS", "RNA-Seq", "long_RNA", "Hi-C",
+DIST_ORDER = ["shallow_WGS", "deep_WGS", "HiFi", "CLR", "PacBio_unknown", "ONT", "bulk_RNA", "scRNA", "long_RNA", "Hi-C",
               "RAD-Seq", "AMPLICON", "WGS_metagenomic"]
 NO_GENUS = "(no genus)"
 COLS = ["family", "genus", "species", "id_level_derived", "TaxID", "data_type", "n_samples", "n_runs", "total_Gb",
@@ -32,6 +34,8 @@ def dist_type(r):
     if lt in LONG_GENOMIC:
         return lt
     cat = r.get("category_derived", "")
+    if cat == "RNA-Seq":     # 短读长转录组按 rna_type_derived 拆 (字典 single_cell 判定)
+        return "scRNA" if r.get("rna_type_derived") == "scRNA" else "bulk_RNA"
     return "long_RNA" if cat == "long_read_RNA" else cat
 
 
@@ -108,7 +112,9 @@ def main(argv):
 
 def run(a):
     d = data_dir(a)
-    table = read_tsv(d / "table.tsv")[1]
+    table, empty = split_empty(read_tsv(d / "table.tsv")[1])
+    for line in empty_notice(empty, "dist 统计"):
+        print(line)
     rows = dist_rows(table)
     write_tsv(d / "dist.tsv", COLS, rows)
     s_cols, s_rows = summary_table(table)
