@@ -11,6 +11,7 @@ CATEGORY_ORDER = ["shallow_WGS", "deep_WGS", "long_read_WGS", "low_data_WGS", "R
                   "RAD-Seq", "AMPLICON", "WGS_metagenomic"]
 SAMPLE_INFO = ["experiment_title", "study_title", "geo_loc_name", "lat_lon", "collection_date",
                "specimen_voucher", "isolate", "tissue"]
+GENOMIC_STRATEGIES = {"WGS", "WGA"}      # WGA (全基因组扩增) 按样本数据量与短读长 WGS 同一套阈值
 LINEAGE = ["rank_derived", "phylum", "class", "order", "family", "genus", "species"]
 
 
@@ -45,10 +46,11 @@ def classify_runs(rows, rules):
         # RunInfo 的 BioProject 可能为空 (Polynoidae 51 个 DRR), 用 SRA XML 的 STUDY 补 (同 kingfisher)
         r["BioProject_derived"] = _v(r, "BioProject").strip() or _v(r, "bioproject").strip()
         # LibrarySelection=PCR 不排除: Annelida 实测 WGS+PCR 多为 genome skimming / 基因组数据, 只在 QC 提示
-        excluded = strat == "WGS" and src in meta
+        gs = "WGS" if strat in GENOMIC_STRATEGIES else strat     # 同一 BioSample 的 WGS+WGA 合计数据量
+        excluded = gs == "WGS" and src in meta
         gb = num(r.get("bases")) / 1e9
         out.append(r)
-        keys.append(((r["sample_key_derived"], strat, r["platform_type_derived"]), gb, excluded))
+        keys.append(((r["sample_key_derived"], gs, r["platform_type_derived"]), gb, excluded))
     total = {}
     for k, gb, excluded in keys:
         total.setdefault(k, []).append(0 if excluded else gb)
@@ -58,10 +60,11 @@ def classify_runs(rows, rules):
         g = round(gb if excluded else total[k], 3)
         r["sample_total_Gb_derived"] = g
         s, t, raw = k[1], k[2], _v(r, "LibraryStrategy")
+        sn = "WGA(as WGS)" if raw.upper() == "WGA" else "WGS"
         if excluded:
-            c, w = "WGS_metagenomic", f"WGS & {_v(r, 'LibrarySource').upper()} -> WGS_metagenomic"
+            c, w = "WGS_metagenomic", f"{sn} & {_v(r, 'LibrarySource').upper()} -> WGS_metagenomic"
         elif s == "WGS" and t == "long":
-            c, w = "long_read_WGS", f"WGS & {_v(r, 'Platform')} -> long_read_WGS"
+            c, w = "long_read_WGS", f"{sn} & {_v(r, 'Platform')} -> long_read_WGS"
         elif s == "WGS" and t == "short":
             if g < lo:
                 c, rng = "low_data_WGS", f"< {lo:g}"
@@ -69,13 +72,47 @@ def classify_runs(rows, rules):
                 c, rng = "shallow_WGS", f"in [{lo:g},{hi:g})"
             else:
                 c, rng = "deep_WGS", f">= {hi:g}"
-            w = f"WGS & {_v(r, 'LibrarySelection').upper()} & short & {g:.2f} Gb {rng} -> {c}"
+            w = f"{sn} & {_v(r, 'LibrarySelection').upper()} & short & {g:.2f} Gb {rng} -> {c}"
         elif s == "RNA-SEQ" and t == "long":
             c, w = "long_read_RNA", "RNA-Seq & long -> long_read_RNA"
         else:
             c, w = raw or "unknown", f"LibraryStrategy={raw}"
         r["category_derived"], r["category_rule_derived"] = c, w
+        # 能否拼线粒体基因组 (经验阈值, 未确证): 仅对非宏基因组的 WGS/WGA (短读长或长读长) 判, 其余 na
+        mt = float(rules.get("mt_min_gb", 2))
+        if s == "WGS" and not excluded and t in ("short", "long"):
+            r["mt_assembly_derived"] = "likely" if g >= mt else "unlikely"
+        else:
+            r["mt_assembly_derived"] = "na"
     return out
+
+
+_QUAL = [("sp.", re.compile(r"(?:^|\s)sp(?:\.|\s|$)")), ("cf.", re.compile(r"(?:^|\s)cf(?:\.|\s|$)")),
+         ("aff.", re.compile(r"(?:^|\s)aff(?:\.|\s|$)"))]
+SPECIES_RANKS = {"species", "subspecies", "varietas", "forma", "strain", "isolate"}
+
+
+def id_level(row):
+    """-> (id_level_derived, id_qualifier_derived). 级别: species / genus / family / higher;
+    名称带 sp. 的只算到属 (NCBI 常把 'Genus sp. XYZ' 标成 species 级), cf./aff. 仍算种并标出限定词.
+    NCBI 原名与原阶元列不改."""
+    name = _v(row, "ScientificName") or _v(row, "species")     # taxonomy.tsv 没有 ScientificName 列, 种列即名称
+    qual = next((q for q, rx in _QUAL if rx.search(name)), "")
+    species, genus, family = _v(row, "species"), _v(row, "genus"), _v(row, "family")
+    rank = _v(row, "rank_derived")
+    if species and (rank in SPECIES_RANKS or not rank) and qual != "sp.":
+        return "species", qual
+    if genus:
+        return "genus", qual
+    if family:
+        return "family", qual
+    return "higher", qual
+
+
+def add_id_level(rows):
+    for r in rows:
+        r["id_level_derived"], r["id_qualifier_derived"] = id_level(r)
+    return rows
 
 
 def _join(xs):

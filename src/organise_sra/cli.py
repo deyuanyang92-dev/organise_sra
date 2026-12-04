@@ -3,6 +3,10 @@
   organise-sra all Polynoidae                        # 类群名: 01–05 全流程
   organise-sra all 我的项目 --runs list.txt           # SRR/ERR/DRR 列表
   organise-sra all 我的项目 --runinfo SraRunInfo.csv  # 网页导出的 RunInfo
+  organise-sra brief Polynoidae --add BioProject,Platform   # 精简表: 科 属 种 数据类型 登录号 (all 已自动生成)
+  organise-sra dist Polynoidae                       # 科×属×种×数据类型 分布 (样本数/run 数/登录号)
+  organise-sra clean Polynoidae                      # 删可再生的中间文件 (all --clean 跑完自动清)
+  organise-sra worms Polynoidae                      # 按学名核对 WoRMS 科/属/种, 标出与 NCBI 不一致
   organise-sra select Polynoidae --type RNA-Seq --top 1 --tag rna   # 只换筛选条件
   organise-sra download Polynoidae                   # 用 kingfisher 下载 run_list_default.txt, 可断点续跑
   organise-sra download 我的项目 --runs list.txt      # 任意 run 列表 (也可 -r SRR.. / -p PRJNA..)
@@ -12,7 +16,7 @@
   organise-sra <步骤> -h                              # 各步骤参数
 
 步骤: runinfo(01) annotate(02) taxonomy(03) table(04) select(05); 每步只读上一步的 TSV、只写自己的,
-失败的步骤修复后可单独重跑. all = 01–05 (不下载); download(06) 单独运行, 调用 kingfisher get;
+失败的步骤修复后可单独重跑. all = 01–05 + brief + dist (不下载); download(06) 单独运行, 调用 kingfisher get;
 lineage = 只跑 runinfo+taxonomy, 把阶元写回用户自己的表.
 """
 import importlib
@@ -22,7 +26,9 @@ from . import __version__
 
 STEPS = [("runinfo", "runinfo"), ("annotate", "annotate"), ("taxonomy", "taxonomy"),
          ("table", "table"), ("select", "selection")]
-EXTRA = [("download", "download"), ("lineage", "lineage"), ("tools", "tools"), ("genome", "genome")]   # 不在 all 里
+EXTRA = [("download", "download"), ("lineage", "lineage"), ("tools", "tools"), ("genome", "genome"),
+         ("brief", "brief"), ("dist", "dist"), ("clean", "clean"), ("worms", "worms")]   # 不在 all 里 (brief/dist 由 all 在末尾调用)
+FINAL = ["brief", "dist"]          # all 跑完 05 后生成的最终结果
 ALIAS = {f"{i:02d}": name for i, (name, _) in enumerate(STEPS + EXTRA, start=1)}
 
 
@@ -43,11 +49,15 @@ def main(argv=None):
     if cmd == "all":
         if not rest or rest[0].startswith("-"):
             raise SystemExit("用法: organise-sra all <类群名或项目名> [选项]")
-        for name, _ in STEPS:
+        clean = "--clean" in rest
+        rest = [x for x in rest if x != "--clean"]
+        for name in [n for n, _ in STEPS] + FINAL:
             rc = run_step(name, rest)
             if rc:
                 print(f"[{name}] 失败 (exit {rc}); 修复后可单独重跑: organise-sra {name} {rest[0]}")
                 return rc
+        if clean:
+            return run_step("clean", rest)
         return 0
     if cmd not in dict(STEPS + EXTRA):
         raise SystemExit(f"未知命令 {argv[0]}; 可用: all, " + ", ".join(n for n, _ in STEPS + EXTRA))

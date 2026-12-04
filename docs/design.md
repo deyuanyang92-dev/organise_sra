@@ -1,6 +1,6 @@
 # organise_sra 设计文档
 
-版本 0.5.0（2026-10-28；0.1.0 为 2026-10-27）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
+版本 0.6.0（2026-12-04；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
 
 ## 1. 定位
 
@@ -70,6 +70,8 @@ NCBI 没有"浅层测序"字段，按**样本**数据量推断（同一 BioSampl
 5. 其余 = LibraryStrategy 原值
 
 阈值 0.5 / 10 Gb 是设计方初值（依据：Annelida 每样本 1–3 Gb 峰 251 个样本）。WGS + LibrarySelection=PCR **不排除**，只在 QC 标出（Annelida 实测 1642 条多为 genome skimming / 基因组）。
+
+**0.6.0 补充**：WGA 与 WGS 同一套阈值、同 BioSample 合计（key 用归一后的策略）；`mt_assembly_derived`（likely/unlikely/na，界限 `mt_min_gb`=2 Gb，经验值未确证，agy 审查指出的边界已定：仅非宏基因组 WGS/WGA 的短/长读长判，RNA/AMPLICON/宏基因组为 na）；`id_level_derived` / `id_qualifier_derived` 见 classify.id_level。新增子命令 brief / dist / clean / worms（EXTRA；all 末尾调用 brief、dist，`--clean` 调 clean）。clean 保留 runinfo/annotate/taxonomy/manifest/sra_uids/update_history（增量更新要读）。
 
 **已知局限**：数据量与"浅层/深度"的关系取决于基因组大小（1 Gb 对 0.5 Gb 基因组是 2×，对 5 Gb 基因组只有 0.2×）。路线图 §8 用基因组大小估算覆盖度。
 
@@ -171,4 +173,7 @@ yzz 的 `python3 yzz.py sra ...` 将改为调用本包（同 gb2taxonomy 的做�
 | 22 | 自动整理某科/门/种的全基因组组装数据，免去手动筛选 | 用户 2026-10-28 | ✅ 0.4.0 `genome` |
 | 23 | 分类阶元与元数据获取要高效 | 用户 2026-10-28 | ✅ 0.4.0 直连+并行+缓存，Polynoidae 45 s → 12 s |
 | 24 | 一次获取后只检查变化部分，更新要快 | 用户 2026-10-28 | ✅ 0.5.0 增量更新（UID 比对 + MDAT），Annelida 再跑 2.7 分钟 → 7 秒 |
+| 25 | 精简登录号表（科/属/种/数据类型/登录号）与科级分布表 | 用户 2026-12-04 | ✅ 0.6.0 `brief` / `dist` |
+| 26 | WGA 归入 WGS 阈值；mt 可拼性；只到属记录的 id_level | 用户 2026-12-04 | ✅ 0.6.0 `mt_assembly_derived` `id_level_derived` |
+| 27 | 按学名核对 WoRMS；中间文件可清理 | 用户 2026-12-04 | ✅ 0.6.0 `worms` `clean`；按 WoRMS 体系出表、heatmap 移植、改名 ogs 待做 |
 | 18 | 元数据可用本工具或 kingfisher annotate | 用户 2026-10-27 | ✅ `annotate --kingfisher`（§5） |

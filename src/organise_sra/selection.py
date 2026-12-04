@@ -9,7 +9,6 @@
 输出: selected_<tag>.tsv, run_list_<tag>.txt
 """
 import argparse
-from pathlib import Path
 
 from .classify import select_samples
 from .paths import add_common, data_dir, summary

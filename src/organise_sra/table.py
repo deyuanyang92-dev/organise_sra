@@ -5,23 +5,22 @@
 输出: table.tsv, samples.tsv, species_summary.tsv, <Taxon>_SRA_<date>.xlsx (--report-dir)
 输入三表与规则都没变 (table.stamp.json 记录其 sha1) 且输出还在时跳过, 沿用上次的 Excel; --full 强制重做.
 """
-import hashlib
 import argparse
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
 
-from .classify import (classify_runs, load_rules, ordered_categories,
-                      summarize_samples, summarize_species)
-from .paths import add_common, data_dir, report_dir, summary, TODAY
+from .classify import add_id_level, classify_runs, load_rules, ordered_categories, summarize_samples, summarize_species
 from .parse import norm_taxid
+from .paths import TODAY, add_common, data_dir, report_dir, summary
 from .tsv import read_tsv, write_tsv
 from .xlsx import write_xlsx
 
 CAT_SHEETS = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "Hi-C"]
 QC_CATS = ["WGS_metagenomic", "low_data_WGS"]
 DERIVED = ["platform_type_derived", "sample_key_derived", "BioProject_derived", "sample_total_Gb_derived", "category_derived",
-           "category_rule_derived"]
+           "category_rule_derived", "mt_assembly_derived", "id_level_derived", "id_qualifier_derived"]
 
 
 def lines_of(path):
@@ -104,11 +103,15 @@ def main(argv):
     p = argparse.ArgumentParser()
     add_common(p)
     p.add_argument("--rules")
+    p.add_argument("--mt-min-gb", type=float, help="mt_assembly_derived 的界限 (Gb/样本), 默认 rules.json 的 mt_min_gb=2")
     p.add_argument("--full", action="store_true", help="输入没变也重做")
     a, _ = p.parse_known_args(argv)
     d = data_dir(a)
     stamp = d / "table.stamp.json"
-    fp = fingerprint(d, load_rules(a.rules), report_dir(a))
+    rules = load_rules(a.rules)
+    if a.mt_min_gb is not None:
+        rules["mt_min_gb"] = a.mt_min_gb
+    fp = fingerprint(d, rules, report_dir(a))
     try:
         old = json.loads(stamp.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -121,11 +124,10 @@ def main(argv):
     taxonomy = read_tsv(d / "taxonomy.tsv", required=False)
     mf = d / "manifest.json"
     manifest = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {}
-    rules = load_rules(a.rules)
 
     if runinfo[1]:
         cols, t = merge(runinfo, annotate, taxonomy)
-        t = classify_runs(t, rules)
+        t = add_id_level(classify_runs(t, rules))
         cols += [c for c in DERIVED if c not in cols]
     else:
         cols, t = runinfo[0] + ["category_derived", "category_rule_derived"], []
@@ -145,7 +147,7 @@ def main(argv):
                                                                      "experiments")]
     q += [("runs", len(t)), ("rules", json.dumps(rules, ensure_ascii=False)), ("table_date", TODAY)]
     sheets["Query"] = (["key", "value"], [[k, "" if v is None else str(v)] for k, v in q])
-    for name, (c, r) in sheets.items():                 # keep empty sheets present with headers
+    for name, (c, _r) in sheets.items():                 # keep empty sheets present with headers
         if not c:
             sheets[name] = (["(empty)"], [])
     path = write_xlsx(report_dir(a) / f"{a.taxon}_SRA_{TODAY}.xlsx", sheets)

@@ -40,7 +40,7 @@ DIRECT_MAX = 1200      # 直连时请求 (URL 或 POST 体) 超过此字节数�
                        # 1300 B 的 POST 正常, 1400 B 起卡 20 s 后 HTTP 408 (GET 长 URL 同样卡死), 疑为路径 MTU 黑洞
 _OPENERS = {"direct": urllib.request.build_opener(urllib.request.ProxyHandler({})),
             "env": urllib.request.build_opener()}
-_MODE = {}
+_MODE: dict = {}
 
 
 def connection_mode(want=None):

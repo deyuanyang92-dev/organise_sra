@@ -74,6 +74,19 @@ organise-sra download 我的项目 --runs list.txt --kingfisher /path/to/env  # 
 organise-sra tools                                       # 检查 kingfisher 与 fasterq-dump/aria2c/ascp 等, 列出可用方法
 ```
 
+### 精简表、分布表、清理、WoRMS（0.6.0）
+
+```bash
+organise-sra brief Opheliidae                       # brief.tsv: family genus species data_type accession（一行一个 run；all 已自动生成）
+organise-sra brief Opheliidae --type shallow_WGS,deep_WGS --add BioProject,Platform,geo_loc_name   # 追加列取自 table.tsv
+organise-sra dist Opheliidae                        # dist.tsv + Excel(Long/Matrix): 科×属×种×数据类型 的样本数/run 数/Gb/登录号
+organise-sra clean Opheliidae [--dry-run]           # 删 table.tsv samples.tsv species_summary.tsv table.stamp.json；保留增量更新要读的文件和最终结果
+organise-sra all Opheliidae --clean                 # 跑完自动清理
+organise-sra worms Opheliidae                       # 按学名查 WoRMS（urllib，不按 taxid）→ worms.tsv, worms_unmatched.txt
+```
+
+`worms`：鉴定到种用种名，只到属/科用属名/科名（带 sp. 的按属查）；同名异物按 NCBI 门过滤，仍不唯一的列入 worms_unmatched.txt（ambiguous），不静默取第一条；异名取有效名的科/属；`family_agree` 标出与 NCBI 科不一致处（如 Travisia：NCBI Opheliidae / WoRMS Travisiidae）。`table` 暂不读 worms.tsv（按 WoRMS 体系出表待做）。
+
 ### 安装 kingfisher（下载才需要）
 
 ```bash
@@ -106,6 +119,8 @@ NCBI 没有"浅层"字段，按样本数据量推断。原列不改，派生列�
 3. WGS 短读长，样本总量 < 0.5 Gb → `low_data_WGS`；0.5–10 Gb → `shallow_WGS`；≥ 10 Gb → `deep_WGS`
 4. RNA-Seq + 长读长 → `long_read_RNA`
 5. 其余 = LibraryStrategy 原值（RNA-Seq、Hi-C、RAD-Seq、AMPLICON……）
+
+**0.6.0 补充**：LibraryStrategy=WGA（全基因组扩增）按 WGS 同一套阈值归类（`category_rule_derived` 注明 WGA；同一 BioSample 的 WGS+WGA 数据量合计）。新增推断列 `mt_assembly_derived`：非宏基因组 WGS/WGA 的样本总量 ≥ 2 Gb 为 `likely`（可能能拼线粒体基因组），否则 `unlikely`，其余 `na`；界限在 `rules.json` 的 `mt_min_gb`，可用 `table --mt-min-gb` 改。**2 Gb 是经验阈值，未确证**（真实判据是基因组大小与测序量）。`id_level_derived`（species/genus/family/higher）与 `id_qualifier_derived`（sp./cf./aff.）：名称带 sp. 的只算到属，NCBI 原名与原阶元列不改。
 
 样本 = BioSample（空则 Run）；样本总量 = 同样本、同策略、同平台类型的 run 碱基和。LibrarySelection=PCR 的 WGS 不排除，只在 QC 表标 `WGS_selection_PCR`（环节动物实测多为 genome skimming）。
 

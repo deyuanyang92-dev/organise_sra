@@ -9,7 +9,7 @@ def test_all_runs_five_steps_offline(project, monkeypatch):
     seen = []
     monkeypatch.setattr(cli, "run_step", lambda name, argv: seen.append((name, argv)) or 0)
     assert cli.main(["all", TAXON, "--runinfo", str(FIX / "runinfo.csv")]) == 0
-    assert [n for n, _ in seen] == ["runinfo", "annotate", "taxonomy", "table", "select"]
+    assert [n for n, _ in seen] == ["runinfo", "annotate", "taxonomy", "table", "select", "brief", "dist"]
     assert all(a == [TAXON, "--runinfo", str(FIX / "runinfo.csv")] for _, a in seen)
 
 
