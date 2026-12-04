@@ -123,6 +123,21 @@ organise-sra tools                                           # 检查 kingfisher
 
 **中断后重跑同一命令即续传。** 每个 run 一次 `kingfisher get`，`-j` 并行；成功写 `fastq/.done/<run>.json`；已有文件做 gzip / 成对检查后才跳过；失败的 run 写 `runs_failed.txt`，可直接作 `--runs` 重跑。
 
+### 按数据类型 / 限量下载：`download --type`、`--max-gb`
+
+BioProject 清单（txt / 表格列 / `-p`）→ 按推断的数据类型（`category_derived`）筛选 → 每个项目单独限量。
+
+```bash
+organise-sra download --runs bp.txt --type wgs --max-gb 20 --dry-run   # 只要 WGS, 每个项目 <= 20 GiB, 先看计划
+organise-sra download --runs bp.txt --type rna --yes                   # 只要转录组, 不限量
+organise-sra download --runs bp.txt --max-gb 20 --yes                  # 不分类型, 每个项目 <= 20 GiB
+```
+
+- `--type`：逗号分隔的 `category_derived` 名（shallow_WGS、deep_WGS、RNA-Seq、Hi-C 等，不分大小写），简写 `wgs`（shallow/deep/low_data/long_read 四类 WGS，不含 WGS_metagenomic）、`rna`（RNA-Seq、long_read_RNA）。不能与 `--long-read` 同用。
+- `--max-gb`：不给则不限量；给了按 0/1 背包选 run，单个 run 大于上限时跳过（`run_over_limit`）；大小未知（size_MB 为 0）的 run 在限量时跳过（`size_zero`）。`--over-limit`、`--confirm-gb`、`--yes` 同长读长模式。
+- 类型按各 BioProject 展开的全部 run 判别（样本数据量来自 RunInfo 的 bases，与 `inventory` 同一套规则）。计划写 `lists/typed_plan.tsv`、`typed_summary.tsv`、`run_list_typed.txt`。
+- 只接受项目号或 `--runinfo-file`，不接受 run 号和 `--taxon`。
+
 ### 长读长限量下载：`download --long-read`
 
 按 BioProject 取长读长（PacBio HiFi / Oxford Nanopore）数据，用于组装全基因组；**每个输入 BioProject 单独限量**。
@@ -136,7 +151,7 @@ organise-sra download --runs projects.xlsx --column bioproject --long-read ont  
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--long-read {both,hifi,ont}` | 不给则不启用 | 选哪种长读长；给了才进入本模式，不给时 download 行为不变 |
-| `--max-gb` | 20 | 每个输入 BioProject 的上限，单位 GiB，可为小数；按 RunInfo 的 `size_MB`（SRA 文件大小，不是 fastq 解压后）计算；只能与 `--long-read` 合用，≤0 退出码 2 |
+| `--max-gb` | 20 | 每个输入 BioProject 的上限，单位 GiB，可为小数；按 RunInfo 的 `size_MB`（SRA 文件大小，不是 fastq 解压后）计算；与 `--long-read` 合用默认 20，也可与 `--type` 合用或单独使用（见下节，默认不限量），≤0 退出码 2 |
 | `--over-limit {skip,smallest}` | skip | 一个 run 都放不进上限时：skip 选 0 个；smallest 选最小的 1 个并标"超限" |
 | `--include-unknown` | 关 | 把判不出 HiFi / CLR 的 `PacBio_unknown` 当作 HiFi 候选 |
 | `--confirm-gb` | 200 | 计划总量超过此值（GiB）时，即使给了 `--yes` 也须在终端确认 |

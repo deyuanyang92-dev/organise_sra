@@ -14,6 +14,7 @@ from ..source import ACC_BATCH
 
 WANT = {"both": ("HiFi", "ONT"), "hifi": ("HiFi",), "ont": ("ONT",)}
 PLAN_COLS = ["input_bioproject", "Run", "long_type_derived", "size_MB", "selected", "reason"]
+TYPED_PLAN_COLS = ["input_bioproject", "Run", "category_derived", "size_MB", "selected", "reason"]
 SUMMARY_COLS = ["input_bioproject", "candidates", "candidate_MiB", "selected", "selected_MiB", "cap_MiB"]
 
 
@@ -65,26 +66,39 @@ def plan(groups, long_read, cap, over_limit="skip", include_unknown=False):
     want = set(WANT[long_read])
     if include_unknown and "HiFi" in want:
         want.add("PacBio_unknown")
+    return _plan({bp: add_long_type(rs) for bp, rs in groups.items()}, "long_type_derived", want, cap, over_limit)
+
+
+def plan_typed(groups, want, cap, over_limit="skip"):
+    """按 category_derived (classify_runs 已加) 筛选, 每个 input_bioproject 独立限量.
+    want: 类型名集合, None = 全部类型. cap: MiB, None = 不限量 (此时 size 未知的 run 也选中)."""
+    return _plan(groups, "category_derived", None if want is None else set(want), cap, over_limit)
+
+
+def _plan(groups, col, want, cap, over_limit):
     plan_rows, summary_rows = [], []
     for bp in sorted(groups):
         cands, lines = [], []
-        for r in add_long_type(groups[bp]):
-            t, size = r["long_type_derived"], int(num(r.get("size_MB")))
-            row = {"input_bioproject": bp, "Run": r["Run"], "long_type_derived": t, "size_MB": size}
-            if t not in want:
+        for r in groups[bp]:
+            t, size = r[col], int(num(r.get("size_MB")))
+            row = {"input_bioproject": bp, "Run": r["Run"], col: t, "size_MB": size}
+            if want is not None and t not in want:
                 lines.append({**row, "selected": "no", "reason": "type"})
-            elif size <= 0:
+            elif size <= 0 and cap is not None:
                 lines.append({**row, "selected": "no", "reason": "size_zero"})
             else:
                 cands.append(row)
-        sel = knapsack([(r["Run"], r["size_MB"]) for r in cands], cap)
+        if cap is None:
+            sel = [r["Run"] for r in cands]
+        else:
+            sel = knapsack([(r["Run"], r["size_MB"]) for r in cands], cap)
         if not sel and cands and over_limit == "smallest":
             sel = [min(cands, key=lambda r: (r["size_MB"], r["Run"]))["Run"]]
         chosen = set(sel)
         total = sum(r["size_MB"] for r in cands if r["Run"] in chosen)
         for r in cands:
             if r["Run"] in chosen:
-                why = "selected" if total <= cap else "over_limit_smallest"
+                why = "selected" if cap is None or total <= cap else "over_limit_smallest"
             elif r["size_MB"] > cap:
                 why = "run_over_limit"
             else:
@@ -101,15 +115,15 @@ def _gib(mib):
     return f"{mib / 1024:.1f}"
 
 
-def write(project, plan_rows, summary_rows):
+def write(project, plan_rows, summary_rows, stem="longread"):
     """写 lists/ 下三个文件并打印终端摘要 -> {"selected": [...], "size_zero_projects": [...], "lines": [...]}.
     size_zero_projects: 候选 run 的 size_MB 全为 0 的项目 (升序); 它们在摘要里单列一行, 不算 over_cap."""
     lists = Path(project) / "lists"
     lists.mkdir(parents=True, exist_ok=True)
-    write_tsv(lists / "longread_plan.tsv", PLAN_COLS, plan_rows)
-    write_tsv(lists / "longread_summary.tsv", SUMMARY_COLS, summary_rows)
+    write_tsv(lists / f"{stem}_plan.tsv", PLAN_COLS if stem == "longread" else TYPED_PLAN_COLS, plan_rows)
+    write_tsv(lists / f"{stem}_summary.tsv", SUMMARY_COLS, summary_rows)
     selected = sorted(r["Run"] for r in plan_rows if r["selected"] == "yes")
-    write_list(lists / "run_list_longread.txt", selected)
+    write_list(lists / f"run_list_{stem}.txt", selected)
     reasons = {}
     for r in plan_rows:
         reasons.setdefault(r["input_bioproject"], []).append(r)
@@ -121,7 +135,8 @@ def write(project, plan_rows, summary_rows):
     for s in summary_rows:
         bp, cap = s["input_bioproject"], s["cap_MiB"]
         lines.append(f"{bp}  候选 {s['candidates']} run {_gib(s['candidate_MiB'])} GiB → "
-                     f"选 {s['selected']} run {_gib(s['selected_MiB'])} GiB (上限 {cap / 1024:g} GiB)")
+                     f"选 {s['selected']} run {_gib(s['selected_MiB'])} GiB "
+                     f"(上限 {'无' if cap is None else f'{cap / 1024:g} GiB'})")
         if s["selected"] == 0 and s["candidates"] > 0:
             small = min(r["size_MB"] for r in reasons[bp] if r["reason"] == "run_over_limit")
             lines.append(f"警告: 0 个 run 可选：最小 run {_gib(small)} GiB > 上限；"

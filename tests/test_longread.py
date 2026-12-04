@@ -390,7 +390,11 @@ def test_runinfo_file_input(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("argv", [
-    ["-p", "PRJEB64071", "--max-gb", "20", "--dry-run"],
+    ["-p", "PRJEB64071", "--long-read", "both", "--type", "wgs", "--dry-run"],
+    ["-p", "PRJEB64071", "--type", "nosuch", "--dry-run"],
+    ["-p", "PRJEB64071", "--type", "wgs", "--include-unknown", "--dry-run"],
+    ["-p", "PRJEB64071", "--max-gb", "0", "--dry-run"],
+    ["-r", "ERR11673233", "--type", "wgs", "--dry-run"],
     ["-p", "PRJEB64071", "--long-read", "both", "--max-gb", "0", "--dry-run"],
     ["-p", "PRJEB64071", "--long-read", "both", "--max-gb", "-1", "--dry-run"],
     ["--taxon", "Polynoidae", "--long-read", "hifi", "--dry-run"],
@@ -421,3 +425,53 @@ def test_help_lists_long_read_options(capsys):
     out = capsys.readouterr().out
     for opt in ("--long-read", "--max-gb", "--over-limit", "--include-unknown", "--confirm-gb", "--max-runs"):
         assert opt in out
+
+
+# ---- download --type / --max-gb 放开到所有模式 ----
+def _typed(tmp_path, monkeypatch, *args):
+    _fake_ncbi(monkeypatch, ["PRJEB64071"])
+    out = tmp_path / "o"
+    rc = _cli("download", "-p", "PRJEB64071", *args, "--dry-run", "-o", str(out))
+    return rc, out
+
+
+def _typed_plan(out):
+    return {ln.split("\t")[1]: ln.split("\t") for ln in _plan_rows(out / "lists" / "typed_plan.tsv")}
+
+
+def test_type_wgs_with_cap(tmp_path, monkeypatch):
+    rc, out = _typed(tmp_path, monkeypatch, "--type", "WGS", "--max-gb", "20")
+    assert rc == 0
+    p = _typed_plan(out)
+    assert p["ERR11673233"][2:] == ["long_read_WGS", "11657", "yes", "selected"]
+    assert p["ERR11673232"][4:] == ["no", "cap_full"]            # 9406 + 11657 > 20 GiB
+    assert p["ERR11679386"][2:] == ["Hi-C", "36650", "no", "type"]
+    assert (out / "lists" / "run_list_typed.txt").read_text().split() == ["ERR11673233"]
+
+
+def test_type_without_cap_selects_all_of_type(tmp_path, monkeypatch):
+    rc, out = _typed(tmp_path, monkeypatch, "--type", "hi-c")
+    assert rc == 0
+    p = _typed_plan(out)
+    assert p["ERR11679386"][4:] == ["yes", "selected"]            # 36650 MiB, 无上限
+    assert (out / "lists" / "run_list_typed.txt").read_text().split() == ["ERR11679386"]
+
+
+def test_max_gb_alone_is_all_types(tmp_path, monkeypatch):
+    rc, out = _typed(tmp_path, monkeypatch, "--max-gb", "20")
+    assert rc == 0
+    p = _typed_plan(out)
+    assert p["ERR11679386"][4:] == ["no", "run_over_limit"]       # 单个 run 大于上限: 跳过
+    assert p["ERR11673233"][4] == "yes"
+
+
+def test_type_no_match_writes_no_list(tmp_path, monkeypatch, capsys):
+    rc, out = _typed(tmp_path, monkeypatch, "--type", "rna")
+    assert rc == 0 and not (out / "lists" / "run_list_typed.txt").exists()
+    assert "选 0 run" in capsys.readouterr().out
+
+
+def test_parse_types_aliases():
+    from organise_sra.fetch.download import parse_types
+    assert parse_types("rna, Hi-C") == {"RNA-Seq", "long_read_RNA", "Hi-C"}
+    assert "WGS_metagenomic" not in parse_types("wgs") and "deep_WGS" in parse_types("wgs")

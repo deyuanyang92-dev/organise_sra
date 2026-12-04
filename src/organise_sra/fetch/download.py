@@ -9,6 +9,9 @@
   organise-sra download --runs list.txt --check-only   # 只检查本地已下载情况, 不下载
   organise-sra download --runs list.txt --dry-run      # 只打印 kingfisher 命令
   organise-sra download -p PRJEB64071 --long-read both --max-gb 20 [--yes] [--dry-run]   # 每个项目限量选长读长 run
+  organise-sra download --runs bp.txt --type wgs --max-gb 20 --yes    # 每个项目只下 WGS, 总量 <= 20 GiB
+  organise-sra download --runs bp.txt --type rna                       # 只下转录组, 不限量 (先写 lists/typed_plan.tsv)
+  organise-sra download --runs bp.txt --max-gb 20 --yes                # 不分类型, 每个项目 <= 20 GiB
 
 断点续跑: 每个 run 下载成功后写 <fastq-dir>/.done/<run>.json; 重跑时有标记的 run 直接跳过.
 已有文件但无标记 (旧脚本下的、中途被杀的): 先做完整性检查 (gzip -t, 双端须 _1 _2 成对),
@@ -28,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import layout, source
+from ..classify import CATEGORY_ORDER, classify_runs, load_rules
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
 from ..fetch import longread
@@ -189,16 +193,22 @@ def add_arguments(p):
     add_common(p)
     add_list_arguments(p)
     add_file_argument(p)
-    lr = p.add_argument_group("长读长限量下载 (给了 --long-read 才启用; 只能与 -p / 带项目号的 --runs / --runinfo-file 合用)")
+    lr = p.add_argument_group("按类型 / 限量下载 (给了 --long-read、--type 或 --max-gb 才启用; "
+                              "只能与 -p / 带项目号的 --runs / --runinfo-file 合用)")
     lr.add_argument("--long-read", choices=["both", "hifi", "ont"],
                     help="只选 HiFi / ONT / 两者, 每个输入 BioProject 单独限量; 先写 lists/longread_plan.tsv")
-    lr.add_argument("--max-gb", type=float, help=f"每个输入 BioProject 的上限 GiB, 可为小数 [{DEFAULT_MAX_GB:g}]; 只能与 --long-read 合用")
+    lr.add_argument("--type", help="只下这些数据类型 (逗号分隔): category_derived 名 (shallow_WGS, deep_WGS, RNA-Seq, "
+                                   "Hi-C ...) 或简写 wgs (四类 WGS, 不含 WGS_metagenomic)、rna (RNA-Seq,long_read_RNA); "
+                                   "不能与 --long-read 同用; 先写 lists/typed_plan.tsv")
+    lr.add_argument("--max-gb", type=float,
+                    help=f"每个输入 BioProject 的上限 GiB, 可为小数; 与 --long-read 合用默认 {DEFAULT_MAX_GB:g}, "
+                         "与 --type 合用或单独使用时默认不限量; 超限按 0/1 背包挑 run")
     lr.add_argument("--over-limit", choices=["skip", "smallest"],
                     help="一个 run 都放不进上限时: skip 选 0 个, smallest 选最小的 1 个 [skip]")
     lr.add_argument("--include-unknown", action="store_true", help="把 PacBio_unknown 当作 HiFi 候选")
     lr.add_argument("--confirm-gb", type=float, default=DEFAULT_CONFIRM_GB,
-                    help="长读长计划总量超过此值 (GiB) 时, 即使给了 --yes 也须在终端确认 [%(default)g]")
-    lr.add_argument("--yes", action="store_true", help="长读长模式: 不询问, 直接下载")
+                    help="计划总量超过此值 (GiB) 时, 即使给了 --yes 也须在终端确认 [%(default)g]")
+    lr.add_argument("--yes", action="store_true", help="--long-read / --type / --max-gb 模式: 不询问, 直接下载")
     src = p.add_argument_group("输入 (--runs/-r/-p 都不给则用 <outdir>/lists/run_list_<tag>.txt)")
     src.add_argument("--tag", default="default", help="select 步骤的 --tag [default]")
     src.add_argument("--exclude", help="已下载 run 列表 (每行第一列), 跳过 (同旧脚本 --compared-files)")
@@ -232,25 +242,59 @@ def main(argv, eutils=None):
     return run(parse_strict(argv, add_arguments, "download"), eutils=eutils)
 
 
+TYPE_ALIASES = {"wgs": ["shallow_WGS", "deep_WGS", "low_data_WGS", "long_read_WGS"],
+                "rna": ["RNA-Seq", "long_read_RNA"]}
+
+
+def planned(a):
+    """是否走 "先算计划再下载" 的模式 (--long-read / --type / --max-gb 任一)."""
+    return bool(a.long_read or a.type or a.max_gb is not None)
+
+
+def parse_types(spec):
+    """--type 的逗号分隔值 -> category_derived 名集合; 简写 wgs / rna; 大小写不敏感; 未知名抛 UsageError."""
+    known = {c.lower(): c for c in CATEGORY_ORDER}
+    out = set()
+    for tok in (x.strip() for x in spec.split(",")):
+        if not tok:
+            continue
+        if tok.lower() in TYPE_ALIASES:
+            out.update(TYPE_ALIASES[tok.lower()])
+        elif tok.lower() in known:
+            out.add(known[tok.lower()])
+        else:
+            raise UsageError(f"--type 不认识 {tok!r}; 可用: " + ", ".join(sorted(TYPE_ALIASES) + CATEGORY_ORDER))
+    if not out:
+        raise UsageError("--type 为空")
+    return out
+
+
 def check_long_read(a):
-    """只看参数 (不碰网络和文件): 长读长专有选项必须配 --long-read, --max-gb 须为正数, 且只接受项目号 / RunInfo 文件."""
-    if not a.long_read:
-        for given, opt in ((a.max_gb is not None, "--max-gb"), (a.over_limit is not None, "--over-limit"),
-                           (a.include_unknown, "--include-unknown")):
-            if given:
-                raise UsageError(f"{opt} 只能与 --long-read 合用")
+    """只看参数 (不碰网络和文件): 专有选项必须配 --long-read / --type / --max-gb, --max-gb 须为正数,
+    且只接受项目号 / RunInfo 文件."""
+    if a.long_read and a.type:
+        raise UsageError("--long-read 与 --type 不能同用 (--long-read 自己按 HiFi/ONT 选)")
+    if a.type:
+        parse_types(a.type)
+    if not planned(a):
+        if a.over_limit is not None:
+            raise UsageError("--over-limit 只能与 --long-read / --type / --max-gb 合用")
+        if a.include_unknown:
+            raise UsageError("--include-unknown 只能与 --long-read 合用")
         if a.runinfo_file:
-            raise UsageError("--runinfo-file 只能与 --long-read 合用")
+            raise UsageError("--runinfo-file 只能与 --long-read / --type / --max-gb 合用")
         return
+    if a.include_unknown and not a.long_read:
+        raise UsageError("--include-unknown 只能与 --long-read 合用")
     if a.max_gb is not None and a.max_gb <= 0:
         raise UsageError(f"--max-gb 须为正数, 收到 {a.max_gb:g}")
     if a.confirm_gb <= 0:
         raise UsageError(f"--confirm-gb 须为正数, 收到 {a.confirm_gb:g}")
     if not (a.runs or a.run_identifiers or a.bioprojects or a.runinfo_file):
-        raise UsageError("--long-read 须给输入: -p 项目号、带项目号的 --runs 或 --runinfo-file")
+        raise UsageError("--long-read / --type / --max-gb 须给输入: -p 项目号、带项目号的 --runs 或 --runinfo-file")
     runs = [x for x in a.run_identifiers or [] if not PROJ.match(x.upper())]
     if runs:
-        raise UsageError("--long-read 只接受项目号 (PRJ*/SRP/ERP/DRP); -r 里有: " + " ".join(runs[:10]))
+        raise UsageError("按类型/限量下载只接受项目号 (PRJ*/SRP/ERP/DRP); -r 里有: " + " ".join(runs[:10]))
 
 
 def long_read_rows(a, eu):
@@ -268,9 +312,9 @@ def long_read_rows(a, eu):
         return rows, sorted({r["input_bioproject"] for r in rows}), str(path)
     ids = source.read_inputs(a)
     if ids.runs:
-        raise UsageError("--long-read 只接受项目号 (PRJ*/SRP/ERP/DRP); 清单里有 run 号: " + " ".join(ids.runs[:10]))
+        raise UsageError("按类型/限量下载只接受项目号 (PRJ*/SRP/ERP/DRP); 清单里有 run 号: " + " ".join(ids.runs[:10]))
     if not ids.projects:
-        raise UsageError("--long-read 须给项目号")
+        raise UsageError("须给项目号")
     rows, _, _ = source.expand_projects(eu, ids.projects, a.max_runs)
     return rows, ids.projects, "项目 " + " ".join(ids.projects)
 
@@ -292,10 +336,21 @@ def plan_long_read(a, eu):
     """联网取 RunInfo 与注释, 算计划 (不写文件) -> (plan_rows, summary_rows, 来源说明)."""
     rows, projects, src = long_read_rows(a, eu)
     groups = {p: [] for p in projects}
+    if not a.long_read:
+        for r in classify_runs(rows, load_rules()):
+            groups[r["input_bioproject"]].append(r)
+        cap = None if a.max_gb is None else longread.cap_mib(a.max_gb)
+        want = parse_types(a.type) if a.type else None
+        pl, sm = longread.plan_typed(groups, want, cap, a.over_limit or "skip")
+        return pl, sm, src
     groups.update(longread.gather(eu, rows))
     cap = longread.cap_mib(DEFAULT_MAX_GB if a.max_gb is None else a.max_gb)
     pl, sm = longread.plan(groups, a.long_read, cap, a.over_limit or "skip", a.include_unknown)
     return pl, sm, src
+
+
+def plan_stem(a):
+    return "longread" if a.long_read else "typed"
 
 
 def run_long_read(a, eutils):
@@ -303,8 +358,8 @@ def run_long_read(a, eutils):
     eu = eutils or Eutils(*identity(a))
     pl, sm, src = plan_long_read(a, eu)
     d = data_dir(a)
-    sel = longread.write(d, pl, sm)["selected"]
-    where = layout.at(d, "longread_plan.tsv")
+    sel = longread.write(d, pl, sm, plan_stem(a))["selected"]
+    where = layout.at(d, f"{plan_stem(a)}_plan.tsv")
     if a.dry_run:
         print(f"[06_download] --dry-run: 计划 -> {where}; 选 {len(sel)} run, 未下载")
         return None, 0, src
@@ -319,27 +374,27 @@ def run(a, eutils=None):
     check_long_read(a)
     # 输入先解析: 非法条目 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
     ids = None
-    if a.long_read:
+    if planned(a):
         source.check(a)
         if not a.runinfo_file:
             source.read_inputs(a)
         try:
             runs, d, src = run_long_read(a, eutils)
         except (EutilsError, OSError) as e:
-            print(f"[06_download] 长读长计划失败: {e}")
+            print(f"[06_download] 下载计划失败: {e}")
             return 1
         if runs is None:
             return d
-        projects, srcs = [], [f"{layout.at(d, 'run_list_longread.txt')} ({src})"]
+        projects, srcs = [], [f"{layout.at(d, f'run_list_{plan_stem(a)}.txt')} ({src})"]
     elif a.runs or a.run_identifiers or a.bioprojects:
         source.check(a)
         ids = source.read_inputs(a)
         runs, projects = list(ids.runs), list(ids.projects)
         srcs = ([str(a.runs)] if a.runs else []) + (["-r"] if a.run_identifiers else []) + \
             (["-p"] if a.bioprojects else [])
-    if not a.long_read:
+    if not planned(a):
         d = data_dir(a)
-    if ids is None and not a.long_read:
+    if ids is None and not planned(a):
         path = layout.at(d, f"run_list_{a.tag}.txt")
         if not path.exists():
             print(f"[06_download] 找不到 run 清单 {path}: 先运行 organise-sra select, 或用 --runs / -r / -p")
