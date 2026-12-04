@@ -18,6 +18,7 @@ from ..io.intable import ACC, runs_from_table, tokens
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
 from ..ncbi.parse import RANKS, norm_taxid
+from ..paths import add_ncbi
 from ..steps import runinfo, taxonomy
 
 RUN_COLS = ["ScientificName", "TaxID"]
@@ -30,8 +31,7 @@ def add_arguments(p):
     p.add_argument("--sheet", help="xlsx 工作表名 [第一个]")
     p.add_argument("-o", "--outdir", help="输出目录 [./<文件名>_sra]")
     p.add_argument("--with-metadata", action="store_true", help="另跑 annotate/table, 得到样本属性与 Excel 总表")
-    p.add_argument("--email", help="NCBI 联系邮箱 (也可用 NCBI_EMAIL)")
-    p.add_argument("--api-key", help="NCBI API key (也可用 NCBI_API_KEY)")
+    add_ncbi(p)
 
 
 def main(argv, eutils=None):
@@ -54,7 +54,7 @@ def run(a, eutils=None):
     lst = out / "lineage_runs.txt"
     lst.write_text("".join(r + "\n" for r in runs))
     common = ["--name", stem, "-o", str(out)] + sum(([f"--{k}", v] for k, v in
-                                           (("email", a.email), ("api-key", a.api_key)) if v), [])
+                                           (("email", a.email), ("api-key", a.api_key), ("ncbi-proxy", a.ncbi_proxy)) if v), [])
     rc = runinfo.main(common + ["--runs", str(lst)], eutils=eutils)
     if rc and not (out / "runinfo.tsv").exists():
         return rc

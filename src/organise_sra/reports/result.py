@@ -11,6 +11,7 @@ from ..cli.parser import parse_strict
 from ..exceptions import DataError
 from ..io.tsv import read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
+from ..ncbi.parse import norm_taxid
 from ..paths import add_common, data_dir, name_of, report_dir, summary, today
 
 COLS = ["family", "genus", "species", "category_derived", "Run", "Gb"]
@@ -24,13 +25,13 @@ def _gb(r):
 
 
 def result_rows(table, types=None, worms=None):
-    worms = worms or {}
+    worms = {norm_taxid(k): v for k, v in (worms or {}).items()}
     out = []
     for r in table:
         if types and r.get("category_derived") not in types:
             continue
         fam, gen, sp = r.get("family", ""), r.get("genus", ""), r.get("species", "")
-        w = worms.get(r.get("TaxID", ""))
+        w = worms.get(norm_taxid(r.get("TaxID", "")))
         if w and w.get("worms_family"):
             fam = w["worms_family"]
             if w.get("worms_genus"):
@@ -61,7 +62,7 @@ def run(a):
     if a.worms:
         if not (d / "worms.tsv").exists():
             raise DataError("worms.tsv not found; run: organise-sra worms " + name_of(a))
-        worms = {w["TaxID"]: w for w in read_tsv(d / "worms.tsv")[1]}
+        worms = {norm_taxid(w["TaxID"]): w for w in read_tsv(d / "worms.tsv")[1]}
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
     rows = result_rows(table, types, worms)
     rd = report_dir(a)

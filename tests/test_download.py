@@ -259,3 +259,18 @@ def test_invalid_entries_exit2_before_any_file(project, tmp_path, capsys):
 def test_missing_runs_file_names_cwd(project):
     with pytest.raises(DataError, match="nope.txt"):
         download.main(["--name", TAXON, "--runs", "nope.txt"])
+
+
+def test_method_from_current_attempt_only(project, tmp_path):
+    kf = Path(fake_kf(tmp_path))
+    kf.write_text(FAKE.replace("Method aws-http worked", "Method ena-ascp worked"))
+    project = Path.cwd()                          # 清单模式: -o 缺省为当前目录
+    logs = project / "fastq" / "logs"
+    logs.mkdir(parents=True)
+    (logs / "SRR1.log").write_text("INFO: Method aws-http worked.\n")       # 上一次留下的旧日志
+    assert download.main(["--name", TAXON, "-r", "SRR1", "--kingfisher-bin", str(kf), "--no-check"]) == 0
+    hist = (project / "state" / "download_history.tsv").read_text().splitlines()
+    cols = hist[0].split("\t")
+    done = [dict(zip(cols, x.split("\t"))) for x in hist[1:] if "\tdone\t" in x]
+    assert [x["method"] for x in done] == ["ena-ascp"]
+    assert status(project)["SRR1"]["method"] == "ena-ascp"

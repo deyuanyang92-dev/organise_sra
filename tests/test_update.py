@@ -119,3 +119,22 @@ def test_table_skipped_when_inputs_unchanged(project, capsys):
     (project / "runinfo.tsv").write_text((project / "runinfo.tsv").read_text().replace("2000000000", "1"))
     assert table.main(["--name", TAXON]) == 0
     assert "跳过" not in capsys.readouterr().out
+
+
+def test_runs_changed_accumulates_until_annotate(project):
+    full_run(project)
+    rc = project / "state" / "runs_changed.txt"
+    changed = HEAD + "\n" + "SRR3,2025-01-01,10,9000000000,2000,SRX2" + "," * (HEAD.count(",") - 5) + "\n"
+    eu, _ = fake_eutils([esearch(["1", "2"], mdat_ids=["2"]), ("efetch", changed)])
+    assert load_step("01_runinfo").main(["--name", TAXON, "--taxid", "46593"], eutils=eu) == 0
+    assert rc.read_text().split() == ["SRR3"]
+    # 没跑 annotate 又来一次无变化的增量: 记录不能丢
+    eu, _ = fake_eutils([esearch(["1", "2"]), ("efetch", RUNINFO)])
+    assert load_step("01_runinfo").main(["--name", TAXON, "--taxid", "46593"], eutils=eu) == 0
+    assert json.loads((project / "state" / "manifest.json").read_text())["incremental"] is True
+    assert rc.read_text().split() == ["SRR3"]
+    # annotate 成功后才清
+    (project / "annotate.tsv").write_text("Run\tx\nSRR1\told1\nSRR2\told2\nSRR3\told3\n")
+    eu, _ = fake_eutils([("efetch", XML.replace("SRR37048088", "SRR3"))])
+    assert load_step("02_annotate").main(["--name", TAXON], eutils=eu) == 0
+    assert not rc.exists() or not rc.read_text().strip()

@@ -77,3 +77,14 @@ def test_per_run_groups_by_backfilled_bioproject():
             for i, bp in [(1, "PRJDB1"), (2, "PRJDB2")]]
     out = select_samples(None, ["shallow_WGS"], None, "PAIRED", 1, per="run", runs=runs)
     assert sorted(r["Run"] for r in out) == ["R1", "R2"]
+
+
+def test_layout_exact_match():
+    df = [s("M", 1, layout="PAIRED;SINGLE"), s("P", 1), s("S", 1, layout="SINGLE")]
+    assert keys(select_samples(df, ["shallow_WGS"], None, "PAIRED", 3)) == ["P"]
+    assert keys(select_samples(df, ["shallow_WGS"], None, "SINGLE", 3)) == ["S"]
+    assert len(select_samples(df, ["shallow_WGS"], None, "ALL", 3)) == 3
+    runs = [{"Run": "R1", "TaxID": "1", "BioProject": "P1", "bases": "1000000000", "category_derived": "shallow_WGS",
+             "LibraryLayout": "PAIRED;SINGLE", "Platform": "ILLUMINA"}]
+    got = [len(select_samples(None, ["shallow_WGS"], None, lay, 3, per="run", runs=runs)) for lay in ("PAIRED", "SINGLE")]
+    assert got == [0, 0]                                  # 同一个 run 不能被两种过滤都放行

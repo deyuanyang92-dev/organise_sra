@@ -106,6 +106,22 @@ def build_parser():
     return top
 
 
+def namespace_for(add_arguments, step, **given):
+    """不经 argparse 解析: 取该步骤各选项的缺省值, 再用 given 覆盖 (步骤间互相调用用). 缺省值是字符串且选项有 type 时同样转换."""
+    p = StrictParser(prog=f"organise-sra {step}")
+    add_arguments(p)
+    ns = {}
+    for act in p._actions:
+        if act.dest in ("help", argparse.SUPPRESS) or act.default is argparse.SUPPRESS:
+            continue
+        v = act.default
+        if isinstance(v, str) and act.type is not None:
+            v = act.type(v)
+        ns[act.dest] = v
+    ns.update({k: v for k, v in given.items() if k in ns})
+    return argparse.Namespace(**ns)
+
+
 def parse_strict(argv, add_arguments, name):
     """单个步骤独立解析 (测试 / 脚本直接调 mod.main(argv) 用), 同样严格."""
     p = StrictParser(prog=f"organise-sra {name}")

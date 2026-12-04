@@ -237,7 +237,16 @@ def run(a, eutils=None):
         log_changes(out, added, upd, removed, "NCBI 检索不再返回 (撤回/改类群)")
     write_list(layout.at(out, "runs_new.txt"), [r["Run"] for r in added])
     # 02 annotate 据此只重取这些 run 的 XML; 全量时为空文件且 incremental=false
-    write_list(layout.at(out, "runs_changed.txt"), refetched or [])
+    # 增量: 与上次尚未被 annotate 消费的变化累积 (annotate 成功后才清); 全量: 02 会整体重取, 清空
+    pending = []
+    if prev:
+        try:
+            pending = layout.at(out, "runs_changed.txt").read_text(encoding="utf-8").split()
+        except OSError:
+            pending = []
+    now_runs = {r["Run"] for r in df}
+    write_list(layout.at(out, "runs_changed.txt"),
+               [x for x in dict.fromkeys(pending + list(refetched or [])) if x in now_runs])
     if m["mode"] == "taxon":
         layout.out(out, "sra_uids.txt").write_text("".join(u + "\n" for u in (uids or [])))
     write_tsv(out / "runinfo.tsv", cols, df)

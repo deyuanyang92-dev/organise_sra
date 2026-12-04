@@ -155,12 +155,13 @@ def download_one(run, a, kf, env, fq, history):
     text, sec, why = "", 0, ""
     for attempt in range(1, a.retries + 2):
         t0 = time.time()
+        start = log.stat().st_size if log.exists() else 0      # 本次尝试之前的日志长度
         with open(log, "a", encoding="utf-8") as fh:
             fh.write(f"\n# {datetime.datetime.now():%F %T} attempt {attempt}: {' '.join(cmd)}\n")
             fh.flush()
             rc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env).returncode
         sec = round(time.time() - t0)
-        text = log.read_text(encoding="utf-8", errors="replace")
+        text = log.read_bytes()[start:].decode("utf-8", errors="replace")   # 只看本次尝试写入的部分
         used = re.findall(r"Method (\S+) worked", text)
         method = used[-1] if used else ""
         files = run_files(fq, run, a.formats)

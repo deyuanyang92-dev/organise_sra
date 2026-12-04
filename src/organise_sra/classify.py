@@ -263,7 +263,8 @@ def _keep(rows, types, platforms, layout):
             continue
         if want and not want & set(_v(r, "Platform").upper().split(";")):
             continue
-        if layout.upper() != "ALL" and layout.upper() not in _v(r, "LibraryLayout").upper():
+        # 精确比较 (F10): 样本混合布局 "PAIRED;SINGLE" 不能同时被 PAIRED 与 SINGLE 放行, 只在 ALL 下保留
+        if layout.upper() != "ALL" and layout.upper() != _v(r, "LibraryLayout").strip().upper():
             continue
         out.append(r)
     return out

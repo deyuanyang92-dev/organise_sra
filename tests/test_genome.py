@@ -83,3 +83,27 @@ def test_genome_sizes_file_overrides(project, tmp_path):
     assert genome.main(["--name", TAXON, "--genome-sizes", str(sz), "--no-assembly"]) == 0
     r = read_tsv(d / "genome" / "genome_species.tsv")[1][0]
     assert r["genome_size_Mb"] == "500.0" and r["WGS_x"] == "80.0" and r["tier"] == "C"
+
+
+def test_genome_no_argv(project, monkeypatch):
+    """genome 调 01-04 步骤时不经过 argparse (parse_args 被禁用仍能跑通)."""
+    import argparse
+
+    from organise_sra.cli.parser import parse_strict
+    a = parse_strict(["--name", TAXON, "--taxid", "6340", "--refresh", "--no-assembly"], genome.add_arguments, "genome")
+
+    def boom(self, *args, **kw):
+        raise AssertionError("argparse used")
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", boom)
+    calls = []
+    from organise_sra.steps import annotate, runinfo, table, taxonomy
+    for mod in (runinfo, annotate, taxonomy, table):
+        monkeypatch.setattr(mod, "run", lambda sub, eutils=None, _m=mod.__name__: calls.append((_m, sub)) or 0)
+    d = project
+    d.mkdir(parents=True)
+    rows = [run(Run="R1", TaxID="22", ScientificName="Worma two", bases="40e9", spots="3e8", BioSample="S")]
+    write_tsv(d / "table.tsv", list(rows[0]), rows)
+    (d / "state").mkdir(exist_ok=True)
+    assert genome.run(a) == 0
+    assert [c[0].rsplit(".", 1)[1] for c in calls] == ["runinfo", "annotate", "taxonomy", "table"]
+    assert calls[0][1].taxid == "6340" and calls[0][1].name == TAXON

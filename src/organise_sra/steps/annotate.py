@@ -13,7 +13,7 @@ import json
 import time
 from pathlib import Path
 
-from .. import layout
+from .. import layout, runlog
 from ..cli.parser import parse_strict
 from ..io.tsv import columns, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
@@ -114,8 +114,8 @@ def run(a, eutils=None):
                 for x in parse_sra_packages(page):
                     if x["Run"] in want and x["Run"] not in got:
                         got[x["Run"]] = x
-        except EutilsError:
-            pass
+        except EutilsError as e:
+            runlog.info(f"annotate 补取失败 ({len(again)} 个 run 仍缺): {e}")
     got = {**kept, **got}
     df = [got[x] for x in runs if x in got]
     cols = columns(df) if df else ["Run"]
@@ -130,5 +130,9 @@ def run(a, eutils=None):
     if missing:
         lines.append(f"{'错误' if bad else '警告'}: {len(missing)} 个 run 无 XML 记录, 见 lists/annotate_missing.txt")
     summary("02_annotate", lines)
+    if not bad:                                     # 成功后才清 runs_changed (01 累积, 见 steps/runinfo.py)
+        rc = layout.at(d, "runs_changed.txt")
+        if rc.exists():
+            rc.unlink()
     return 1 if bad else 0
 

@@ -149,6 +149,20 @@ def expand_projects(eu, projects, max_runs=DEFAULT_MAX_RUNS):
     return rows, by, empty
 
 
+def forward_attrs(a):
+    """同 forward_argv, 但返回 {属性名: 值} (不经 argparse)."""
+    out = {}
+    for attr, _ in TAXON_GROUP + FILE_GROUP + [("runs", "--runs"), ("column", "--column"), ("sheet", "--sheet")]:
+        if getattr(a, attr, None):
+            out[attr] = getattr(a, attr)
+    for attr in ("run_identifiers", "bioprojects"):
+        if getattr(a, attr, None):
+            out[attr] = list(getattr(a, attr))
+    if getattr(a, "max_runs", None) is not None:
+        out["max_runs"] = a.max_runs
+    return out
+
+
 def forward_argv(a):
     """把输入源选项原样转给另一个步骤的 argv (genome 转给 runinfo 用)."""
     out = []

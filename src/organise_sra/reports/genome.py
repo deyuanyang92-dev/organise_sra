@@ -30,13 +30,13 @@ from pathlib import Path
 
 from .. import layout
 from ..classify import long_type
-from ..cli.parser import parse_strict
+from ..cli.parser import namespace_for, parse_strict
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import write_xlsx
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import RANKS, norm_taxid
 from ..paths import add_common, data_dir, identity, name_of, report_dir, summary, today
-from ..source import add_source_arguments, forward_argv
+from ..source import add_source_arguments, forward_attrs
 
 ROLES = ["HiFi", "PacBio", "ONT", "WGS", "HiC", "RNA", "IsoSeq"]
 LONG = ("HiFi", "PacBio", "ONT")
@@ -167,13 +167,13 @@ def main(argv, eutils=None):
     return run(parse_strict(argv, add_arguments, "genome"), eutils=eutils)
 
 
-def _common_argv(a):
-    """传给 01–04 各步骤的公共参数 (项目名、目录、NCBI 身份)."""
-    out = ["--name", name_of(a)]
-    for flag, v in (("-o", a.outdir), ("--report-dir", a.report_dir), ("--email", a.email),
-                    ("--api-key", a.api_key), ("--ncbi-proxy", a.ncbi_proxy)):
+def _common_attrs(a):
+    """传给 01–04 各步骤的公共参数 (项目名、目录、NCBI 身份); 以属性字典给出, 不经 argparse."""
+    out = {"name": name_of(a)}
+    for attr in ("outdir", "report_dir", "email", "api_key", "ncbi_proxy"):
+        v = getattr(a, attr, None)
         if v:
-            out += [flag, str(v)]
+            out[attr] = str(v)
     return out
 
 
@@ -182,7 +182,8 @@ def run(a, eutils=None):
     if a.refresh or not (d / "table.tsv").exists():
         from ..steps import annotate, runinfo, table, taxonomy
         for name, mod in (("runinfo", runinfo), ("annotate", annotate), ("taxonomy", taxonomy), ("table", table)):
-            sub = parse_strict(_common_argv(a) + (forward_argv(a) if name == "runinfo" else []), mod.add_arguments, name)
+            sub = namespace_for(mod.add_arguments, name,
+                                **dict(_common_attrs(a), **(forward_attrs(a) if name == "runinfo" else {})))
             rc = mod.run(sub, eutils=eutils) if name != "table" else mod.run(sub)
             if rc and name in ("runinfo", "table"):
                 print(f"[genome] {name} 失败 (exit {rc}); 修复后重跑 organise-sra genome --name {name_of(a)}")

@@ -90,11 +90,18 @@ def qc_table(cols, t, d, manifest, rules):
 
 def fingerprint(d, rules, xlsx_dir):
     h = hashlib.sha1(json.dumps([rules, str(xlsx_dir)], sort_keys=True).encode())
-    for n in ("runinfo.tsv", "annotate.tsv", "taxonomy.tsv"):
+    # issues 工作表还读取这三份清单和 manifest 的 problems, 也要进指纹
+    try:
+        h.update(json.dumps(json.loads(layout.at(d, "manifest.json").read_text(encoding="utf-8")).get("problems", []),
+                            ensure_ascii=False).encode())
+    except (OSError, ValueError):
+        pass
+    for n in ("runinfo.tsv", "annotate.tsv", "taxonomy.tsv", *(layout.LISTS + "/" + x for x in (
+            "runs_not_found.txt", "annotate_missing.txt", "taxonomy_missing.txt"))):
         f = d / n
         if f.exists():
             with open(f, "rb") as x:
-                for b in iter(lambda: x.read(1 << 20), b""):
+                for b in iter(lambda x=x: x.read(1 << 20), b""):
                     h.update(b)
         h.update(n.encode())
     return h.hexdigest()

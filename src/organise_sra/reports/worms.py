@@ -4,6 +4,7 @@
 输入: taxonomy.tsv (03 taxonomy)     输出: worms.tsv, worms_unmatched.txt
 查询名: 鉴定到种用种名, 只到属用属名, 只到科用科名 (名称带 sp. 的按属查; 不拿 'Genus sp. A123' 去匹配).
 接口: WoRMS REST AphiaRecordsByName/<name>?like=false (标准库 urllib, 逐名称, 3 路并行; 批量接口 MatchNames 实测会挂起故不用).
+worms.tsv 的 worms_note: 没有与 NCBI 同门的记录而回退取了其他门的记录时为 phylum_mismatch.
 多条同名记录 (同名异物): 优先与 NCBI 门一致的 accepted 记录; 仍无法唯一确定的列入 worms_unmatched.txt (理由 ambiguous), 不静默取第一条.
 异名: 用有效名再查一次, worms_family/worms_valid_* 取有效名的分类.
 worms.tsv 的 family_agree: NCBI 科与 WoRMS 科是否一致 (如 Travisia: NCBI Opheliidae / WoRMS Travisiidae).
@@ -24,7 +25,7 @@ from ..paths import add_common, data_dir, summary
 
 URL = "https://www.marinespecies.org/rest/AphiaRecordsByName"
 COLS = ["TaxID", "query_name", "query_level", "AphiaID", "worms_status", "worms_valid_name", "worms_valid_AphiaID",
-        "worms_order", "worms_family", "worms_genus", "match_type", "ncbi_family", "family_agree"]
+        "worms_order", "worms_family", "worms_genus", "match_type", "ncbi_family", "family_agree", "worms_note"]
 
 
 def http_get(url, tries=3):
@@ -66,13 +67,16 @@ def pick(recs, phylum):
     """-> (record|None, 理由). 同名异物按 NCBI 门过滤, 再偏好 accepted."""
     if not recs:
         return None, "no_match"
-    cand = [r for r in recs if not phylum or r.get("phylum") == phylum] or recs
+    cand = [r for r in recs if not phylum or r.get("phylum") == phylum]
+    note = ""
+    if not cand:                                    # 没有同门记录: 回退到全部记录, 理由列记 phylum_mismatch
+        cand, note = recs, "phylum_mismatch"
     if len(cand) > 1:
         acc = [r for r in cand if r.get("status") == "accepted"]
         cand = acc or cand
     if len(cand) > 1 and len({r.get("valid_AphiaID") or r.get("AphiaID") for r in cand}) > 1:
         return None, "ambiguous"
-    return cand[0], ""
+    return cand[0], note
 
 
 def build(tax_rows, matches, valid_matches):
@@ -94,7 +98,8 @@ def build(tax_rows, matches, valid_matches):
                          worms_valid_name=rec.get("valid_name", ""), worms_valid_AphiaID=rec.get("valid_AphiaID", ""),
                          worms_order=top.get("order", ""), worms_family=fam, worms_genus=top.get("genus", ""),
                          match_type=rec.get("match_type", ""),
-                         family_agree="" if not fam or not t.get("family") else str(fam == t.get("family")).lower()))
+                         family_agree="" if not fam or not t.get("family") else str(fam == t.get("family")).lower(),
+                         worms_note=why))
     return rows, unmatched
 
 

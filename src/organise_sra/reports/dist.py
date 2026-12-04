@@ -11,21 +11,17 @@ from ..classify import ordered_categories
 from ..cli.parser import parse_strict
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import MAX_CELL, write_xlsx
+from ..ncbi.parse import norm_taxid
 from ..paths import add_common, data_dir, name_of, report_dir, summary, today
 
 COLS = ["family", "genus", "species", "id_level_derived", "TaxID", "data_type", "n_samples", "n_runs", "total_Gb",
         "accessions"]
 
 
-def _taxid(x):
-    x = str(x or "")
-    return x[:-2] if x.endswith(".0") else x
-
-
 def dist_rows(table):
     g = {}
     for r in table:
-        g.setdefault((_taxid(r.get("TaxID")), r.get("category_derived", "")), []).append(r)
+        g.setdefault((norm_taxid(r.get("TaxID")), r.get("category_derived", "")), []).append(r)
     out = []
     for (tid, cat), rs in g.items():
         f = rs[0]
