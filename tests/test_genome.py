@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 from conftest import TAXON, fake_eutils
 
-from organise_sra import genome
-from organise_sra.tsv import read_tsv, write_tsv
+from organise_sra.io.tsv import read_tsv, write_tsv
+from organise_sra.reports import genome
 
 
 def run(**kw):
@@ -56,10 +56,11 @@ def test_genome_from_existing_table(project):
             run(Run="R3", TaxID="22", ScientificName="Worma two", bases="5e9", spots="3e7", BioSample="S3"),
             run(Run="R4", TaxID="22", ScientificName="Worma two", LibraryStrategy="AMPLICON", bases="1e6")]
     write_tsv(d / "table.tsv", list(rows[0]) + ["experiment_title", "family"], rows)
-    (d / "manifest.json").write_text(json.dumps({"mode": "taxon", "taxid": "6340"}))
+    (d / "state").mkdir(exist_ok=True)
+    (d / "state" / "manifest.json").write_text(json.dumps({"mode": "taxon", "taxid": "6340"}))
     eu, t = fake_eutils([("esearch", json.dumps({"esearchresult": {"count": "1", "webenv": "W", "querykey": "1",
                                                                    "idlist": ["1"]}})), ("esummary", ASM)])
-    assert genome.main([TAXON], eutils=eu) == 0
+    assert genome.main(["--name", TAXON], eutils=eu) == 0
     assert "txid6340%5BOrganism%3Aexp%5D" in t.urls[0]                          # 类群模式: 一次子树检索
     _, sp = read_tsv(d / "genome" / "genome_species.tsv")
     s = {r["ScientificName"]: r for r in sp}
@@ -79,6 +80,30 @@ def test_genome_sizes_file_overrides(project, tmp_path):
     write_tsv(d / "table.tsv", list(rows[0]), rows)
     sz = tmp_path / "sizes.tsv"
     sz.write_text("species\tMb\nWorma two\t500\n")
-    assert genome.main([TAXON, "--genome-sizes", str(sz), "--no-assembly"]) == 0
+    assert genome.main(["--name", TAXON, "--genome-sizes", str(sz), "--no-assembly"]) == 0
     r = read_tsv(d / "genome" / "genome_species.tsv")[1][0]
     assert r["genome_size_Mb"] == "500.0" and r["WGS_x"] == "80.0" and r["tier"] == "C"
+
+
+def test_genome_no_argv(project, monkeypatch):
+    """genome 调 01-04 步骤时不经过 argparse (parse_args 被禁用仍能跑通)."""
+    import argparse
+
+    from organise_sra.cli.parser import parse_strict
+    a = parse_strict(["--name", TAXON, "--taxid", "6340", "--refresh", "--no-assembly"], genome.add_arguments, "genome")
+
+    def boom(self, *args, **kw):
+        raise AssertionError("argparse used")
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", boom)
+    calls = []
+    from organise_sra.steps import annotate, runinfo, table, taxonomy
+    for mod in (runinfo, annotate, taxonomy, table):
+        monkeypatch.setattr(mod, "run", lambda sub, eutils=None, _m=mod.__name__: calls.append((_m, sub)) or 0)
+    d = project
+    d.mkdir(parents=True)
+    rows = [run(Run="R1", TaxID="22", ScientificName="Worma two", bases="40e9", spots="3e8", BioSample="S")]
+    write_tsv(d / "table.tsv", list(rows[0]), rows)
+    (d / "state").mkdir(exist_ok=True)
+    assert genome.run(a) == 0
+    assert [c[0].rsplit(".", 1)[1] for c in calls] == ["runinfo", "annotate", "taxonomy", "table"]
+    assert calls[0][1].taxid == "6340" and calls[0][1].name == TAXON

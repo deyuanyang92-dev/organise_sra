@@ -1,10 +1,13 @@
+import pytest
 from conftest import FIX, fake_eutils
 from test_runinfo import esearch_json
 
-from organise_sra import intable, lineage
-from organise_sra.runinfo import read_runs
-from organise_sra.tsv import read_tsv
-from organise_sra.xlsx import write_xlsx
+from organise_sra.exceptions import UsageError
+from organise_sra.io import intable
+from organise_sra.io.intable import Ids, read_ids
+from organise_sra.io.tsv import read_tsv
+from organise_sra.io.xlsx import write_xlsx
+from organise_sra.reports import lineage
 
 TAXXML = (FIX / "taxonomy.xml").read_text(encoding="utf-8")
 RUNINFO = (FIX / "runinfo.csv").read_text(encoding="utf-8-sig").replace("46593.0", "46594") \
@@ -29,14 +32,14 @@ def test_headerless_list_and_xlsx(tmp_path):
     runs, bad, header, rows, j = intable.runs_from_table(f)
     assert runs == ["SRR1", "ERR2"] and header == ["Run"] and len(rows) == 3
     x = write_xlsx(tmp_path / "s.xlsx", {"S": (["Sample", "Run"], [["a", "SRR5"], ["b", "DRR6"], ["c", "foo"]])})
-    assert intable.runs_from_table(x, "Run")[:2] == (["SRR5", "DRR6"], ["FOO"])
-    assert read_runs(x) == (["SRR5", "DRR6"], ["FOO"])                         # --runs 给 xlsx 自动识别列
+    assert intable.runs_from_table(x, "Run")[:2] == (["SRR5", "DRR6"], ["foo"])
+    assert read_ids(x) == Ids(["SRR5", "DRR6"], [], ["foo"])                         # --runs 给 xlsx 自动识别列
 
 
 def test_read_runs_plain_list_unchanged(tmp_path):
     f = tmp_path / "l.txt"
     f.write_text("SRR1, srr2\tSRR3\nbad\n")
-    assert read_runs(f) == (["SRR1", "SRR2", "SRR3"], ["BAD"])
+    assert read_ids(f) == Ids(["SRR1", "SRR2", "SRR3"], [], ["bad"])
 
 
 def test_lineage_appends_columns(tmp_path, monkeypatch):
@@ -58,7 +61,5 @@ def test_lineage_appends_columns(tmp_path, monkeypatch):
 def test_lineage_no_runs(tmp_path, capsys):
     f = tmp_path / "x.csv"
     f.write_text("a,b\n1,2\n")
-    try:
+    with pytest.raises(UsageError, match="没有 SRR"):
         lineage.main([str(f)])
-    except SystemExit as e:
-        assert "没有 SRR" in str(e)

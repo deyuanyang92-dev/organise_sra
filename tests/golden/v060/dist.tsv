@@ -1,0 +1,3 @@
+family	genus	species	id_level_derived	TaxID	data_type	n_samples	n_runs	total_Gb	accessions
+Polynoidae	Alentiana		genus	46593	shallow_WGS	1	2	3.0	SRR1;SRR2
+Polynoidae	Alentiana	Alentiana sp. T76756-1	species	46593	RNA-Seq	1	1	5.0	SRR3

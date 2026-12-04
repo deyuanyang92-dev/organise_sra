@@ -1,0 +1,240 @@
+==============================================================================
+organise-sra 0.6.0   started 2026-12-04 19:17:02
+command : organise-sra all _test_sra --runinfo /mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv
+cwd     : /tmp/tmpdp4ijwvj
+outdir  : /tmp/tmpdp4ijwvj/_test_sra_sra
+python  : 3.13.11 on Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39
+==============================================================================
+
+### step: runinfo   2026-12-04 19:17:02
+args    : _test_sra --runinfo /mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv
+parameters (final values, defaults included):
+    api_key        = None
+    column         = None
+    email          = None
+    full           = False
+    full_days      = 30
+    max_experiments = 200000
+    ncbi_proxy     = None
+    outdir         = None
+    query          = None
+    report_dir     = None
+    runinfo        = '/mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv'
+    runs           = None
+    sheet          = None
+    taxid          = None
+    taxon          = '_test_sra'
+    | [01_runinfo] runinfo: /mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv
+    |    2 experiment / 3 run; BioProject 为空 0
+    |    全量; 0.0 s
+    |    -> _test_sra_sra/runinfo.tsv
+files created or changed by this step:
+    manifest.json  (19 lines, 328 B, md5 6af9853b82a04b2c6f236206d0db22af)
+    runinfo.tsv  (4 lines, 632 B, md5 10d72a77d255604d4f955197512d6460)
+    runs_changed.txt  (0 lines, 0 B, md5 d41d8cd98f00b204e9800998ecf8427e)
+    runs_new.txt  (3 lines, 15 B, md5 d85080364aa72d20432a86c157bfb3e9)
+    runs_not_found.txt  (0 lines, 0 B, md5 d41d8cd98f00b204e9800998ecf8427e)
+network requests in this step: 0
+step runinfo elapsed 0.0 s
+
+### step: annotate   2026-12-04 19:17:02
+args    : _test_sra --runinfo /mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv
+files in output dir before this step:
+    manifest.json  (328 B)
+    runinfo.tsv  (632 B)
+    runs_changed.txt  (0 B)
+    runs_new.txt  (15 B)
+    runs_not_found.txt  (0 B)
+parameters (final values, defaults included):
+    api_key        = None
+    email          = None
+    full           = False
+    kingfisher     = None
+    ncbi_proxy     = None
+    outdir         = None
+    report_dir     = None
+    taxon          = '_test_sra'
+[2026-12-04 19:17:02] NCBI efetch.fcgi db=sra id=SRR1,SRR2,SRR3 retmode=xml -> 23021 B
+    | [02_annotate] 3/3 run 取到注释, 20 列 (含样本属性)
+    |    -> _test_sra_sra/annotate.tsv
+files created or changed by this step:
+    annotate.tsv  (4 lines, 1944 B, md5 fd84746a0d9160c54119745738b29b3c)
+    annotate_missing.txt  (0 lines, 0 B, md5 d41d8cd98f00b204e9800998ecf8427e)
+network requests in this step: 1
+step annotate elapsed 0.0 s
+
+### step: taxonomy   2026-12-04 19:17:02
+args    : _test_sra --runinfo /mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv
+files in output dir before this step:
+    annotate.tsv  (1944 B)
+    annotate_missing.txt  (0 B)
+    manifest.json  (328 B)
+    runinfo.tsv  (632 B)
+    runs_changed.txt  (0 B)
+    runs_new.txt  (15 B)
+    runs_not_found.txt  (0 B)
+parameters (final values, defaults included):
+    api_key        = None
+    email          = None
+    ncbi_proxy     = None
+    no_cache       = False
+    outdir         = None
+    report_dir     = None
+    taxon          = '_test_sra'
+[2026-12-04 19:17:02] NCBI efetch.fcgi db=taxonomy id=46593 retmode=xml -> 6592 B
+    | [03_taxonomy] 1/1 个 TaxID 取到阶元; 科 1 个, 种级 1 个; 缓存命中 0, 联网 1
+    |    -> _test_sra_sra/taxonomy.tsv
+files created or changed by this step:
+    taxonomy.tsv  (2 lines, 150 B, md5 63f2da7c3e72aa71527e4cfd097aacbc)
+    taxonomy_missing.txt  (0 lines, 0 B, md5 d41d8cd98f00b204e9800998ecf8427e)
+network requests in this step: 1
+step taxonomy elapsed 0.0 s
+
+### step: table   2026-12-04 19:17:02
+args    : _test_sra --runinfo /mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv
+files in output dir before this step:
+    annotate.tsv  (1944 B)
+    annotate_missing.txt  (0 B)
+    manifest.json  (328 B)
+    runinfo.tsv  (632 B)
+    runs_changed.txt  (0 B)
+    runs_new.txt  (15 B)
+    runs_not_found.txt  (0 B)
+    taxonomy.tsv  (150 B)
+    taxonomy_missing.txt  (0 B)
+parameters (final values, defaults included):
+    api_key        = None
+    email          = None
+    full           = False
+    mt_min_gb      = None
+    ncbi_proxy     = None
+    outdir         = None
+    report_dir     = None
+    rules          = None
+    taxon          = '_test_sra'
+    | [04_table] 3 run / 2 样本×类型 / 1 个 TaxID
+    |    run 数: shallow_WGS 2, RNA-Seq 1
+    |    QC 0 条
+    |    -> _test_sra_sra/_test_sra_SRA_2026-01-01.xlsx
+files created or changed by this step:
+    _test_sra_SRA_2026-01-01.xlsx  (16361 B, md5 3d1be5d686ae0c33be47834ef3c8a139)
+    samples.tsv  (3 lines, 1015 B, md5 2e28cb9c8afe8e04d5e84830c73411a9)
+    species_summary.tsv  (2 lines, 256 B, md5 80d876a31563d729acfb6178beaa0606)
+    table.stamp.json  (1 lines, 129 B, md5 2c182e27c8d779099251acf2a4a381de)
+    table.tsv  (4 lines, 3333 B, md5 7daed3bdcd5d2f99038b913b98b1fa09)
+network requests in this step: 0
+step table elapsed 0.0 s
+
+### step: select   2026-12-04 19:17:02
+args    : _test_sra --runinfo /mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv
+files in output dir before this step:
+    _test_sra_SRA_2026-01-01.xlsx  (16361 B)
+    annotate.tsv  (1944 B)
+    annotate_missing.txt  (0 B)
+    manifest.json  (328 B)
+    runinfo.tsv  (632 B)
+    runs_changed.txt  (0 B)
+    runs_new.txt  (15 B)
+    runs_not_found.txt  (0 B)
+    samples.tsv  (1015 B)
+    species_summary.tsv  (256 B)
+    table.stamp.json  (129 B)
+    table.tsv  (3333 B)
+    taxonomy.tsv  (150 B)
+    taxonomy_missing.txt  (0 B)
+parameters (final values, defaults included):
+    api_key        = None
+    email          = None
+    layout         = 'PAIRED'
+    ncbi_proxy     = None
+    outdir         = None
+    per            = 'sample'
+    platform       = None
+    report_dir     = None
+    tag            = 'default'
+    taxon          = '_test_sra'
+    top            = 3
+    type           = 'shallow_WGS,deep_WGS,RNA-Seq'
+    | [05_select] shallow_WGS,deep_WGS,RNA-Seq | PAIRED | 每组前 3 个样本
+    |    2 个样本, 3 run, 约 8.0 Gb
+    |    -> _test_sra_sra/run_list_default.txt
+    |    下载: organise-sra download _test_sra
+files created or changed by this step:
+    run_list_default.txt  (3 lines, 15 B, md5 c55bb7ae65efe07bd5b6361fe526eb1e)
+    selected_default.tsv  (3 lines, 1015 B, md5 962f42ea3717e46d5c322441720da902)
+network requests in this step: 0
+step select elapsed 0.0 s
+
+### step: brief   2026-12-04 19:17:02
+args    : _test_sra --runinfo /mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv
+files in output dir before this step:
+    _test_sra_SRA_2026-01-01.xlsx  (16361 B)
+    annotate.tsv  (1944 B)
+    annotate_missing.txt  (0 B)
+    manifest.json  (328 B)
+    run_list_default.txt  (15 B)
+    runinfo.tsv  (632 B)
+    runs_changed.txt  (0 B)
+    runs_new.txt  (15 B)
+    runs_not_found.txt  (0 B)
+    samples.tsv  (1015 B)
+    selected_default.tsv  (1015 B)
+    species_summary.tsv  (256 B)
+    table.stamp.json  (129 B)
+    table.tsv  (3333 B)
+    taxonomy.tsv  (150 B)
+    taxonomy_missing.txt  (0 B)
+parameters (final values, defaults included):
+    add            = None
+    api_key        = None
+    email          = None
+    ncbi_proxy     = None
+    outdir         = None
+    report_dir     = None
+    taxon          = '_test_sra'
+    type           = None
+    | [brief] 3 run, 1 个种
+    |    -> _test_sra_sra/_test_sra_brief_2026-01-01.xlsx
+files created or changed by this step:
+    _test_sra_brief_2026-01-01.xlsx  (2699 B, md5 a7bc518486bc96371b7160422335cfdf)
+    brief.tsv  (4 lines, 176 B, md5 696c1a7168e2bb766bd5cadcafbff3ce)
+network requests in this step: 0
+step brief elapsed 0.0 s
+
+### step: dist   2026-12-04 19:17:02
+args    : _test_sra --runinfo /mnt/p/github-all/organise_sra/tests/fixtures/golden/runinfo.csv
+files in output dir before this step:
+    _test_sra_SRA_2026-01-01.xlsx  (16361 B)
+    _test_sra_brief_2026-01-01.xlsx  (2699 B)
+    annotate.tsv  (1944 B)
+    annotate_missing.txt  (0 B)
+    brief.tsv  (176 B)
+    manifest.json  (328 B)
+    run_list_default.txt  (15 B)
+    runinfo.tsv  (632 B)
+    runs_changed.txt  (0 B)
+    runs_new.txt  (15 B)
+    runs_not_found.txt  (0 B)
+    samples.tsv  (1015 B)
+    selected_default.tsv  (1015 B)
+    species_summary.tsv  (256 B)
+    table.stamp.json  (129 B)
+    table.tsv  (3333 B)
+    taxonomy.tsv  (150 B)
+    taxonomy_missing.txt  (0 B)
+parameters (final values, defaults included):
+    api_key        = None
+    email          = None
+    ncbi_proxy     = None
+    outdir         = None
+    report_dir     = None
+    taxon          = '_test_sra'
+    | [dist] 2 行 (TaxID × 数据类型), 1 个 TaxID
+    |    -> _test_sra_sra/_test_sra_dist_2026-01-01.xlsx
+files created or changed by this step:
+    _test_sra_dist_2026-01-01.xlsx  (3704 B, md5 334829e93f64c1c75c246c2c387a1ad6)
+    dist.tsv  (3 lines, 234 B, md5 13f37c289a830562f1daaf5e56e2958a)
+network requests in this step: 0
+step dist elapsed 0.0 s
+------------------------------------------------------------------------------
+[2026-12-04 19:17:02] finished  exit code 0  total elapsed 0.1 s
