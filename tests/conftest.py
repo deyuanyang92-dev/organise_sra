@@ -54,6 +54,7 @@ def _isolated_cache(tmp_path, monkeypatch):
     """测试不读写用户的 ~/.cache/organise_sra, 不做真实 ascp 试下载."""
     monkeypatch.setenv("ORGANISE_SRA_CACHE", str(tmp_path / "_cache"))
     monkeypatch.delenv("ORGANISE_SRA_TAXDUMP", raising=False)      # 测试不读用户的 taxdump
+    monkeypatch.setenv("ORGANISE_SRA_CONFIG", str(tmp_path / "_no_config.json"))   # 测试不读用户的 ~/.config/organise_sra
     monkeypatch.delenv("TAXONKIT_DB", raising=False)
     monkeypatch.setattr(_tools, "probe_ascp", lambda *a, **k: False)
     import organise_sra.fetch.backends as _bk

@@ -27,7 +27,8 @@ ASCP_KEYS = ("~/.aspera/sdk/aspera_bypass_rsa.pem", "~/.aspera/connect/etc/asper
 NEEDS = {"ena-ascp": [["ascp"]], "ena-ftp": [["curl"], ["aria2c"]],
          "aws-http": [["aria2c", "fasterq-dump"], ["curl", "fasterq-dump"]],
          "prefetch": [["prefetch", "fasterq-dump"]], "aws-cp": [["aws", "fasterq-dump"]]}
-AUTO_ORDER = ["ena-ascp", "aws-http", "prefetch", "ena-ftp"]     # 默认尝试顺序 (ascp 能用时最先)
+# 默认尝试顺序 (2026-12-05 用户定: ena-ascp 移到最后, 避免国内 UDP 33001 超时拖慢整个 run)
+AUTO_ORDER = ["aws-http", "prefetch", "ena-ftp", "ena-ascp"]
 
 
 def conda_bases():
