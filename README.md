@@ -73,7 +73,7 @@ organise-sra select Annelida_sra --type shallow-wgs --sample-runs best --require
 ```bash
 organise-sra select Annelida_sra --type hifi --top 3 --export-runs hifi.txt     # 写文件
 organise-sra select Annelida_sra --type hifi --top 3 --export-runs - > hifi.txt # 只有 run 号进 stdout, 日志全在 stderr
-organise-sra select Annelida_sra --type hifi --top 3 --export-runs - | xargs -n1 kingfisher get -m ena-ascp -r
+organise-sra select Annelida_sra --type hifi --top 3 --export-runs - | xargs kingfisher get -m ena-ascp ena-ftp -r
 prefetch --option-file hifi.txt            # 或 iseq -i hifi.txt
 organise-sra select Annelida_sra --type hifi --top 3 --export-runs - | organise-sra download -   # 接本工具的下载
 ```
