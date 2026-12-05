@@ -65,8 +65,9 @@ def test_inventory_matches_v060(tmp_path, monkeypatch):
     dist = "_test_sra_dist_2026-01-01.xlsx"
     assert [d for d in diffs if not d.startswith((sra, dist, "dist.tsv", "table.tsv", "selected_default.tsv"))] == []
     # select (taxa 口径): category_derived 改用 dist 细分类, 夹具里 RNA-Seq 全是 bulk_RNA; 其余与基线逐字节一致
-    assert (out / "lists" / "selected_default.tsv").read_text().replace("bulk_RNA", "RNA-Seq") == \
-        (compare.BASE / "selected_default.tsv").read_text()
+    # 新增的 4 个说明列 (species_key 等, selection.EXTRA_COLS) 在末尾, 比较前删去
+    mine_sel = "".join("\t".join(ln.split("\t")[:-4]) + "\n" for ln in (out / "lists" / "selected_default.tsv").read_text().splitlines())
+    assert mine_sel.replace("bulk_RNA", "RNA-Seq") == (compare.BASE / "selected_default.tsv").read_text()
     # 0.7.2: low_data_WGS 删除, category_rule_derived 的措辞变 ("in [0.5,10)" -> "< 10"); 其余列与基线一致
     from organise_sra.io.tsv import read_tsv
     skip = set(DROP) | {"category_rule_derived"}

@@ -122,11 +122,11 @@ def put(project, rows):
 def test_step_outputs_and_summary(project, capsys):
     put(project, [r("SRR1", 2, sample="A"), r("SRR2", 1, sample="A"), r("SRR3", 1, cat="Hi-C")])
     assert load_step("05_select").main(["--name", TAXON, "--type", "WGS", "--min-gb", "1", "--order", "random",
-                                        "--seed", "9"]) == 0
+                                        "--seed", "9", "--tag", "default"]) == 0
     assert (project / "lists" / "run_list_default.txt").read_text().split() == ["SRR1", "SRR2"]
     assert (project / "lists" / "selected_default.tsv").exists()
     out = capsys.readouterr().out
-    assert "seed 9" in out and "shallow_WGS,deep_WGS" in out and "group-by species-project" in out
+    assert "seed 9" in out and "shallow_WGS,deep_WGS" in out and "项目策略 strict" in out
 
 
 def test_step_random_prints_seed(project, capsys):

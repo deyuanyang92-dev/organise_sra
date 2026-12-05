@@ -143,14 +143,16 @@ def compiled(d):
 def resolve_presets(spec, d):
     """--type 的逗号分隔值 -> [(名, {列: [值]})]. 先查预设, 再查 category_derived 名, 再查 SRA 策略词; 否则 UsageError."""
     from .classify import CATEGORY_ORDER
-    presets = {k.lower(): (k, v) for k, v in d["presets"].items()}
-    cats = {c.lower(): c for c in CATEGORY_ORDER}
-    strat = {s.lower(): s for s in d["vocab"]["library_strategy"]}
+    def nm(s):          # 不分大小写, '-' 与 '_' 等价
+        return s.lower().replace("-", "_")
+    presets = {nm(k): (k, v) for k, v in d["presets"].items()}
+    cats = {nm(c): c for c in CATEGORY_ORDER}
+    strat = {nm(s): s for s in d["vocab"]["library_strategy"]}
     out = []
     for tok in (x.strip() for x in spec.split(",")):
         if not tok:
             continue
-        t = tok.lower()
+        t = nm(tok)
         if t in presets:
             name, p = presets[t]
             out.append((name, {c: v for c, v in p.items() if c != "desc"}))

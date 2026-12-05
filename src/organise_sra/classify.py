@@ -433,22 +433,31 @@ def dist_type(r):
 
 
 
-TYPE_ALIASES = {"RNA": ["bulk_RNA", "scRNA", "spatial_RNA", "long_RNA"], "WGS": ["shallow_WGS", "deep_WGS"]}
+TYPE_ALIASES = {"RNA": ["bulk_RNA", "scRNA", "spatial_RNA", "long_RNA"], "WGS": ["shallow_WGS", "deep_WGS"],
+                "long-read": list(LONG_GENOMIC), "short-RNA": ["bulk_RNA", "scRNA", "spatial_RNA"], "sc-RNA": ["scRNA"]}
 ORDERS = ("largest", "smallest", "random", "newest", "first")
 GROUP_BYS = ("species-project", "species", "project")
+
+
+def norm_type(t):
+    """类型名归一: 不分大小写, '-' 与 '_' 等价 (HiFi = hifi; shallow_WGS = shallow-wgs)."""
+    return t.strip().lower().replace("-", "_")
 
 
 def expand_types(spec):
     """'RNA,deep_WGS' -> (['bulk_RNA','scRNA','spatial_RNA','long_RNA','deep_WGS']); 别名展开, 未知类型 (含旧 RNA-Seq) 抛 ValueError."""
     known = [t for t in DIST_ORDER]
+    by_norm, alias_norm = {}, {norm_type(k): v for k, v in TYPE_ALIASES.items()}
+    for t in known:
+        by_norm.setdefault(norm_type(t), []).append(t)
     out = []
     for t in (x.strip() for x in spec.split(",")):
         if not t:
             continue
-        if t in TYPE_ALIASES:
-            out += TYPE_ALIASES[t]
-        elif t in known:
-            out.append(t)
+        if norm_type(t) in alias_norm:
+            out += alias_norm[norm_type(t)]
+        elif norm_type(t) in by_norm:
+            out += by_norm[norm_type(t)]
         else:
             al = "; ".join(f"{k}={','.join(v)}" for k, v in TYPE_ALIASES.items())
             raise ValueError(f"未知数据类型 {t!r}. 可用类型: {', '.join(known)}. 别名: {al}")
