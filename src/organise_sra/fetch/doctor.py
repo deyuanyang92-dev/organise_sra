@@ -6,7 +6,7 @@
 下载命令也可用 download --check-env 做同样的检查. 结果缓存在 <缓存目录>/env_probe.json (6 小时).
 """
 from ..cli.parser import parse_strict
-from ..ncbi.eutils import load_identity
+from ..ncbi.eutils import identity_sources, mask_key
 from . import backends, config, envprobe
 
 DOWNLOAD_DEFAULTS = {**backends.DEFAULTS, "source": "auto", "downloader": "auto", "backend": "auto",
@@ -33,8 +33,12 @@ def config_lines(all_config=False):
         changed = {k: v for k, v in dl.items() if v != DOWNLOAD_DEFAULTS.get(k)}
         lines += [f"  download.{k} = {v!r}" for k, v in changed.items()] or ["  (download 段全部为默认值)"]
     lines += [f"  tools.{k} = {v}" for k, v in tools.items() if v.strip()]
-    email, key = load_identity()
-    lines.append(f"  NCBI api_key: {'已配置' if key else '未配置'}; email: {'已配置' if email else '未配置'}")
+    ids = identity_sources()
+    (email, esrc), (key, ksrc) = ids["email"], ids["api_key"]
+    lines.append(f"  NCBI email  : {email or '未配置'} [{esrc}]")
+    lines.append(f"  NCBI api_key: {'已配置 ' + mask_key(key) if key else '未配置'} [{ksrc}]")
+    if not email:
+        lines.append("  提示: 未配置邮箱; NCBI 建议提供联系邮箱: organise-sra config set ncbi.email you@example.org")
     return lines
 
 

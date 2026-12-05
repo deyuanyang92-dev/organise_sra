@@ -4,6 +4,8 @@
   organise-sra config show                       # 生效的配置 (每项标 default / config 来源) 与工具解析结果
   organise-sra config init --detect-tools        # 生成配置文件, 并把自动找到的下载工具路径填进去
   organise-sra config set tools.kingfisher /path/to/kingfisher
+  organise-sra config set ncbi.email you@example.org   # NCBI 联系邮箱; ncbi.api_key 同理 (写入文件权限 0600); email / api_key 可省 ncbi. 前缀
+  organise-sra config get ncbi.api_key [--reveal]      # 读一项; api_key 默认脱敏; 未设则退出码 1
   organise-sra config set download.threads 8     # download. 前缀可省; 别名 download_threads output_format ...
   organise-sra config unset tools.kingfisher
   organise-sra config reset --yes               # 删除配置文件, 回到内置默认
@@ -20,9 +22,10 @@ from pathlib import Path
 
 from ..cli.parser import StrictParser, subparser
 from ..exceptions import UsageError
+from ..ncbi.eutils import identity_sources, mask_key
 from . import config
 
-ACTIONS = ["path", "show", "init", "set", "unset", "reset"]
+ACTIONS = ["path", "show", "init", "get", "set", "unset", "reset"]
 # --detect-tools 与 show 里解析 tools 用的程序名 (配置键 -> 可执行文件名)
 PROGRAMS = {"kingfisher": "kingfisher", "iseq": "iseq", "aria2c": "aria2c", "prefetch": "prefetch",
             "fasterq_dump": "fasterq-dump", "ascp": "ascp"}
@@ -32,12 +35,16 @@ def add_arguments(p):
     sub = p.add_subparsers(dest="action", metavar="动作", parser_class=StrictParser)
     sub.required = True
     subparser(sub, "path", "打印配置文件路径")
-    subparser(sub, "show", "显示生效的配置 (含来源) 与工具解析结果; NCBI API key 只显示是否已设")
+    subparser(sub, "show", "显示生效的配置 (含来源) 与工具解析结果; [ncbi] 段显示邮箱、脱敏 API key 及其来源")
     i = subparser(sub, "init", "生成配置文件 (已存在则不覆盖)")
     i.add_argument("--detect-tools", action="store_true", help="把 PATH / conda 环境里找到的下载工具路径写进 tools 段")
     i.add_argument("--force", action="store_true", help="文件已存在时也覆盖")
+    g = subparser(sub, "get", "读一项的生效值 (含环境变量 / 旧 ncbi.json 来源); 未设退出码 1")
+    g.add_argument("key", help="同 set")
+    g.add_argument("--reveal", action="store_true", help="api_key 显示明文 (默认脱敏)")
     s = subparser(sub, "set", "设置一项: set <键> <值>")
-    s.add_argument("key", help="tools.<名> 或 download.<键>; download. 前缀可省, 别名: " + ", ".join(config.ALIASES))
+    s.add_argument("key", help="ncbi.email / ncbi.api_key / tools.<名> / download.<键>; download. 前缀可省, 别名: "
+                   + ", ".join(config.ALIASES))
     s.add_argument("value", help="值; 列表用逗号 / 空格分隔 (backend_args 按 shell 规则拆分)")
     u = subparser(sub, "unset", "删除一项 (回到默认 / 自动查找)")
     u.add_argument("key", help="同 set")
@@ -49,11 +56,14 @@ def split_key(key):
     """'tools.kingfisher' / 'download.threads' / 'threads' / 'download_threads' -> (段, 规范键)."""
     sec, _, name = key.partition(".")
     if not name:
-        sec, name = "download", key
-    if sec not in ("download", "tools"):
-        raise UsageError(f"未知配置段 {sec!r}; 键应写成 tools.<名> 或 download.<键>")
+        sec, name = ("ncbi", key) if key.replace("-", "_") in config.NCBI_KEYS else ("download", key)
+    if sec not in ("download", "tools", "ncbi"):
+        raise UsageError(f"未知配置段 {sec!r}; 键应写成 ncbi.<键>、tools.<名> 或 download.<键>")
     name = name.replace("-", "_")
-    if sec == "download":
+    if sec == "ncbi":
+        if name not in config.NCBI_KEYS:
+            raise UsageError(f"未知 ncbi 键 {name!r}; 可用: {', '.join(config.NCBI_KEYS)}")
+    elif sec == "download":
         name = config.ALIASES.get(name, name)
         if name not in config.DOWNLOAD_KEYS:
             raise UsageError(f"未知 download 键 {name!r}; 可用: {', '.join(config.DOWNLOAD_KEYS)}")
@@ -78,7 +88,7 @@ def convert(name, text):
 
 
 def run(a):
-    return {"path": do_path, "show": do_show, "init": do_init, "set": do_set, "unset": do_unset,
+    return {"path": do_path, "show": do_show, "init": do_init, "get": do_get, "set": do_set, "unset": do_unset,
             "reset": do_reset}[a.action](a)
 
 
@@ -128,16 +138,30 @@ def resolve_tool(key):
     return (p or ""), ("conda" if p else ""), ("ok" if p else "未找到")
 
 
-def ncbi_key_status():
-    if os.environ.get("NCBI_API_KEY"):
-        return "已设 (环境变量 NCBI_API_KEY)"
-    f = Path.home() / ".config" / "organise_sra" / "ncbi.json"
-    try:
-        if f.is_file() and json.loads(f.read_text(encoding="utf-8")).get("api_key"):
-            return f"已设 ({f})"
-    except (ValueError, OSError):
-        pass
-    return "未设"
+def ncbi_lines():
+    """[ncbi] 段的显示行: 邮箱明文, API key 脱敏, 都标来源 (只读生效值; 写入用 config set ncbi.*)."""
+    ids = identity_sources()
+    (email, esrc), (key, ksrc) = ids["email"], ids["api_key"]
+    return [f"  {'email':<15} {email or '-':<40} [{esrc}]",
+            f"  {'api_key':<15} {mask_key(key) if key else '-':<40} [{ksrc}]" + ("  API key: 已设" if key else "  API key: 未设")]
+
+
+def do_get(a):
+    sec, name = split_key(a.key)
+    if sec != "ncbi":
+        data = config.read()
+        if name not in data[sec]:
+            print(f"[config] {sec}.{name} 未设", file=sys.stderr)
+            return 1
+        print(json.dumps(data[sec][name], ensure_ascii=False))
+        return 0
+    val, src = identity_sources()[name]
+    if not val:
+        print(f"[config] ncbi.{name} 未设", file=sys.stderr)
+        return 1
+    print(val if (name == "email" or a.reveal) else mask_key(val))
+    print(f"[来源] {src}", file=sys.stderr)
+    return 0
 
 
 def do_show(a):
@@ -156,7 +180,9 @@ def do_show(a):
     for k in config.TOOL_KEYS:
         path, src, status = resolve_tool(k)
         print(f"  {k:<15} {path or '-':<40} [{src or '-'}] {status}")
-    print(f"[ncbi]  API key: {ncbi_key_status()} (只读; 用 --api-key / NCBI_API_KEY / ncbi.json 设置)")
+    print("[ncbi]  (优先级: 命令行 > 环境变量 NCBI_EMAIL / NCBI_API_KEY > 本文件 ncbi 段 > 旧 ncbi.json)")
+    for line in ncbi_lines():
+        print(line)
     return 0
 
 
@@ -184,15 +210,18 @@ def do_init(a):
 def do_set(a):
     sec, name = split_key(a.key)
     data = config.read()
-    if sec == "tools":
-        val = config.check_tool(name, a.value)
+    if sec == "ncbi":
+        val = config.check_ncbi(name, a.value)
+    elif sec == "tools":
+        val = config.check_tool(shown := name, a.value)
         if not val:
-            raise UsageError(f"tools.{name} 不能设为空; 要清空用 organise-sra config unset tools.{name}")
+            raise UsageError(f"tools.{shown} 不能设为空; 要清空用 organise-sra config unset tools.{shown}")
     else:
         val = convert(name, a.value)
     data[sec][name] = val
     p = config.save(data)
-    print(f"[config] {sec}.{name} = {json.dumps(val, ensure_ascii=False)}  ({p})")
+    echo = mask_key(val) if (sec, name) == ("ncbi", "api_key") else val
+    print(f"[config] {sec}.{name} = {json.dumps(echo, ensure_ascii=False)}  ({p})")
     return 0
 
 

@@ -2,8 +2,9 @@
 
 优先级: 命令行显式参数 > config.json > 代码内置 DEFAULTS. 文件不存在时静默忽略; 存在但语法错误、
 有未知段或未知键、值类型 / 取值不对时抛 UsageError (退出码 2), 不静默忽略.
-格式 (两个段都可省略):
-  {"download": {"source": "auto", "downloader": "aria2", "jobs": 8, "max_rate": "50M", "min_free_gb": 100,
+格式 (三个段都可省略; ncbi 段由 `config set ncbi.email / ncbi.api_key` 写入, 优先级见 ncbi/eutils.py:load_identity):
+  {"ncbi": {"email": "you@example.org", "api_key": "..."},
+   "download": {"source": "auto", "downloader": "aria2", "jobs": 8, "max_rate": "50M", "min_free_gb": 100,
                 "outdir": "/data/sra", "formats": ["fastq.gz"]},
    "tools": {"kingfisher": "/path/to/envs/kingfisher/bin/kingfisher", "iseq": "/path/to/envs/iseq/bin/iseq",
              "aria2c": "", "prefetch": "", "fasterq_dump": "", "ascp": "", "ascp_key": ""}}
@@ -12,6 +13,7 @@ tools 里某项为空或没写: 运行时从 PATH / conda 环境自动找. 写�
 """
 import json
 import os
+import re
 from pathlib import Path
 
 from ..exceptions import UsageError
@@ -32,6 +34,8 @@ DOWNLOAD_KEYS = {
 }
 LIST_KEYS = ("backend_args", "fasterq_args")      # 命令行用 action=append: 命令行给了就整体替换配置里的值
 POSITIVE_KEYS = ("jobs", "threads", "connections")  # 必须 >= 1
+NCBI_KEYS = ("email", "api_key")
+LEGACY_KEYS = NCBI_KEYS                              # 旧用法: ORGANISE_SRA_CONFIG 指向 ncbi.json 时顶层直接写 email / api_key
 TOOL_KEYS = ("kingfisher", "iseq", "aria2c", "prefetch", "fasterq_dump", "ascp", "ascp_key")
 FILE_TOOLS = ("ascp_key",)                         # 这些是文件 (不要求可执行)
 # 命令行名 -> 配置键 (config set / unset 接受的别名; 文件里只认规范键名)
@@ -83,13 +87,36 @@ def check_tool(key, val, p=None):
     return str(f)
 
 
+def check_ncbi(key, val, p=None):
+    """ncbi.<key> 的值 -> 去空白后的字符串; 不合法抛 UsageError."""
+    where = f"{p}: " if p else ""
+    if not isinstance(val, str):
+        raise UsageError(f"{where}ncbi.{key} 应为字符串, 实际 {val!r}")
+    val = val.strip()
+    if not val:
+        raise UsageError(f"{where}ncbi.{key} 不能为空; 要清除用 organise-sra config unset ncbi.{key}")
+    if key == "email" and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", val):
+        raise UsageError(f"{where}ncbi.email={val!r} 不像邮箱地址 (应为 name@domain)")
+    if key == "api_key" and re.search(r"\s", val):
+        raise UsageError(f"{where}ncbi.api_key 不能含空白字符")
+    return val
+
+
 def validate(data, p):
-    """整份配置 (已解析的 JSON) -> {"download": {...}, "tools": {...}}; 不合法抛 UsageError. 不检查 tools 路径是否存在."""
+    """整份配置 (已解析的 JSON) -> {"download": {...}, "tools": {...}, "ncbi": {...}}; 不合法抛 UsageError.
+    不检查 tools 路径是否存在. 顶层的 email / api_key (旧 ncbi.json 写法) 并入 ncbi 段 (ncbi 段里已有的优先)."""
     if not isinstance(data, dict):
         raise UsageError(f"配置文件 {p} 顶层应为对象 {{...}}")
-    unknown = sorted(set(data) - {"download", "tools"})
+    unknown = sorted(set(data) - {"download", "tools", "ncbi", *LEGACY_KEYS})
     if unknown:
-        raise UsageError(f"配置文件 {p} 有未知段 {unknown} (目前支持 \"download\"、\"tools\")")
+        raise UsageError(f"配置文件 {p} 有未知段 {unknown} (目前支持 \"download\"、\"tools\"、\"ncbi\")")
+    ncbi = data.get("ncbi", {})
+    if not isinstance(ncbi, dict):
+        raise UsageError(f"{p}: ncbi 应为对象")
+    bad = sorted(set(ncbi) - set(NCBI_KEYS))
+    if bad:
+        raise UsageError(f"{p}: ncbi 有未知键 {bad}; 可用: {', '.join(NCBI_KEYS)}")
+    ncbi = {k: check_ncbi(k, v, p) for k, v in {**{k: data[k] for k in LEGACY_KEYS if k in data}, **ncbi}.items()}
     sec = data.get("download", {})
     if not isinstance(sec, dict):
         raise UsageError(f"{p}: download 应为对象")
@@ -105,14 +132,14 @@ def validate(data, p):
     for k, v in tools.items():
         if not isinstance(v, str):
             raise UsageError(f"{p}: tools.{k} 应为字符串路径, 实际 {v!r}")
-    return {"download": {k: _check(k, v, p) for k, v in sec.items()}, "tools": dict(tools)}
+    return {"download": {k: _check(k, v, p) for k, v in sec.items()}, "tools": dict(tools), "ncbi": ncbi}
 
 
 def read():
     """-> 校验过的 {"download": {...}, "tools": {...}}; 文件不存在返回两个空段."""
     p = path()
     if not p.is_file():
-        return {"download": {}, "tools": {}}
+        return {"download": {}, "tools": {}, "ncbi": {}}
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (ValueError, OSError) as e:
@@ -160,9 +187,14 @@ def tool_dirs():
 def save(data):
     """校验后原子写入 (同目录临时文件 + os.replace)."""
     p = path()
-    validate(data, p)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    ok = validate(data, p)
+    out = {k: v for k, v in data.items() if k not in (*LEGACY_KEYS, "ncbi")}
+    if ok["ncbi"]:                                                              # 空 ncbi 段不写; 旧顶层键并入此段
+        out["ncbi"] = ok["ncbi"]
+    tmp.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if out.get("ncbi", {}).get("api_key"):
+        os.chmod(tmp, 0o600)                                                    # 含 API key: 仅本人可读
     os.replace(tmp, p)
     return p

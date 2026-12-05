@@ -31,14 +31,44 @@ class EutilsError(RuntimeError):
     pass
 
 
+def _json_file(f):
+    try:
+        data = json.loads(Path(f).read_text(encoding="utf-8")) if Path(f).is_file() else {}
+    except (ValueError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def identity_sources(email=None, api_key=None, config=None):
+    """-> {"email": (值或 None, 来源), "api_key": (值或 None, 来源)}. 优先级 (两项各自独立判定):
+    命令行参数 > 环境变量 NCBI_EMAIL / NCBI_API_KEY > config.json 的 ncbi 段 (路径 $ORGANISE_SRA_CONFIG 或
+    ~/.config/organise_sra/config.json; 该文件顶层的 email / api_key 是旧写法, 同样认) > 旧 ncbi.json
+    (config 参数, 默认固定 ~/.config/organise_sra/ncbi.json, 仅作兼容兜底). $ORGANISE_SRA_CONFIG 只指 config.json."""
+    from ..fetch import config as cfgmod  # 延迟导入: fetch 包不依赖本模块
+    cj = cfgmod.path()
+    new = _json_file(cj)
+    sect = new.get("ncbi") if isinstance(new.get("ncbi"), dict) else {}
+    legacy_file = Path(config) if config else Path.home() / ".config" / "organise_sra" / "ncbi.json"
+    old = _json_file(legacy_file)
+    out = {}
+    for k, arg, env in (("email", email, "NCBI_EMAIL"), ("api_key", api_key, "NCBI_API_KEY")):
+        cands = [(arg, "命令行参数"), (os.environ.get(env), f"环境变量 {env}"), (sect.get(k), f"{cj} [ncbi]"),
+                 (new.get(k), f"{cj} (旧写法, 顶层键)"), (old.get(k), f"{legacy_file} (旧 ncbi.json)")]
+        out[k] = next(((v, s) for v, s in cands if v and isinstance(v, str)), (None, "未设"))
+    return out
+
+
 def load_identity(email=None, api_key=None, config=None):
-    """-> (email, api_key). 优先级: 参数 > 环境变量 NCBI_EMAIL/NCBI_API_KEY > 配置文件
-    (config, 默认 $ORGANISE_SRA_CONFIG 或 ~/.config/organise_sra/ncbi.json)."""
-    f = Path(config or os.environ.get("ORGANISE_SRA_CONFIG") or Path.home() / ".config" / "organise_sra" / "ncbi.json")
-    cfg = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
-    email = email or os.environ.get("NCBI_EMAIL") or cfg.get("email") or None
-    key = api_key or os.environ.get("NCBI_API_KEY") or cfg.get("api_key") or None
-    return email, key
+    """-> (email, api_key); 优先级见 identity_sources."""
+    s = identity_sources(email, api_key, config)
+    return s["email"][0], s["api_key"][0]
+
+
+def mask_key(key):
+    """API key 脱敏: 长 key 留前后各 4 位, 短的全遮."""
+    if not key:
+        return ""
+    return f"{key[:4]}****{key[-4:]}" if len(key) >= 20 else "****"
 
 
 DIRECT_MAX = 1200      # 直连时请求 (URL 或 POST 体) 超过此字节数改走代理: 2026-10-28 实测本机直连 NCBI,

@@ -140,7 +140,7 @@ def test_every_config_option_has_help():
     top = build_parser()
     sub = next(a for a in top._actions if isinstance(a, argparse._SubParsersAction)).choices["config"]
     acts = next(a for a in sub._actions if isinstance(a, argparse._SubParsersAction))
-    assert set(acts.choices) == {"path", "show", "init", "set", "unset", "reset"}
+    assert set(acts.choices) == {"path", "show", "init", "get", "set", "unset", "reset"}
     for p in acts.choices.values():
         assert all(a.help for a in p._actions)
 
