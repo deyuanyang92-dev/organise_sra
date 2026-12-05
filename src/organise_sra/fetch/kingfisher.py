@@ -145,7 +145,10 @@ def version(exe, env, args=("--version",)):
 def check(kf, probe=True, refresh=False):
     """-> dict: kingfisher, env, programs{名: 路径}, ascp_key, ascp_reachable, methods_ok[]."""
     env = child_env(kf) if kf else dict(os.environ)
-    progs = {p: shutil.which(p, path=env["PATH"]) for p in
+    from .backends import (
+        find_tool,  # 延迟导入; 与 doctor / envprobe 同一套查找 (config > PATH > kingfisher 所在环境 > 其余环境)
+    )
+    progs = {p: find_tool(p, kf) or shutil.which(p, path=env["PATH"]) for p in
              ("fasterq-dump", "prefetch", "aria2c", "curl", "pigz", "aws", "ascp")}
     key = ascp_key()
     reach = probe_ascp(progs["ascp"], key, refresh=refresh) if probe and progs["ascp"] and key else None

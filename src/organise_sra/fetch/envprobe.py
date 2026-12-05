@@ -203,7 +203,10 @@ def tool_lines(info):
         if v["ready"]:
             out.append(f"  ✓ {n:<13} {v['path']}  {v.get('version') or ''}".rstrip())
         else:
-            out.append(f"  ✗ {n:<13} 未找到" + (f"  ({v['hint']})" if v["hint"] else ""))
+            if v.get("path"):          # 找到了但 --version 超时 / 无法执行: 不能说"未找到" (会让人以为查找路径不一致)
+                out.append(f"  ✗ {n:<13} 已找到但无法运行 (--version 失败或超时 {PROBE_TIMEOUT}s)  {v['path']}")
+            else:
+                out.append(f"  ✗ {n:<13} 未找到" + (f"  ({v['hint']})" if v["hint"] else ""))
     return out
 
 
