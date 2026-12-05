@@ -66,6 +66,8 @@ def _main(argv):
     if not ns.cmd:
         print(__doc__)
         return 0
+    if ns.cmd == "download" and getattr(ns, "list_types", False):   # 只打印预设: 不需要项目、不建目录、不写日志
+        return command_module("download").run(ns)
     cfg = Config.from_namespace(ns)
     if hasattr(ns, "run_identifiers") or hasattr(ns, "taxon"):      # 输入源参数先查, 出错时不建任何文件
         source.preflight(ns, need=ns.cmd in ("inventory", "runinfo", "fetch", "genome"))
