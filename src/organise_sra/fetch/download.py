@@ -38,7 +38,7 @@ from .. import layout, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
-from ..fetch import backends, config, downloaders, longread
+from ..fetch import backends, config, downloaders, longread, partial
 from ..fetch.kingfisher import auto_methods, check, report
 from ..io.intable import PROJ
 from ..io.tsv import columns, num, write_list, write_tsv
@@ -56,7 +56,7 @@ METHODS = ["aws-http", "prefetch", "aws-cp", "gcp-cp", "ena-ascp", "ena-ftp", "n
 FORMATS = ["sra", "fastq", "fastq.gz", "fasta", "fasta.gz"]
 DEFAULT_MAX_GB = 20
 DEFAULT_CONFIRM_GB = 200
-STATUS_COLS = ["Run", "status", "method", "seconds", "size_Gb", "files", "note"]
+STATUS_COLS = ["Run", "status", "method", "seconds", "size_Gb", "files", "note", "partial_mode", "partial_target"]
 BAD_STATUS = ("failed", "missing", "incomplete", "skipped", "interrupted")
 LOCK = threading.Lock()          # 进度输出、下载历史、统计
 
@@ -123,13 +123,32 @@ def gb(files):
 def download_one(run, a, kf, env, fq, history):
     done = fq / ".done" / f"{run}.json"
     log = fq / "logs" / f"{run}.log"
-    row = {"Run": run, "status": "", "method": "", "seconds": "", "size_Gb": "", "files": "", "note": ""}
+    row = {"Run": run, "status": "", "method": "", "seconds": "", "size_Gb": "", "files": "", "note": "",
+           "partial_mode": "", "partial_target": ""}
+    spec = a.partial
     if done.exists() and not a.force:
         files = run_files(fq, run, a.formats)
-        if files:
-            row.update(status="done", files=";".join(p.name for p in files), size_Gb=gb(files), note="已有完成标记")
+        info = read_done(done)
+        act, why = partial.decide(info, spec)
+        if act == "redo" and not a.check_only:                  # partial <-> 完整 切换: 不得沿用旧文件
+            for p in files:
+                p.unlink()
+            done.unlink()
+            history(run, "partial_redo", "", 0, why)
+            files = []
+        elif files:
+            row.update(status="done", files=";".join(p.name for p in files), size_Gb=gb(files),
+                       note=why or "已有完成标记" + (f" (部分下载 {info.get('partial_mode')})" if info.get("partial") else ""))
+            if info.get("partial"):
+                row.update(partial_mode=info.get("partial_mode", ""), partial_target=_target_text(info))
             return row
     files = run_files(fq, run, a.formats)
+    if spec and not a.check_only:
+        if files and not a.force and not done.exists():
+            row.update(status="done", files=";".join(p.name for p in files), size_Gb=gb(files),
+                       note="已有文件 (无完成标记), 不覆盖; 要部分下载覆盖请加 --force")
+            return row
+        return partial.download_partial(run, a, fq, history, row, done, write_done, run_files, gb)
     force = a.force
     if a.backend_name != "kingfisher":
         return download_backend(run, a, fq, history, row, files, done)
@@ -255,11 +274,24 @@ def download_backend(run, a, fq, history, row, files, done):
     return row
 
 
-def write_done(path, run, method, files, sec):
+def read_done(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _target_text(info):
+    t = f"head_gb={info['target_head_gb']:g}" if info.get("target_head_gb") else f"max_spots={info.get('target_max_spots')}"
+    return t + (f" chunks={info['target_chunks']}" if info.get("target_chunks") else "")
+
+
+def write_done(path, run, method, files, sec, extra=None):
     """先写同目录临时文件再 os.replace: 中途被杀或并发读不会看到半截 JSON."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps({"run": run, "method": method, "seconds": sec, "date": datetime.date.today().isoformat(),
-                               "files": {p.name: p.stat().st_size for p in files}}, ensure_ascii=False))
+                               "files": {p.name: p.stat().st_size for p in files}, **(extra or {})},
+                              ensure_ascii=False))
     os.replace(tmp, path)
 
 
@@ -335,6 +367,15 @@ def add_arguments(p):
     kfo.add_argument("--no-check", action="store_true", help="不检查软件/网络, 直接用 -m 或默认方法")
     kfo.add_argument("--fasterq-args", action="append", default=None, metavar="ARGS",
                      help="原样追加给 fasterq-dump 的参数 (仅 sra-tools 后端), 可多次给, 写成 --fasterq-args='--mem 4G'")
+    pt = p.add_argument_group("单 run 部分下载 (只取前 N Gb 或前 N 个 spot, 用于快速组装线粒体 / 抽样测试; 不校验官方 MD5)")
+    pt.add_argument("--head-gb", type=float, metavar="GB",
+                    help="每个 run 取的碱基量 (Gb, 1e9 碱基; 双端两端合计), 停在完整 read (对) 处, 实际量略多于目标; 与 --max-spots 互斥")
+    pt.add_argument("--max-spots", type=int, metavar="N", help="每个 run 取的 spot (read / read 对) 数; 与 --head-gb 互斥")
+    pt.add_argument("--partial-mode", choices=partial.MODES, default="auto",
+                    help="ena-stream: ENA fastq.gz 流式截断; sra-chunks: fastq-dump -N/-X 远程取区间; "
+                         "auto: --chunks>1 或 ENA 没有 fastq.gz 时 sra-chunks, 否则 ena-stream [%(default)s]")
+    pt.add_argument("--chunks", type=int, default=1,
+                    help="sra-chunks: >1 时目标量均分到头/中/尾 N 个等距区间 (需总 spots), 避开线粒体 reads 在文件头成簇的偏差 [%(default)s]")
     run = p.add_argument_group("运行")
     run.add_argument("--fastq-dir", help="下载目录 [<outdir>/fastq]")
     run.add_argument("--retries", type=int, default=dft["retries"], help=f"失败后重试次数 [{dft['retries']}]")
@@ -567,6 +608,7 @@ def run(a, eutils=None):
         print_types(rows, bool(getattr(a, "verbose", False)))
         return 0
     check_long_read(a)
+    a.partial = partial.spec_from_args(a)
     cfg = config.load_download()                                     # 配置文件错误在这里报 UsageError (退出码 2)
     for k in config.LIST_KEYS:                                       # 命令行给了就整体替换配置里的值
         if getattr(a, k) is None:
@@ -644,7 +686,10 @@ def run(a, eutils=None):
     kf, env = None, None
 
     a.backend_name, a.tools = "kingfisher", {}
-    if not a.check_only:
+    if a.partial:
+        a.backend_name, a.tools = "partial", backends.discover(a.conda_env or a.kingfisher_bin)
+        print(f"[06_download] 部分下载: {a.partial.label}, 模式 {a.partial.mode} (不校验官方 MD5)")
+    elif not a.check_only:
         kf = backends.kingfisher_path(a)
         a.tools = backends.discover(a.conda_env or a.kingfisher_bin)
         try:
