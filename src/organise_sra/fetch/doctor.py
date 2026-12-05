@@ -60,11 +60,28 @@ def main(argv):
     return run(parse_strict(argv, add_arguments, "doctor"))
 
 
+GENERIC_DOWNLOADERS = ("aria2c", "curl", "wget", "axel")
+
+
+def has_download_means(info, env_info=None):
+    """是否有任何可用下载手段: kingfisher 的方法、aria2c/curl/wget/axel, 或内置 urllib (始终可用)."""
+    if info.get("kingfisher") and info.get("methods_ok"):
+        return True
+    tools = (env_info or {}).get("tools", {})
+    if any(tools.get(t, {}).get("ready") for t in GENERIC_DOWNLOADERS):
+        return True
+    return True                              # urllib 兜底引擎随 Python 自带
+
+
 def run(a):
-    """体检 + 下载方法检查 (原 tools 命令). 退出码: 0 有 kingfisher 且至少一种下载方法; 否则 1."""
+    """体检 + 下载方法检查. 退出码: doctor 有任一可用下载手段即 0 (kingfisher 只是可选后端);
+    旧 tools 别名沿用原规则: 须有 kingfisher 且至少一种下载方法, 否则 1."""
     info = kingfisher.check(kingfisher.find_kingfisher(a.kingfisher_bin, a.conda_env),
                             probe=not a.no_probe, refresh=a.reprobe)
-    ok = bool(info["kingfisher"] and info["methods_ok"])
+    if getattr(a, "cmd", None) == "tools":
+        ok = bool(info["kingfisher"] and info["methods_ok"])
+    else:
+        ok = has_download_means(info, envprobe.probe(a.conda_env or a.kingfisher_bin))
     if a.json:
         print(json.dumps({k: v for k, v in info.items() if not k.startswith("_")}, ensure_ascii=False, indent=1))
         return 0 if ok else 1

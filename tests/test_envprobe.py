@@ -96,13 +96,16 @@ def test_capability_lines(fakes):
 
 
 # --- doctor -------------------------------------------------------------------------------------
-def test_doctor_lists_tools_and_exits_1_without_kingfisher(fakes, capsys):
-    """doctor 吸收 tools: 找不到 kingfisher (fakes 里没有) -> 退出码 1; --json 也一样."""
-    assert doctor.main(["--no-probe"]) == 1
+def test_doctor_exits_0_without_kingfisher_but_tools_alias_exits_1(fakes, capsys):
+    """kingfisher 是可选后端: doctor 有 curl/wget/urllib 即退出 0 (--json 同); 旧 tools 别名仍要求 kingfisher -> 1."""
+    from organise_sra.cli.main import main as cli_main
+    assert doctor.main(["--no-probe"]) == 0
     out = capsys.readouterr().out
     assert all(t in out for t in ("aria2c", "axel", "sracat-rs", "kingfisher")) and "\x1b" not in out
-    assert doctor.main(["--no-probe", "--json"]) == 1
+    assert doctor.main(["--no-probe", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["methods_ok"] is not None
+    assert cli_main(["tools", "--no-probe", "--no-log"]) == 1
+    assert cli_main(["doctor", "--no-probe", "--no-log"]) == 0
 
 
 def test_doctor_config_only_non_default_keys(fakes, tmp_path, monkeypatch, capsys):
