@@ -274,6 +274,22 @@ def ena_sra_files(run, fetch=http_text):
     return sources.row_sra_files(rows[0]) if rows else []
 
 
+def ena_lookup(run, a, kind, fetch=None):
+    """单个 run 的 ENA 文件信息 (kind: "fastq" | "sra"), 先读 a.ena_cache / a.ena_sra_cache (批量查询或下载计划复用而来);
+    缓存里没有才查一次 filereport, 并同时回填 fastq 与 sra 两个缓存, 同一个 run 的后续查询 (换源 / 重试) 不再请求 ENA.
+    网络错误抛 OSError, 不写缓存 (下次还会再试)."""
+    for attr in ("ena_cache", "ena_sra_cache"):
+        if getattr(a, attr, None) is None:
+            setattr(a, attr, {})
+    cache = a.ena_cache if kind == "fastq" else a.ena_sra_cache
+    if run in cache:
+        return cache[run]
+    rows = parse_rows((fetch or http_text)(ENA_API.format(run=run)))
+    a.ena_cache.setdefault(run, row_files(rows[0]) if rows else [])
+    a.ena_sra_cache.setdefault(run, sources.row_sra_files(rows[0]) if rows else [])
+    return cache[run]
+
+
 def ena_batch(runs, fetch=None, chunk=ENA_CHUNK, sra=None, progress=None):
     """一批 run 的 ENA 文件信息, 每 chunk 个 run 一次查询 (放在并发池之前, worker 里不再逐条打 API).
     -> {run: [(url, md5, bytes)]} (fastq); 查询成功但没返回的 run 记为 [] (ENA 没有). 给 sra (dict) 时同时填入
@@ -348,7 +364,9 @@ def kingfisher_cmd(kf, run, a, fq, force, extra=()):
 class Outcome:
     def __init__(self, ok, why="", missing=False, verified=False, method="", hops=None):
         self.ok, self.why, self.missing, self.verified, self.method = ok, why, missing, verified, method
-        self.hops = hops or []              # 回退链上被跳过的源及原因 [(源, 原因)]
+        self.hops = hops or []              # 回退链上被跳过 / 失败的源及原因 [(源, 原因)] (成功时是成功之前的, 失败时不含最后一个)
+        self.attempts = []                  # 失败时: 链上每个源的失败原因 [(源, 原因)] (含最后一个), 写进 download_status.tsv
+        self.failed = set()                 # hops 里「找到了文件但下载 / 校验失败」的源 (其余是「没有这个 run / 缺工具」)
 
 
 def _log_pos(log):
@@ -404,9 +422,8 @@ def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, g
 def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry=False, extra=()):
     """ena-fastq 数据源: 用引擎 name (aria2 / axel / curl / wget) 下载一个 run 的全部 fastq. -> Outcome;
     dry 时 why 里放将执行的命令. 文件信息优先取 a.ena_cache (download 在并发前批量查好的); 缓存里没有才逐条查."""
-    cache = getattr(a, "ena_cache", None) or {}
     try:
-        files = cache[run] if run in cache else ena_files(run, fetch or http_text)
+        files = ena_lookup(run, a, "fastq", fetch)
     except OSError as e:
         return Outcome(False, f"查询 ENA 失败: {e}")
     if not files:
@@ -528,7 +545,7 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
     fetch = fetch or http_text
     src_opt = getattr(a, "source", "auto")
     chain = SOURCE_CHAIN if src_opt == "auto" else [src_opt]
-    hops = []
+    hops, failed = [], set()
     out = Outcome(False, "没有可用数据源", missing=True)
     for src in chain:
         if src == "ena-fastq" and sra_only(a):
@@ -542,9 +559,7 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
             out = run_sra_http(src, name, run, a, tools, fq, log, locate, runner, dry, extra)
         elif src == "ena-sra":
             def locate():
-                files = (getattr(a, "ena_sra_cache", None) or {}).get(run)
-                if files is None:
-                    files = ena_sra_files(run, fetch)
+                files = ena_lookup(run, a, "sra", fetch)
                 return files[0] if files else (None, f"ena-sra: ENA 没有 {run} 的 sra_ftp", 0)
             out = run_sra_http(src, name, run, a, tools, fq, log, locate, runner, dry, extra)
         else:
@@ -553,16 +568,27 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
                                      "(--source sra-tools 或 --conda-env 指定所在环境)", missing=True)
             else:
                 out = run_sratools(run, a, tools, fq, log, runner, dry, extra=[])    # --backend-args 是给 HTTPS 引擎的
-        if not out.missing:
-            if out.ok and not dry and plain_fastq(a):
+        if out.ok:
+            if not dry and plain_fastq(a):
                 gunzip_outputs(run, fq, log)
-            out.hops = hops
-            if not out.ok and out.why:
-                out.why = f"{src}/{name} ({out.why})"
+            out.hops, out.failed = hops, failed
             return out
-        hops.append((src, out.why))
+        if out.missing:
+            hops.append((src, out.why))
+        else:
+            # 找到了文件但下载 / md5 / 大小 / 转换失败: 记下原因, 继续换下一个源 (坏文件已由 fetch_file 删除或留作续传).
+            # 磁盘满、Ctrl-C 换源没有意义, 直接结束; 外层 (download_backend) 仍会按 --retries 整条链重试.
+            hops.append((src, f"{src}/{name} ({out.why})" if out.why else src))
+            failed.add(src)
+            if procs.STOP.is_set() or progress_mod.classify_failure(None, out.why) in ("disk", "interrupted"):
+                break
+    if failed:
+        out = Outcome(False, "; ".join(w for _, w in hops), method=out.method, hops=hops[:-1])
+        out.attempts, out.failed = list(hops), failed
+        return out
     out.hops = hops[:-1]
     out.why = "; ".join(w for _, w in hops)
+    out.attempts = list(hops)
     return out
 
 

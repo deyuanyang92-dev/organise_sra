@@ -191,3 +191,49 @@ def test_find_kingfisher_matches_doctor_lookup(monkeypatch, tmp_path):
     monkeypatch.setenv("KINGFISHER", str(exe))
     assert kingfisher.find_kingfisher() == backends.find_tool("kingfisher")
     assert os.access(kingfisher.find_kingfisher(), os.X_OK)
+
+
+def test_doctor_kingfisher_consistent_with_fake_path_and_srabench(monkeypatch, tmp_path, capsys):
+    """假 PATH (无 kingfisher) + srabench 环境: 真实 locate/probe/doctor/find_kingfisher/check 对 kingfisher 口径一致."""
+    import shutil
+
+    from organise_sra.fetch import backends, config, kingfisher
+    base = tmp_path / "conda"
+    bindir = base / "envs" / "srabench" / "bin"
+    bindir.mkdir(parents=True)
+    for n in ("kingfisher", "prefetch", "fasterq-dump", "aria2c"):
+        exe = bindir / n
+        exe.write_text("#!/bin/sh\necho \"$0 1.2.3\"\n")
+        exe.chmod(0o755)
+    empty = tmp_path / "emptybin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.delenv("KINGFISHER", raising=False)
+    monkeypatch.delenv("CONDA_PREFIX", raising=False)
+    monkeypatch.setattr(config, "tool_path", lambda n: None)
+    monkeypatch.setattr(kingfisher, "conda_bases", lambda: [base])
+    monkeypatch.setattr(backends, "conda_bases", lambda: [base])
+    monkeypatch.setattr(envprobe, "ascp_key", lambda: None)
+    monkeypatch.setattr(shutil, "which", lambda n, path=None, **k: None)
+    monkeypatch.setenv("ORGANISE_SRA_CACHE", str(tmp_path / "cache"))
+    kf = str(bindir / "kingfisher")
+    assert envprobe.locate()["kingfisher"] == kf
+    info = envprobe.probe(refresh=True)
+    assert info["tools"]["kingfisher"]["ready"] and info["tools"]["kingfisher"]["path"] == kf
+    doctor.main([])
+    out = capsys.readouterr().out
+    line = next(x for x in out.splitlines() if " kingfisher " in x)
+    assert line.lstrip().startswith("✓") and kf in line
+    assert kingfisher.find_kingfisher() == kf
+    chk = kingfisher.check(kf, probe=False)
+    for p in ("prefetch", "fasterq-dump", "aria2c"):
+        assert chk["programs"][p] == str(bindir / p) == info["tools"][p]["path"]
+
+
+def test_doctor_found_but_not_runnable_not_reported_as_missing(monkeypatch, capsys, fakes):
+    """路径有但 --version 失败/超时: 显示 '已找到但无法运行' 而不是 '未找到'."""
+    fakes["paths"]["kingfisher"] = "/fake/bin/kingfisher"
+    monkeypatch.setattr(envprobe, "tool_version", lambda exe, timeout=5: (False, ""))
+    doctor.main([])
+    line = next(x for x in capsys.readouterr().out.splitlines() if " kingfisher " in x)
+    assert "已找到但无法运行" in line and "/fake/bin/kingfisher" in line and "未找到" not in line

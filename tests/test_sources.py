@@ -226,7 +226,7 @@ def test_explicit_aws_http_without_fasterq_dump_is_usage_error(chain, tmp_path, 
 def test_corrupt_download_is_redownloaded_not_fallback(chain, monkeypatch):
     chain.ena = ena_tsv()
     monkeypatch.setenv("FAKE_MODE", "corrupt")
-    assert go(None, ["--downloader", "axel"]) == 1                    # 下完 md5 不符: 失败, 不换源
+    assert go(None, ["--downloader", "axel", "--source", "ena-fastq"]) == 1   # 只指定这一个源: md5 不符就失败 (auto 链会换下一个源)
     assert not any(x.startswith(("fasterq-dump", "prefetch")) for x in chain.lines())
     from pathlib import Path
     assert not list((Path.cwd() / "fastq").glob("*.fastq.gz"))        # 坏文件已删

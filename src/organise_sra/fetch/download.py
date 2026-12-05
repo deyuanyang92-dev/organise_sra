@@ -71,7 +71,8 @@ EXAMPLES = """示例:
 失败的 run 不中断整批, 写入 <outdir>/failed_runs.txt. 默认值可写进 ~/.config/organise_sra/config.json (命令行优先)."""
 DEFAULT_MAX_GB = 20
 DEFAULT_CONFIRM_GB = 200
-STATUS_COLS = ["Run", "status", "method", "seconds", "size_Gb", "files", "note", "partial_mode", "partial_target"]
+STATUS_COLS = ["Run", "status", "method", "seconds", "size_Gb", "files", "note", "partial_mode", "partial_target",
+               "source_failures"]                # source_failures: 失败 run 在回退链上每个源的失败原因 "源: 原因 | 源: 原因"
 BAD_STATUS = ("failed", "missing", "incomplete", "skipped", "interrupted", "not_started")
 EXIT_BREAKER = 4                 # --max-consecutive-failures 熔断
 LOCK = threading.Lock()          # 进度输出、下载历史、统计
@@ -152,6 +153,7 @@ def download_one(run, a, kf, env, fq, history):
     if row["status"] != "failed" or a.dry_run or a.check_only or a.partial or procs.STOP.is_set():
         return row
     notes = [f"{a.backend_name}: {row['note']}"]
+    sf = [row["source_failures"]] if row.get("source_failures") else []     # 各后端的逐源失败原因
     for fb in getattr(a, "fallbacks", []):
         b = copy.copy(a)                               # a 在线程池里共享, 每次回退用副本
         b.backend_name = fb
@@ -161,8 +163,12 @@ def download_one(run, a, kf, env, fq, history):
             row["note"] = "; ".join([*notes, f"回退 {fb} 成功", row["note"]]).strip("; ")
             return row
         notes.append(f"{fb}: {row['note']}")
+        if row.get("source_failures"):
+            sf.append(row["source_failures"])
     if len(notes) > 1:
         row["note"] = " | ".join(notes)[:600]
+        if sf:
+            row["source_failures"] = " | ".join(sf)[:1500]
     return row
 
 
@@ -170,7 +176,7 @@ def _download_one(run, a, kf, env, fq, history):
     done = fq / ".done" / f"{run}.json"
     log = fq / "logs" / f"{run}.log"
     row = {"Run": run, "status": "", "method": "", "seconds": "", "size_Gb": "", "files": "", "note": "",
-           "partial_mode": "", "partial_target": ""}
+           "partial_mode": "", "partial_target": "", "source_failures": ""}
     spec = a.partial
     if done.exists() and not a.force:
         files = run_files(fq, run, a.formats)
@@ -285,6 +291,7 @@ def download_backend(run, a, fq, history, row, files, done):
     name, out, sec = a.backend_name, None, 0
     extra = a.backend_args_list
     whys = []                                       # 各次尝试的失败原因 (去重), 终端失败行与 note 都用
+    src_fail = []                                   # 各源的失败原因 [(源, 原因)] (跨重试去重)
     _start(a, run, a.source, name)
     for attempt in range(1, a.retries + 2):
         t0 = time.time()
@@ -301,10 +308,11 @@ def download_backend(run, a, fq, history, row, files, done):
                     nxt = out.hops[k + 1][0] if k + 1 < len(out.hops) else (out.method or "下一个源")
                     history(run, "fallback", name, 0, f"{why}; 改用 {nxt}")
                     if _rep(a):
-                        _rep(a).fallback(run, _src, why, nxt)
+                        _rep(a).fallback(run, _src, why, nxt, failed=_src in out.failed)
                     else:
                         with LOCK:
-                            print(f"[06_download] {run}: {_src} 无资源 -> 回退 {nxt} ({why})")
+                            word = "失败" if _src in out.failed else "无资源"
+                            print(f"[06_download] {run}: {_src} {word} -> 回退 {nxt} ({why})")
         sec = round(time.time() - t0)
         if a.dry_run:
             row.update(status="dry_run", note=out.why)
@@ -329,9 +337,13 @@ def download_backend(run, a, fq, history, row, files, done):
         history(run, "failed", out.method, sec, why)
         if why not in whys:
             whys.append(why)
+        for item in getattr(out, "attempts", []):
+            if item not in src_fail:
+                src_fail.append(item)
         if procs.STOP.is_set():
             break
-    row.update(status="failed", seconds=sec, note=f"{'; '.join(whys) or why} (见 logs/{run}.log)"[:300])
+    row.update(status="failed", seconds=sec, note=f"{'; '.join(whys) or why} (见 logs/{run}.log)"[:300],
+               source_failures=" | ".join(f"{s}: {w}" for s, w in src_fail)[:1500])
     return row
 
 
@@ -1089,6 +1101,12 @@ def run(a, eutils=None):
     if a.dry_run:
         lines += [r["note"] for r in rows if r["status"] == "dry_run"][:2]
     lines += merge_lines
+    reasons = {}
+    for r in rows:
+        for part in filter(None, (r.get("source_failures") or "").split(" | ")):
+            reasons[part.split(":", 1)[0]] = reasons.get(part.split(":", 1)[0], 0) + 1
+    if reasons:
+        lines.append("失败源统计: " + ", ".join(f"{s} {c}" for s, c in sorted(reasons.items())) + " (逐 run 原因见 download_status.tsv 的 source_failures 列)")
     if bad_runs:
         lines.append(f"未完成 {len(bad_runs)} 个 -> {d / 'failed_runs.txt'}; 重跑: organise-sra download {d / 'failed_runs.txt'}")
     summary("06_download", lines)

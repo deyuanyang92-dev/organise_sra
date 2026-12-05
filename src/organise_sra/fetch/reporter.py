@@ -113,9 +113,10 @@ class Reporter:
                                 "pct": None, "total": None, "hist": deque([(self.now(), 0)])}
         self.line(f"{self._tag(run)} | {progress.fmt_size(self.sizes.get(run))} | {src} / {dn} | 开始")
 
-    def fallback(self, run, src, why, nxt):
+    def fallback(self, run, src, why, nxt, failed=False):
         short = progress.clean_line(why, 80)
-        self.line(f"{self._tag(run)} | {src} 无资源 -> 回退 {nxt} ({short})")
+        word = "失败" if failed else "无资源"
+        self.line(f"{self._tag(run)} | {src} {word} -> 回退 {nxt} ({short})")
         with self.lock:
             st = self.active.get(run)
             if st:
