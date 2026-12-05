@@ -308,10 +308,11 @@ def download_backend(run, a, fq, history, row, files, done):
                     nxt = out.hops[k + 1][0] if k + 1 < len(out.hops) else (out.method or "下一个源")
                     history(run, "fallback", name, 0, f"{why}; 改用 {nxt}")
                     if _rep(a):
-                        _rep(a).fallback(run, _src, why, nxt)
+                        _rep(a).fallback(run, _src, why, nxt, failed=_src in out.failed)
                     else:
                         with LOCK:
-                            print(f"[06_download] {run}: {_src} 无资源 -> 回退 {nxt} ({why})")
+                            word = "失败" if _src in out.failed else "无资源"
+                            print(f"[06_download] {run}: {_src} {word} -> 回退 {nxt} ({why})")
         sec = round(time.time() - t0)
         if a.dry_run:
             row.update(status="dry_run", note=out.why)

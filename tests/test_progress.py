@@ -140,6 +140,14 @@ def test_fallback_line(tmp_path):
     assert "ena-fastq 无资源 -> 回退 aws-http" in o.getvalue()
 
 
+def test_fallback_line_failed_uses_failure_wording(tmp_path):
+    r, o = mk(tmp_path, False)
+    r.start("ERR1")
+    r.fallback("ERR1", "ena-fastq", "md5 不符", "aws-http", failed=True)
+    t = o.getvalue()
+    assert "ena-fastq 失败 -> 回退 aws-http (md5 不符)" in t and "无资源" not in t
+
+
 def test_failed_line_has_reason_and_log_path(tmp_path):
     r, o = mk(tmp_path, False)
     r.finish("ERR1", {"Run": "ERR1", "status": "failed",
