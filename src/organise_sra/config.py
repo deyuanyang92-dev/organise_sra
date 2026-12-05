@@ -16,7 +16,7 @@ import os
 import re
 from pathlib import Path
 
-from ..exceptions import UsageError
+from .exceptions import UsageError
 
 ENV = "ORGANISE_SRA_CONFIG"
 SOURCES = ["auto", "ena-fastq", "aws-http", "ena-sra", "sra-tools"]

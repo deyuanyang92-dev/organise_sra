@@ -20,7 +20,7 @@ from ..io.tsv import num, write_tsv
 from ..io.xlsx import MAX_CELL
 from ..ncbi.parse import norm_taxid
 from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, table_path, today
-from .wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms
+from ..wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms, wants_worms
 
 NO_GENUS = "(no genus)"
 COLS = ["family", "genus", "species", "id_level_derived", "TaxID", "data_type", "n_samples", "n_runs", "total_Gb",
@@ -122,7 +122,7 @@ def run(a):
     table, empty = split_empty(load_table("dist", table_path(a, d))[1])
     for line in empty_notice(empty, "dist 统计"):
         print(line)
-    worms = load_worms(d, a) if a.worms else None
+    worms = load_worms(d, a) if wants_worms(a) else None
     cols = COLS + EXTRA_COLS if worms is not None else COLS
     rows = dist_rows(table, worms)
     write_tsv(d / "dist.tsv", cols, rows)

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
+from organise_sra import tool_env
 from organise_sra.exceptions import UsageError
 from organise_sra.fetch import backends, download
 
@@ -145,7 +146,7 @@ def test_find_tool_looks_in_conda_env(tmp_path, monkeypatch):
     (b / "aria2c").write_text("#!/bin/sh\n")
     (b / "aria2c").chmod(0o755)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    monkeypatch.setattr(backends, "conda_bases", lambda: [tmp_path / "conda"])
+    monkeypatch.setattr(tool_env, "conda_bases", lambda: [tmp_path / "conda"])
     assert backends.find_tool("aria2c") == str(b / "aria2c")
     assert backends.find_tool("no-such-tool-xyz") is None
 

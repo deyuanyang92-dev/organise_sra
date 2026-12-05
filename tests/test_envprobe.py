@@ -7,7 +7,7 @@ from argparse import Namespace
 import pytest
 from conftest import REAL_PREFLIGHT
 
-from organise_sra import paths
+from organise_sra import paths, tool_env
 from organise_sra.cli.parser import namespace_for
 from organise_sra.fetch import doctor, download, envprobe, summary
 
@@ -96,10 +96,13 @@ def test_capability_lines(fakes):
 
 
 # --- doctor -------------------------------------------------------------------------------------
-def test_doctor_exit_zero_and_lists_tools(fakes, capsys):
-    assert doctor.main([]) == 0
+def test_doctor_lists_tools_and_exits_1_without_kingfisher(fakes, capsys):
+    """doctor 吸收 tools: 找不到 kingfisher (fakes 里没有) -> 退出码 1; --json 也一样."""
+    assert doctor.main(["--no-probe"]) == 1
     out = capsys.readouterr().out
     assert all(t in out for t in ("aria2c", "axel", "sracat-rs", "kingfisher")) and "\x1b" not in out
+    assert doctor.main(["--no-probe", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["methods_ok"] is not None
 
 
 def test_doctor_config_only_non_default_keys(fakes, tmp_path, monkeypatch, capsys):
@@ -175,7 +178,8 @@ def test_find_kingfisher_matches_doctor_lookup(monkeypatch, tmp_path):
     import os
     import shutil
 
-    from organise_sra.fetch import backends, config, kingfisher
+    from organise_sra import config
+    from organise_sra.fetch import backends, kingfisher
     base = tmp_path / "conda"
     exe = base / "envs" / "srabench" / "bin" / "kingfisher"
     exe.parent.mkdir(parents=True)
@@ -184,8 +188,7 @@ def test_find_kingfisher_matches_doctor_lookup(monkeypatch, tmp_path):
     monkeypatch.delenv("KINGFISHER", raising=False)
     monkeypatch.setattr(shutil, "which", lambda n: None)
     monkeypatch.setattr(config, "tool_path", lambda n: None)
-    monkeypatch.setattr(kingfisher, "conda_bases", lambda: [base])
-    monkeypatch.setattr(backends, "conda_bases", lambda: [base])
+    monkeypatch.setattr(tool_env, "conda_bases", lambda: [base])
     assert backends.find_tool("kingfisher") == str(exe)
     assert kingfisher.find_kingfisher() == backends.find_tool("kingfisher") == str(exe)
     monkeypatch.setenv("KINGFISHER", str(exe))
@@ -197,7 +200,8 @@ def test_doctor_kingfisher_consistent_with_fake_path_and_srabench(monkeypatch, t
     """假 PATH (无 kingfisher) + srabench 环境: 真实 locate/probe/doctor/find_kingfisher/check 对 kingfisher 口径一致."""
     import shutil
 
-    from organise_sra.fetch import backends, config, kingfisher
+    from organise_sra import config
+    from organise_sra.fetch import kingfisher
     base = tmp_path / "conda"
     bindir = base / "envs" / "srabench" / "bin"
     bindir.mkdir(parents=True)
@@ -211,8 +215,7 @@ def test_doctor_kingfisher_consistent_with_fake_path_and_srabench(monkeypatch, t
     monkeypatch.delenv("KINGFISHER", raising=False)
     monkeypatch.delenv("CONDA_PREFIX", raising=False)
     monkeypatch.setattr(config, "tool_path", lambda n: None)
-    monkeypatch.setattr(kingfisher, "conda_bases", lambda: [base])
-    monkeypatch.setattr(backends, "conda_bases", lambda: [base])
+    monkeypatch.setattr(tool_env, "conda_bases", lambda: [base])
     monkeypatch.setattr(envprobe, "ascp_key", lambda: None)
     monkeypatch.setattr(shutil, "which", lambda n, path=None, **k: None)
     monkeypatch.setenv("ORGANISE_SRA_CACHE", str(tmp_path / "cache"))

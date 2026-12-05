@@ -8,9 +8,10 @@ import pytest
 from conftest import TAXON
 from test_backends import FAKE_FQD, FAKE_PREFETCH, FILES, GZ1, RUN, ena_tsv, go
 
+from organise_sra import config
 from organise_sra.cli.parser import parse_strict
 from organise_sra.exceptions import UsageError
-from organise_sra.fetch import backends, config, download, downloaders, sources
+from organise_sra.fetch import backends, download, downloaders, sources
 
 SRA = b"SRA-CONTENT" * 100
 SRA_MD5 = hashlib.md5(SRA).hexdigest()

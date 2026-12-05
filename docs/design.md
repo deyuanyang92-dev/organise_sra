@@ -48,7 +48,7 @@
                                          （以上七步 = inventory，一条命令串联；各步可单独重跑）
   download ──► fastq/, download_status.tsv, runs_failed.txt   （数据源回退链与 HTTPS 引擎；kingfisher 后端调用 kingfisher get; 不在 inventory 中）
   fetch ─────► 一个 RunInfo 文件（不建项目目录）
-  lineage / genome / result / worms / clean / tools: 独立命令
+  lineage (= taxa --table) / genome / result / worms / clean / tools (= doctor): 独立命令
 ```
 
 | 文件 | 一行是 | 内容 |
@@ -147,9 +147,9 @@ organise-sra inventory (--taxon T [--taxid N] [--query Q] | --runinfo-file F | -
 organise-sra fetch  <输入源> [--out FILE|-] [--format tsv|csv] [--state-dir DIR]
 organise-sra runinfo|annotate|taxonomy|table|select|brief|dist|result|worms|clean [DIR] [--name N | -o DIR] [...]   # DIR = 项目目录位置参数
 organise-sra lineage TABLE [--column C] [--sheet S] [-o DIR] [--with-metadata]
-organise-sra genome <输入源> [...]
+organise-sra genome [DIR | table.tsv | <输入源>] [--refresh] [...]
 organise-sra download [DIR | --taxon T | <输入源: --runs/-r/-p/--runinfo-file>] [--type T --top N --project-policy strict|fill|each --worms --max-gb G] [--long-read both|hifi|ont --max-project-gb 20 ...] [--source --downloader --max-rate --backend ...] [kingfisher 选项]
-organise-sra tools | clean
+organise-sra doctor [--no-probe --reprobe --json] (别名 tools) | clean
 ```
 
 输入源三类互斥：{`--taxon/--taxid/--query`}、{`--runinfo-file`}、{`--runs/-r/-p`，可叠加}；单独给 `--query` 退出码 2。同名异义已改名：`annotate --annotations`（原 `--kingfisher`）、`download/tools --kingfisher-bin`、`runinfo --runinfo-file`（原 `--runinfo`）、`lineage --with-metadata`（原 `--full`）。`all` 已删除（`organise-sra all Foo` 退出码 2，不建目录）。

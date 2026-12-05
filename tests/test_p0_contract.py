@@ -44,7 +44,7 @@ def test_missing_table_is_dataerror(tmp_path, monkeypatch):
 
 
 def test_contract_constants_cover_all_l2_cmds():
-    assert set(contract.REQUIRED) == {"brief", "dist", "result", "select"}
+    assert set(contract.REQUIRED) == {"brief", "dist", "result", "select", "genome"}
     with pytest.raises(DataError):
         contract.check_columns("brief", ["Run"], "x.tsv")
 

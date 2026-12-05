@@ -221,7 +221,7 @@ def auto_tag(p):
 
 def species_keys(table, worms=None):
     """{规范 TaxID: 物种键}. worms = {规范 TaxID: worms.tsv 行} (wormsmap.load_worms) 或 None."""
-    from .reports.wormsmap import apply_row
+    from .wormsmap import apply_row
     out = {}
     for r in table:
         tid = norm_taxid(r.get("TaxID", ""))

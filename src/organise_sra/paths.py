@@ -93,7 +93,7 @@ def target_file(a):
     return Path(pd) if pd and Path(pd).is_file() else None
 
 
-TABLE_TARGET_CMDS = ("brief", "dist", "result", "select")      # 可以直接读一个 table.tsv 文件的命令
+TABLE_TARGET_CMDS = ("brief", "dist", "result", "select", "genome")      # 可以直接读一个 table.tsv 文件的命令
 
 
 def check_target(a):

@@ -36,11 +36,11 @@ import time
 import unicodedata
 from pathlib import Path
 
-from .. import layout, progress, selection, source, typedict
+from .. import config, layout, progress, selection, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
-from ..fetch import backends, config, doctor, downloaders, longread, merge, partial, procs, tablemode
+from ..fetch import backends, doctor, downloaders, longread, merge, partial, procs, tablemode
 from ..fetch import plan as plan_mod
 from ..fetch import summary as summary_mod
 from ..fetch.kingfisher import auto_methods, check, child_env, report
@@ -50,8 +50,8 @@ from ..io.tsv import columns, num, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import parse_runinfo
 from ..paths import add_common, data_dir, identity, outdir_of, summary
-from ..reports.wormsmap import add_worms_argument
 from ..source import add_file_argument, add_list_arguments, add_taxon_arguments
+from ..wormsmap import add_worms_argument
 
 # 不给 -m 时自动: 检查各方法所需程序 (tools.py), 按 ena-ascp > aws-http > prefetch > ena-ftp 取可用的;
 # ena-ascp 只在 ascp + 可用密钥 + EBI 33001 可达时加入. 2026-10-28 本机实测 (SRR12118866, 经 http 代理):

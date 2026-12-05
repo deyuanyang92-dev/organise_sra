@@ -32,11 +32,13 @@ from pathlib import Path
 from .. import layout
 from ..classify import long_type
 from ..cli.parser import namespace_for, parse_strict
-from ..io.tsv import num, read_tsv, write_tsv
+from ..contract import load_table
+from ..exceptions import DataError
+from ..io.tsv import num, write_tsv
 from ..io.xlsx import write_xlsx
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import RANKS, norm_taxid
-from ..paths import add_common, data_dir, identity, name_of, report_dir, summary, today
+from ..paths import add_common, add_project_dir, data_dir, identity, name_of, report_dir, summary, table_path, today
 from ..source import add_source_arguments, forward_attrs
 
 ROLES = ["HiFi", "PacBio", "ONT", "WGS", "HiC", "RNA", "IsoSeq"]
@@ -149,9 +151,10 @@ def tier_of(gb, size_mb, a):
 
 
 def add_arguments(p):
+    add_project_dir(p)
     add_common(p)
     add_source_arguments(p)
-    p.add_argument("--refresh", action="store_true", help="忽略已有 table.tsv, 重新跑 runinfo/annotate/taxonomy/table")
+    p.add_argument("--refresh", action="store_true", help="忽略已有 table.tsv, 用输入源 (--taxon/--runs 等) 重新跑 runinfo/annotate/taxonomy/table")
     p.add_argument("--genome-size", type=float, help="所有物种的基因组大小 (Mb)")
     p.add_argument("--genome-sizes", help="TaxID/物种名 与 基因组大小 (Mb) 两列表")
     p.add_argument("--no-assembly", action="store_true", help="不查询 NCBI 已有组装")
@@ -168,6 +171,11 @@ def main(argv, eutils=None):
     return run(parse_strict(argv, add_arguments, "genome"), eutils=eutils)
 
 
+def source_given(a):
+    """命令行里有没有输入源 (类群 / TaxID / run 清单 / 项目 / RunInfo 文件)."""
+    return any(getattr(a, k, None) for k in ("taxon", "taxid", "runs", "run_identifiers", "bioprojects", "runinfo_file"))
+
+
 def _common_attrs(a):
     """传给 runinfo/annotate/taxonomy/table 各步骤的公共参数 (项目名、目录、NCBI 身份); 以属性字典给出, 不经 argparse."""
     out = {"name": name_of(a)}
@@ -180,7 +188,11 @@ def _common_attrs(a):
 
 def run(a, eutils=None):
     d = data_dir(a)
-    if a.refresh or not (d / "table.tsv").exists():
+    tpath = table_path(a, d)
+    if a.refresh or not tpath.exists():
+        if not source_given(a):
+            raise DataError(f"找不到 {tpath}, 且没有输入源 (--taxon / --taxid / --runs / -r / -p / --runinfo-file) 可用来生成; "
+                            "请先运行 organise-sra inventory 盘点, 或给出输入源")
         from ..steps import annotate, runinfo, table, taxonomy
         for name, mod in (("runinfo", runinfo), ("annotate", annotate), ("taxonomy", taxonomy), ("table", table)):
             sub = namespace_for(mod.add_arguments, name,
@@ -189,8 +201,12 @@ def run(a, eutils=None):
             if rc and name in ("runinfo", "table"):
                 print(f"[genome] {name} 失败 (exit {rc}); 修复后重跑 organise-sra genome --name {name_of(a)}")
                 return rc
-    _, runs = read_tsv(d / "table.tsv")
-    mf = layout.at(d, "manifest.json")
+    tpath = table_path(a, d)
+    _, runs = load_table("genome", tpath)
+    ri = tpath.parent / "runinfo.tsv"
+    if not a.refresh and ri.exists() and ri.stat().st_mtime > tpath.stat().st_mtime:
+        print(f"[genome] 提示: {ri.name} 比 {tpath.name} 新, 表可能不是最新; 需要时加 --refresh 或重跑 organise-sra table")
+    mf = layout.at(tpath.parent, "manifest.json")
     manifest = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {}
 
     g_rows = []

@@ -8,6 +8,7 @@ from organise_sra.io.intable import Ids, read_ids
 from organise_sra.io.tsv import read_tsv
 from organise_sra.io.xlsx import write_xlsx
 from organise_sra.reports import lineage
+from organise_sra.taxa import command as taxa_cmd
 
 TAXXML = (FIX / "taxonomy.xml").read_text(encoding="utf-8")
 RUNINFO = (FIX / "runinfo.csv").read_text(encoding="utf-8-sig").replace("46593.0", "46594") \
@@ -63,3 +64,21 @@ def test_lineage_no_runs(tmp_path, capsys):
     f.write_text("a,b\n1,2\n")
     with pytest.raises(UsageError, match="没有 SRR"):
         lineage.main([str(f)])
+
+
+def test_taxa_table_equals_lineage_alias(tmp_path, monkeypatch):
+    """taxa --table 与 lineage (别名) 产出逐行逐列一致的 <stem>_lineage.tsv, 并生成 xlsx."""
+    monkeypatch.chdir(tmp_path)
+    f = tmp_path / "my.tsv"
+    f.write_text("Sample\tRun\tfamily\nP1\tSRR1\tmine\nP2\tSRR3\t\nP3\tSRR404\t\n")
+    assert lineage.main([str(f), "--column", "Run", "-o", "a"], eutils=eutils()[0]) == 0
+    assert taxa_cmd.main(["--table", str(f), "--column", "Run", "-o", "b"], eutils=eutils()[0]) == 0
+    assert read_tsv(tmp_path / "a" / "my_lineage.tsv") == read_tsv(tmp_path / "b" / "my_lineage.tsv")
+    assert (tmp_path / "b" / "my_lineage.xlsx").exists()
+
+
+def test_taxa_table_rejects_other_inputs(tmp_path):
+    f = tmp_path / "my.tsv"
+    f.write_text("Run\nSRR1\n")
+    with pytest.raises(UsageError, match="--table 不能与"):
+        taxa_cmd.main(["--table", str(f), "-r", "SRR1"])

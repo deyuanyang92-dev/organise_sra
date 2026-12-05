@@ -13,17 +13,17 @@
 """
 import argparse
 import json
-import os
 import re
 import shlex
 import shutil
 import sys
 from pathlib import Path
 
-from ..cli.parser import StrictParser, subparser
-from ..exceptions import UsageError
-from ..ncbi.eutils import identity_sources, mask_key
 from . import config
+from .cli.parser import StrictParser, subparser
+from .exceptions import UsageError
+from .ncbi.eutils import identity_sources, mask_key
+from .tool_env import DOWNLOAD_DEFAULTS, ascp_key, find_tool
 
 ACTIONS = ["path", "show", "init", "get", "set", "unset", "reset"]
 # --detect-tools 与 show 里解析 tools 用的程序名 (配置键 -> 可执行文件名)
@@ -98,25 +98,12 @@ def do_path(a):
 
 
 def builtin_defaults():
-    """内置默认 (不含 config.json): 在指向不存在文件的 ORGANISE_SRA_CONFIG 下建 download 解析器取默认值."""
-    from . import download
-    old = os.environ.get(config.ENV)
-    os.environ[config.ENV] = os.path.join(os.devnull, "none.json")
-    try:
-        p = StrictParser(prog="organise-sra download")
-        download.add_arguments(p)
-        got = {k: p.get_default(k) for k in config.DOWNLOAD_KEYS}
-        return {k: (None if v == argparse.SUPPRESS else v) for k, v in got.items()}
-    finally:
-        if old is None:
-            os.environ.pop(config.ENV, None)
-        else:
-            os.environ[config.ENV] = old
+    """内置默认 (不含 config.json): 直接读 tool_env.DOWNLOAD_DEFAULTS (与 download 解析器的默认值一致, 有测试核对)."""
+    return {k: DOWNLOAD_DEFAULTS.get(k) for k in config.DOWNLOAD_KEYS}
 
 
 def resolve_tool(key):
     """-> (路径或 '', 来源, 状态). 顺序同运行时: config -> PATH -> conda 环境."""
-    from . import backends, kingfisher
     val = config.read()["tools"].get(key, "").strip()
     if val:
         try:
@@ -125,16 +112,13 @@ def resolve_tool(key):
             return val, "config", "无效: " + str(e).split(": ", 1)[-1]
         return str(Path(val).expanduser()), "config", "ok"
     if key == "ascp_key":
-        k = kingfisher.ascp_key()
+        k = ascp_key()
         return (k or ""), ("auto" if k else ""), ("ok" if k else "未找到")
     prog = PROGRAMS[key]
     p = shutil.which(prog)
     if p:
         return p, "PATH", "ok"
-    if key == "kingfisher":
-        p = kingfisher.find_kingfisher()
-    else:
-        p = backends.find_tool(prog, None)
+    p = find_tool(prog, None)
     return (p or ""), ("conda" if p else ""), ("ok" if p else "未找到")
 
 

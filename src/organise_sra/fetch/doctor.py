@@ -5,18 +5,22 @@
   organise-sra doctor --conda-env kf2 # 到指定 conda 环境里找工具
 下载命令也可用 download --check-env 做同样的检查. 结果缓存在 <缓存目录>/env_probe.json (6 小时).
 """
+import json
+
+from .. import config
 from ..cli.parser import parse_strict
 from ..ncbi.eutils import identity_sources, mask_key
-from . import backends, config, envprobe
-
-DOWNLOAD_DEFAULTS = {**backends.DEFAULTS, "source": "auto", "downloader": "auto", "backend": "auto",
-                     "formats": ["fastq.gz"], "methods": None, "backend_args": [], "fasterq_args": []}
+from ..tool_env import DOWNLOAD_DEFAULTS
+from . import envprobe, kingfisher
 
 
 def add_arguments(p):
     p.add_argument("--conda-env", "--conda_env", help="到这个 conda 环境名或目录里找工具")
     p.add_argument("--kingfisher-bin", help="kingfisher 可执行文件或其环境目录 (其环境也会被搜索)")
     p.add_argument("--all-config", action="store_true", help="展开 download 段全部键 (默认只列非默认键)")
+    p.add_argument("--no-probe", action="store_true", help="不试下载 ascp (可用性未知时不启用 ena-ascp)")
+    p.add_argument("--reprobe", action="store_true", help=f"忽略 {kingfisher.PROBE_HOURS} 小时内的 ascp 试下载结果, 重新测")
+    p.add_argument("--json", action="store_true", help="以 JSON 输出下载方法检查结果 (不含配置回显)")
 
 
 def config_lines(all_config=False):
@@ -57,5 +61,13 @@ def main(argv):
 
 
 def run(a):
+    """体检 + 下载方法检查 (原 tools 命令). 退出码: 0 有 kingfisher 且至少一种下载方法; 否则 1."""
+    info = kingfisher.check(kingfisher.find_kingfisher(a.kingfisher_bin, a.conda_env),
+                            probe=not a.no_probe, refresh=a.reprobe)
+    ok = bool(info["kingfisher"] and info["methods_ok"])
+    if a.json:
+        print(json.dumps({k: v for k, v in info.items() if not k.startswith("_")}, ensure_ascii=False, indent=1))
+        return 0 if ok else 1
     print("\n".join(report(a.conda_env or a.kingfisher_bin, a.all_config)))
-    return 0
+    print("[tools] " + "\n   ".join(kingfisher.report(info)))
+    return 0 if ok else 1

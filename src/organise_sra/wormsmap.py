@@ -9,10 +9,12 @@
 - dist 合并键: 只有种及种下 (id_level_derived=species 且 WoRMS 记录阶元为种或以下) 且已采用 WoRMS 的记录, 才按 valid_AphiaID
   合并异名; 只到属/科的记录 (Genus sp. 1 / sp. 2) 永远按各自 TaxID 分行.
 """
-from ..exceptions import DataError
-from ..io.tsv import read_tsv
-from ..ncbi.parse import norm_taxid
-from ..paths import name_of
+from pathlib import Path
+
+from .exceptions import DataError
+from .io.tsv import read_tsv
+from .ncbi.parse import norm_taxid
+from .paths import name_of
 
 EXTRA_COLS = ["class", "order", "worms_environment", "name_source", "ncbi_family", "ncbi_genus", "ncbi_species"]
 UNUSABLE = ("no_match", "no_name", "ambiguous", "valid_not_found", "phylum_mismatch")
@@ -23,11 +25,19 @@ def add_worms_argument(p):
     p.add_argument("--worms", action="store_true",
                    help="用 worms.tsv 的 WoRMS 有效名/分类 (先跑 organise-sra worms); 加 class order worms_environment "
                         "name_source 列, 未匹配/歧义/跨门的记录回退 NCBI 原名")
+    p.add_argument("--worms-file", metavar="FILE", help="worms.tsv 的路径 [项目目录/worms.tsv]; 给了即隐含 --worms")
+
+
+def wants_worms(a):
+    return bool(getattr(a, "worms", False) or getattr(a, "worms_file", None))
 
 
 def load_worms(d, a):
-    f = d / "worms.tsv"
+    wf = getattr(a, "worms_file", None)
+    f = Path(wf) if wf else d / "worms.tsv"
     if not f.exists():
+        if wf:
+            raise DataError(f"--worms-file 不存在: {wf}")
         raise DataError("worms.tsv not found; run: organise-sra worms --name " + name_of(a) + " (或 inventory --worms)")
     return {norm_taxid(w["TaxID"]): w for w in read_tsv(f)[1]}
 

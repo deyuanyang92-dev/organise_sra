@@ -10,6 +10,7 @@ REQUIRED = {
     "brief": ("Run", "family", "genus", "species", "id_level_derived", "category_derived"),
     "dist": ("Run", "TaxID", "family", "genus", "bases", "category_derived"),
     "result": ("Run", "family", "genus", "species", "category_derived"),
+    "genome": ("Run", "TaxID", "ScientificName", "bases", "Platform", "LibraryStrategy"),
     "select": ("Run", "bases", "Platform", "LibraryLayout", "category_derived"),
 }
 # 命令 -> [(列组)]: 每组至少有一列

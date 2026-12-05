@@ -108,3 +108,23 @@ def test_genome_no_argv(project, monkeypatch):
     assert genome.run(a) == 0
     assert [c[0].rsplit(".", 1)[1] for c in calls] == ["runinfo", "annotate", "taxonomy", "table"]
     assert calls[0][1].taxid == "6340" and calls[0][1].name == TAXON
+
+
+def test_genome_bare_tsv_target_and_no_source_error(tmp_path, monkeypatch):
+    """TARGET 可以是裸 table.tsv; 没有 table 也没有输入源 -> 报错并提示 inventory."""
+    import pytest
+
+    from organise_sra.exceptions import DataError
+    monkeypatch.chdir(tmp_path)
+    src = tmp_path / "in"
+    src.mkdir()
+    rows = [run(Run="R1", TaxID="11", ScientificName="Worma one", Platform="PACBIO_SMRT", Model="Revio",
+                bases="30e9", spots="2e6", BioProject="P1", BioSample="S1")]
+    write_tsv(src / "table.tsv", list(rows[0]), rows)
+    assert genome.main([str(src / "table.tsv"), "--no-assembly"]) == 0
+    assert (tmp_path / "genome" / "genome_species.tsv").exists()
+    with pytest.raises(DataError, match="inventory"):
+        genome.main([str(tmp_path / "empty_dir")])
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(DataError, match="inventory"):
+        genome.main([str(tmp_path / "empty")])

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
+from organise_sra import tool_env
 from organise_sra.exceptions import DataError, UsageError
 from organise_sra.fetch import download
 from organise_sra.fetch import kingfisher as tools
@@ -150,11 +151,11 @@ def fake_env(tmp_path, progs):
 
 def test_conda_env_and_auto_methods(tmp_path, monkeypatch):
     base = fake_env(tmp_path, ["fasterq-dump", "prefetch", "aria2c", "curl"])
-    monkeypatch.setattr(tools, "CONDA_BASES", (str(base),))
+    monkeypatch.setattr(tool_env, "conda_bases", lambda: [base])
     monkeypatch.setenv("PATH", "/nonexistent")
     for k in ("CONDA_EXE", "MAMBA_EXE", "CONDA_PREFIX", "KINGFISHER"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(tools, "ASCP_KEYS", ())
+    monkeypatch.setattr(tool_env, "ASCP_KEYS", ())
     kf = tools.find_kingfisher(conda_env="kf")
     assert kf == str(base / "envs" / "kf" / "bin" / "kingfisher")
     assert tools.find_kingfisher(str(base / "envs" / "kf")) == kf          # --kingfisher 给环境目录也行
@@ -169,7 +170,7 @@ def test_ascp_used_only_when_reachable(tmp_path, monkeypatch):
     base = fake_env(tmp_path, ["fasterq-dump", "curl", "ascp"])
     key = tmp_path / "aspera_bypass_rsa.pem"
     key.write_text("k")
-    monkeypatch.setattr(tools, "ASCP_KEYS", (str(key),))
+    monkeypatch.setattr(tool_env, "ASCP_KEYS", (str(key),))
     kf = str(base / "envs" / "kf" / "bin" / "kingfisher")
     monkeypatch.setattr(tools, "probe_ascp", lambda *a, **k: False)
     assert "ena-ascp" not in tools.auto_methods(tools.check(kf))

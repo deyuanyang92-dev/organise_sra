@@ -5,8 +5,9 @@ import stat
 
 import pytest
 
+from organise_sra import config
 from organise_sra.cli.main import main
-from organise_sra.fetch import config, doctor
+from organise_sra.fetch import doctor
 from organise_sra.ncbi import eutils
 
 KEY = "abcdef0123456789abcdefSECRETTAIL"

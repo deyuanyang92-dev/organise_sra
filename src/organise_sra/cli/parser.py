@@ -15,7 +15,7 @@ COMMANDS = [
     ("runinfo", "steps.runinfo"), ("annotate", "steps.annotate"), ("taxonomy", "steps.taxonomy"),
     ("table", "steps.table"), ("select", "steps.select"), ("brief", "reports.brief"), ("dist", "reports.dist"),
     ("result", "reports.result"), ("worms", "reports.worms"), ("download", "fetch.download"),
-    ("tools", "fetch.kingfisher"), ("doctor", "fetch.doctor"), ("config", "fetch.configcmd"), ("clean", "clean"), ("taxa", "taxa.command"),
+    ("tools", "fetch.doctor"), ("doctor", "fetch.doctor"), ("config", "configcmd"), ("clean", "clean"), ("taxa", "taxa.command"),
 ]
 INVENTORY_STEPS = ["runinfo", "annotate", "taxonomy", "table", "select", "brief", "dist"]
 HELPS = {

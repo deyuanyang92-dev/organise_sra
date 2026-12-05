@@ -44,7 +44,7 @@ def identity_sources(email=None, api_key=None, config=None):
     命令行参数 > 环境变量 NCBI_EMAIL / NCBI_API_KEY > config.json 的 ncbi 段 (路径 $ORGANISE_SRA_CONFIG 或
     ~/.config/organise_sra/config.json; 该文件顶层的 email / api_key 是旧写法, 同样认) > 旧 ncbi.json
     (config 参数, 默认固定 ~/.config/organise_sra/ncbi.json, 仅作兼容兜底). $ORGANISE_SRA_CONFIG 只指 config.json."""
-    from ..fetch import config as cfgmod  # 延迟导入: fetch 包不依赖本模块
+    from .. import config as cfgmod  # 延迟导入: config 不依赖本模块
     cj = cfgmod.path()
     new = _json_file(cj)
     sect = new.get("ncbi") if isinstance(new.get("ncbi"), dict) else {}

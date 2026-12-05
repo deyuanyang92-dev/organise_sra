@@ -13,46 +13,19 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .. import config
 from ..cli.parser import parse_strict
 from ..exceptions import UsageError
-from . import config, envprobe
+from ..tool_env import ASCP_KEYS, ascp_key, conda_bases, env_prefix, find_tool  # noqa: F401
+from . import envprobe
 
-CONDA_BASES = ("~/miniforge3", "~/mambaforge", "~/miniconda3", "~/anaconda3", "/opt/conda")
 ASCP_HOST = ("fasp.sra.ebi.ac.uk", 33001)          # ENA 官方 Aspera 端点
-# 2026-10-28 实测: kingfisher 自带的 asperaweb_id_dsa.openssh 被 EBI 拒绝 (Permission denied);
-# Aspera Transfer SDK (ascli config ascp install) 的 aspera_bypass_rsa.pem 可通过认证
-ASCP_KEYS = ("~/.aspera/sdk/aspera_bypass_rsa.pem", "~/.aspera/connect/etc/aspera_bypass_rsa.pem",
-             "~/.aspera/connect/etc/asperaweb_id_dsa.openssh")
 # 方法 -> 需要的程序 (任一组满足即可)
 NEEDS = {"ena-ascp": [["ascp"]], "ena-ftp": [["curl"], ["aria2c"]],
          "aws-http": [["aria2c", "fasterq-dump"], ["curl", "fasterq-dump"]],
          "prefetch": [["prefetch", "fasterq-dump"]], "aws-cp": [["aws", "fasterq-dump"]]}
 # 默认尝试顺序 (2026-12-05 用户定: ena-ascp 移到最后, 避免国内 UDP 33001 超时拖慢整个 run)
 AUTO_ORDER = ["aws-http", "prefetch", "ena-ftp", "ena-ascp"]
-
-
-def conda_bases():
-    out = []
-    for k in ("CONDA_EXE", "MAMBA_EXE"):
-        if os.environ.get(k):
-            out.append(Path(os.environ[k]).resolve().parent.parent)
-    if os.environ.get("CONDA_PREFIX"):
-        p = Path(os.environ["CONDA_PREFIX"])
-        out.append(p.parent.parent if p.parent.name == "envs" else p)
-    out += [Path(b).expanduser() for b in CONDA_BASES]
-    return list(dict.fromkeys(out))
-
-
-def env_prefix(name):
-    """conda 环境名 -> 目录 (找不到返回 None). 名字含 / 时当作路径."""
-    if "/" in name:
-        p = Path(name).expanduser()
-        return p if p.is_dir() else None
-    for b in conda_bases():
-        p = b / "envs" / name
-        if (p / "bin").is_dir():
-            return p
-    return None
 
 
 def find_kingfisher(path=None, conda_env=None):
@@ -72,7 +45,7 @@ def find_kingfisher(path=None, conda_env=None):
         if c.is_file() and os.access(c, os.X_OK):
             return str(c.absolute())
         raise UsageError(f"{c} 不存在或不可执行")
-    from .backends import find_tool  # 延迟导入 (backends 导入本模块); 与 doctor / envprobe 共用同一套查找顺序
+    # 与 doctor / envprobe 共用同一套查找顺序 (tool_env.find_tool)
     p = find_tool("kingfisher")
     return str(Path(p).absolute()) if p else None
 
@@ -93,14 +66,6 @@ def child_env(kf):
         if env.get(k, "").lower().startswith("socks"):
             env.pop(k)
     return env
-
-
-def ascp_key():
-    for k in ASCP_KEYS:
-        p = Path(k).expanduser()
-        if p.is_file():
-            return str(p)
-    return None
 
 
 PROBE_FILE = ("/vol1/fastq/SRR121/066/SRR12118866/SRR12118866_1.fastq.gz", 4117481)   # ENA 上 4 MB 的小文件

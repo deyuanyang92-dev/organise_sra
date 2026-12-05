@@ -30,9 +30,10 @@ from time import sleep
 
 from .. import progress as progress_mod
 from ..exceptions import UsageError
-from . import config, downloaders, procs, sources
+from ..tool_env import DEFAULTS, NAMED_ENVS, TOOLS, conda_bases, discover, env_for, find_tool  # noqa: F401
+from . import downloaders, procs, sources
 from .downloaders import ENGINES
-from .kingfisher import conda_bases, find_kingfisher
+from .kingfisher import find_kingfisher
 
 BACKENDS = [*ENGINES, "sra-tools", "kingfisher", "iseq"]
 # 原生直连下载 (HTTPS 引擎) 在前, kingfisher / iseq / sra-tools 在后 (它们也是原生下载失败后的回退, 见 fallbacks);
@@ -44,24 +45,12 @@ SOURCE_CHAIN = ["ena-fastq", "aws-http", "ena-sra", "sra-tools"]      # --source
 _ENA_FIELDS = "run_accession,fastq_ftp,fastq_md5,fastq_bytes,sra_ftp,sra_md5,sra_bytes"
 ENA_API = ("https://www.ebi.ac.uk/ena/portal/api/filereport?accession={run}&result=read_run"
            f"&fields={_ENA_FIELDS}&format=tsv")
-NAMED_ENVS = ("srabench", "kingfisher", "iseq")        # 先查这几个名字的 conda 环境, 再扫全部环境
 FILE_TRIES = 4
 RETRY_WAIT = 2
-TOOLS = ("aria2c", "axel", "curl", "wget", "prefetch", "fasterq-dump", "pigz", "gzip", "iseq")
 ENA_SEARCH = ("https://www.ebi.ac.uk/ena/portal/api/search?result=read_run&query={query}"
               f"&fields={_ENA_FIELDS}&format=tsv&limit=0")
 ENA_CHUNK = 50                                   # 一次 ENA 查询的 run 数 (URL 长度上限内)
 
-# 所有默认值与各工具的固定参数集中在这里 (2026-12-05 用户定: 不散落硬编码). 命令行参数默认取自 DEFAULTS
-# (可被 ~/.config/organise_sra/config.json 覆盖, 见 config.py); 用户额外参数经 --backend-args / --fasterq-args
-# 原样追加在命令末尾 (网址之前, 见 downloaders.engine_cmd).
-DEFAULTS = {
-    "jobs": 4,                 # -j  并行 run 数
-    "threads": 8,              # -t  单 run CPU 线程: fasterq-dump -e, pigz -p, kingfisher -t / --download-threads
-    "connections": 4,          # --connections  aria2c / axel 单文件连接数; 4 个 run x 4 = 16, 避免 ENA 限流
-    "retries": 1,              # --retries
-    "min_free_gb": 50,         # --min-free-gb
-}
 MAX_CONNECTIONS = downloaders.MAX_CONNECTIONS
 FIXED = {
     "prefetch": ["--max-size", "u"],
@@ -94,46 +83,6 @@ def run_tmp(fq, run):
         shutil.rmtree(d, ignore_errors=True)
         with contextlib.suppress(OSError):
             d.parent.rmdir()
-
-
-def find_tool(name, hint=None):
-    """config.json 的 tools.<名> -> PATH -> hint 环境目录 (--conda-env / --kingfisher-bin) -> 名为 srabench / kingfisher / iseq
-    的 conda 环境 -> 其余环境."""
-    p = (os.environ.get("KINGFISHER") if name == "kingfisher" else None) or config.tool_path(name) or shutil.which(name)
-    if p and not (Path(p).is_file() and os.access(p, os.X_OK)):
-        p = None
-    if p:
-        return p
-    dirs = []
-    if hint:
-        h = Path(hint).expanduser()
-        dirs.append(h if h.is_dir() and (h / "bin").is_dir() else h.parent.parent)
-    for b in conda_bases():
-        dirs += [b / "envs" / n for n in NAMED_ENVS]
-    for b in conda_bases():
-        if (b / "envs").is_dir():
-            dirs += sorted((b / "envs").iterdir())
-    for d in dirs:
-        c = d / "bin" / name
-        if c.is_file() and os.access(c, os.X_OK):
-            return str(c)
-    return None
-
-
-def discover(hint=None):
-    """-> {程序名: 路径或 None}."""
-    return {t: find_tool(t, hint) for t in TOOLS}
-
-
-def env_for(exe):
-    """把 exe 所在目录放到 PATH 最前 (等同 conda activate); socks 形式 all_proxy 去掉 (aria2c 不支持)."""
-    env = dict(os.environ)
-    dirs = list(dict.fromkeys([str(Path(exe).parent), *config.tool_dirs()]))     # 配置过的其它工具 (ascp / prefetch ...) 的目录一并放进去
-    env["PATH"] = os.pathsep.join([*dirs, env.get("PATH", "")])
-    for k in ("all_proxy", "ALL_PROXY"):
-        if env.get(k, "").lower().startswith("socks"):
-            env.pop(k)
-    return env
 
 
 def engine_exe(name, tools):

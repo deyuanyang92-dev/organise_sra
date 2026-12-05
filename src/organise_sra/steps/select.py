@@ -21,9 +21,9 @@ from ..cli.parser import parse_strict
 from ..contract import load_table
 from ..io.tsv import num, write_list, write_tsv
 from ..paths import add_common, add_project_dir, data_dir, summary, table_path
-from ..reports.wormsmap import add_worms_argument, load_worms
 from ..runlog import info
 from ..selection import add_selection_options, auto_tag, condition_text, params, run_ids, select_units
+from ..wormsmap import add_worms_argument, load_worms, wants_worms
 
 
 def add_arguments(p):
@@ -42,7 +42,7 @@ def run(a):
     d = data_dir(a)
     p = params(a)
     cols, table = load_table("select", table_path(a, d))
-    cols, sel = select_units(table, cols, p, load_worms(d, a) if getattr(a, "worms", False) else None)
+    cols, sel = select_units(table, cols, p, load_worms(d, a) if wants_worms(a) else None)
     tag = a.tag or ("default" if getattr(a, "cmd", None) == "inventory" else auto_tag(p))
     runs = run_ids(sel)
     write_tsv(layout.out(d, f"selected_{tag}.tsv"), cols, sel)

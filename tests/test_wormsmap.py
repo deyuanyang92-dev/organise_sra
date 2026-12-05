@@ -1,5 +1,6 @@
 """--worms 下游 (brief / dist / result) 套用 worms.tsv: 异名合并、回退、不改默认输出 (离线)."""
-from organise_sra.reports import brief, dist, result, worms, wormsmap
+from organise_sra import wormsmap
+from organise_sra.reports import brief, dist, result, worms
 
 
 def row(tid, genus, species, level="species", run="SRR1", fam="NcbiFam"):

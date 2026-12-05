@@ -13,6 +13,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from ..tool_env import TOOLS, ascp_key, env_for, find_tool
+
 SCHEMA = 1
 TTL_HOURS = 6
 PROBE_TIMEOUT = 15      # kingfisher 冷启动 --version 实测约 6 秒 (5 秒会误判不可用)
@@ -60,16 +62,14 @@ def _save(data):
 
 
 def all_tools():
-    from . import backends  # 惰性导入: backends -> kingfisher -> 本模块, 避免循环
-    return tuple(dict.fromkeys((*backends.TOOLS, *EXTRA_TOOLS)))
+    return tuple(dict.fromkeys((*TOOLS, *EXTRA_TOOLS)))
 
 
 def locate(hint=None):
-    """-> {工具名: 路径或 None}. 复用 backends.find_tool (config.json > PATH > conda 环境); ascp 另查 ~/.aspera."""
-    from . import backends
+    """-> {工具名: 路径或 None}. 复用 tool_env.find_tool (config.json > PATH > conda 环境); ascp 另查 ~/.aspera."""
     out = {}
     for t in all_tools():
-        p = backends.find_tool(t, hint)
+        p = find_tool(t, hint)
         if not p and t == "ascp":
             for d in ("~/.aspera/sdk", "~/.aspera/connect/bin"):
                 c = Path(d).expanduser() / "ascp"
@@ -78,11 +78,6 @@ def locate(hint=None):
                     break
         out[t] = p
     return out
-
-
-def ascp_key():
-    from . import kingfisher  # 惰性导入: kingfisher 也引用本模块
-    return kingfisher.ascp_key()
 
 
 def fingerprint(paths, key):
@@ -100,10 +95,9 @@ def fingerprint(paths, key):
 
 def tool_version(exe, timeout=PROBE_TIMEOUT):
     """-> (ready, 版本首行). 超时 / 无法执行 -> (False, "")."""
-    from . import backends
     try:
         r = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=timeout,
-                           env=backends.env_for(exe))
+                           env=env_for(exe))
     except (OSError, subprocess.TimeoutExpired):
         return False, ""
     lines = [x.strip() for x in (r.stdout + r.stderr).splitlines() if x.strip()]

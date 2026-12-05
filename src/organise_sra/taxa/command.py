@@ -21,7 +21,7 @@ from ..exceptions import DataError, UsageError
 from ..io.tsv import write_tsv
 from ..ncbi.eutils import Eutils
 from ..paths import add_ncbi, identity
-from . import dump, inputs
+from . import dump, inputs, table_mode
 from .lineage import FIELDS, Resolver
 from .options import add_taxonomy_arguments
 
@@ -40,6 +40,10 @@ def add_arguments(p):
     p.add_argument("--taxid-source", choices=list(inputs.SOURCES), default="auto",
                    help="Run/项目 -> TaxID 的来源: auto = ENA 优先, 查不到回退 NCBI; ena; ncbi [auto]")
     add_taxonomy_arguments(p)
+    g = p.add_argument_group("输入: 用户的表 (--table; 保留原表全部列, 输出 <文件名>_lineage.{tsv,xlsx}; lineage 命令是它的别名)")
+    g.add_argument("--table", metavar="FILE", help="SRR 清单或 TSV/CSV/xlsx 表; run 号列用 --column / --sheet 指定")
+    g.add_argument("-o", "--outdir", help="--table 的输出目录 [./<文件名>_sra]")
+    g.add_argument("--with-metadata", action="store_true", help="--table: 另跑 annotate/table, 得到样本属性与 Excel 总表")
     p.add_argument("--out", metavar="FILE", help="结果 TSV; - 为标准输出 [./taxa.tsv]")
     add_ncbi(p)
 
@@ -69,6 +73,10 @@ def run(a, eutils=None):
         p = dump.update_taxdump()
         print(f"[taxa] taxdump 已更新, 索引 {p}")
         return 0
+    if a.table:
+        if a.runs or a.run_identifiers or a.bioprojects or a.taxids or a.taxid_file:
+            raise UsageError("--table 不能与 -r / -p / --runs / --taxids / --taxid-file 合用")
+        return table_mode.run(a, eutils=eutils)
     ids = source.read_inputs(a)
     taxids = _taxids(a)
     if not (ids.runs or ids.projects or taxids):

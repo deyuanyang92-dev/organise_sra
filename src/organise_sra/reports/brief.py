@@ -13,7 +13,7 @@ from ..io.sheets import write_report
 from ..io.tsv import write_tsv
 from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, table_path, today
 from ..selection import type_predicate
-from .wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms
+from ..wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms, wants_worms
 
 BASE = ["family", "genus", "species", "data_type", "accession"]
 
@@ -60,7 +60,7 @@ def run(a):
     if bad:
         raise UsageError(f"table.tsv 没有这些列: {', '.join(bad)}")
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
-    cols, rows = brief_rows(table, types, add, load_worms(d, a) if a.worms else None)
+    cols, rows = brief_rows(table, types, add, load_worms(d, a) if wants_worms(a) else None)
     write_tsv(d / "brief.tsv", cols, rows)
     path = write_report(report_dir(a) / f"{name_of(a)}_brief_{today()}", {"brief": (cols, rows)}, a.report_format)[0]
     summary("brief", [f"{len(rows)} run, {len({r['species'] for r in rows} - {''})} 个种", f"-> {path}"])

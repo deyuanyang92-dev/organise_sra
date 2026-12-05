@@ -14,7 +14,7 @@ from ..io.tsv import write_tsv
 from ..ncbi.parse import norm_taxid
 from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, table_path, today
 from ..selection import type_predicate
-from .wormsmap import EXTRA_COLS, apply_row, load_worms
+from ..wormsmap import EXTRA_COLS, add_worms_argument, apply_row, load_worms, wants_worms
 
 COLS = ["family", "genus", "species", "category_derived", "Run", "Gb"]
 WORMS_COLS = COLS + EXTRA_COLS
@@ -50,9 +50,7 @@ def add_arguments(p):
     add_common(p)
     add_format(p)
     p.add_argument("--type", help="only these category_derived values (comma separated), default all")
-    p.add_argument("--worms", action="store_true",
-                   help="use worms.tsv (run the worms step first): WoRMS accepted names + class order worms_environment "
-                        "name_source ncbi_* columns; unmatched / ambiguous / phylum_mismatch rows keep NCBI names")
+    add_worms_argument(p)
 
 
 def main(argv):
@@ -63,7 +61,7 @@ def main(argv):
 def run(a):
     d = data_dir(a)
     table = load_table("result", table_path(a, d))[1]
-    worms = load_worms(d, a) if a.worms else None
+    worms = load_worms(d, a) if wants_worms(a) else None
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
     rows = result_rows(table, types, worms)
     rd = report_dir(a)

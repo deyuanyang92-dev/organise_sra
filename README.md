@@ -63,7 +63,7 @@ organise-sra doctor                                  # 体检: 各工具路径 /
 | `lineage` | 给 SRR 清单 / 表格补物种名与门–种阶元 | 清单 / 表 | 带阶元的表 |
 | `taxa` | Run / BioProject / TaxID → 完整阶元 | 号 | 一张 TSV |
 | `genome` | 全基因组组装可用数据，按物种汇总评级 | 类群 | 汇总表 |
-| `tools` | 检查 kingfisher 与各下载方法所需程序（`doctor` 更全） | — | 终端 |
+| `tools` | `doctor` 的别名：体检 + 检查 kingfisher 与各下载方法 | — | 终端 |
 
 ## 3. 实战场景
 

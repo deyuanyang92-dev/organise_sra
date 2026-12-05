@@ -18,7 +18,30 @@ def subparsers():
 
 
 def test_nineteen_commands():
+    """19 个子命令名保持不变 (含别名 lineage = taxa --table, tools = doctor; 别名在 0.x 内保留, 不新增命令)."""
     assert sorted(subparsers()) == sorted(NAMES) and len(NAMES) == 19
+
+
+def test_download_defaults_match_parser():
+    """tool_env.DOWNLOAD_DEFAULTS 与 download 解析器默认值一致 (configcmd 不再靠构建解析器取默认值)."""
+    from organise_sra import config, tool_env
+    from organise_sra.cli.parser import namespace_for
+    from organise_sra.fetch import download
+    ns = namespace_for(download.add_arguments, "download")
+    def norm(v):
+        return None if v == [] else v           # append 型选项: 解析器默认 None, 配置里的空值是 []
+
+    diff = {k: (tool_env.DOWNLOAD_DEFAULTS.get(k), getattr(ns, k, None)) for k in config.DOWNLOAD_KEYS
+            if norm(tool_env.DOWNLOAD_DEFAULTS.get(k)) != norm(getattr(ns, k, None))}
+    assert diff == {}
+
+
+def test_core_modules_do_not_import_fetch():
+    """共享核心 (config / tool_env / wormsmap / configcmd / ncbi) 不得反向依赖 fetch 或 reports (无环)."""
+    core = ["config.py", "tool_env.py", "wormsmap.py", "configcmd.py", "ncbi/eutils.py"]
+    bad = [f for f in core if re.search(r"^\s*(from\s+\.+(fetch|reports)\b|import\s+organise_sra\.(fetch|reports))",
+                                        (SRC / f).read_text(encoding="utf-8"), re.M)]
+    assert bad == []
 
 
 def test_every_option_has_help():
