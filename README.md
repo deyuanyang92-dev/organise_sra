@@ -252,6 +252,22 @@ LibraryStrategy=WGA 按 WGS 同一套阈值归类。推断列 `mt_assembly_deriv
 
 样本 = BioSample（空则 Run）；样本总量 = 同样本、同策略、同平台类型的 run 碱基和。LibrarySelection=PCR 的 WGS 不排除，只在 QC 表标 `WGS_selection_PCR`。
 
+## 分类阶元：`taxa`
+
+`organise-sra taxa` 把 Run、BioProject、TaxID 解析成 TaxID 和完整阶元，输出一张 TSV，不建项目目录。`taxonomy` 步骤用同一套解析，`taxonomy.tsv` 仍是原来的 8 列。
+
+```bash
+organise-sra taxa -r SRR123 ERR456 --out t.tsv      # run → TaxID（ENA 优先，查不到回退 NCBI）→ 阶元
+organise-sra taxa -p PRJEB64071 --out p.tsv         # 项目展开成 run，每个 run 一行
+organise-sra taxa --taxids 6340 46594 --out -       # 直接查 TaxID，输出到标准输出
+organise-sra taxa update-taxdump                    # 下载官方最新 taxdump 到缓存目录，建 SQLite 索引
+```
+
+- 阶元查询顺序（`--taxonomy-source auto`）：本地 taxdump → 缓存 `taxa.sqlite` → NCBI efetch；`local` 只用 taxdump，`remote` 不读 taxdump。`--no-cache` 不读写缓存。
+- taxdump 位置：`--taxdump DIR|tar.gz` > 环境变量 `ORGANISE_SRA_TAXDUMP` / `TAXONKIT_DB` > `taxa update-taxdump` 维护的副本。不会去猜别处的文件。索引先写临时文件再原子替换，源文件变了自动重建。
+- `--taxid-source auto|ena|ncbi`：Run/项目 → TaxID 的来源，输出列 `taxid_source` 记录每行用了哪个。
+- 输出列：`input input_type run bioproject taxid_source TaxID_input TaxID merged_note status ScientificName rank domain kingdom phylum class order family genus species genetic_code mito_genetic_code lineage_source`。`status`：ok / deleted（taxdump 的 delnodes）/ not_found / no_taxid。合并过的旧 TaxID 沿 merged.dmp 链解析（防环），`merged_note` 写明路径。顶层阶元列名固定为 `domain`，taxdump 与 efetch 里的 `superkingdom` 也归入该列。
+
 ## 为什么按 taxid 检索，不按 BioProject 绕路
 
 2026-10-27 实测：Polynoidae / Nereididae 按 taxid 直接检索不缺目标 run；BioProject 绕路补回 0 条，多出的全是非目标物种；且 Polynoidae 有 51 条 run 的 BioProject 为空，绕路反而会漏。
@@ -270,7 +286,7 @@ LibraryStrategy=WGA 按 WGS 同一套阈值归类。推断列 `mt_assembly_deriv
 | Annelida 盘点再跑（增量，NCBI 无变化） | 14,641 | 约 2.7 分钟（全量） | **7 秒**（0.5.0） | — |
 | Annelida 盘点再跑（新增 50、修改 25 个 run） | 14,641 | 同上 | **27 秒**（0.5.0；其中重写 Excel 9 秒） | — |
 
-提速做法：① 自动直连 NCBI，请求体 >1.2 KB 时走代理（见 `ncbi/eutils.py` 的 `DIRECT_MAX`）；② 请求按 NCBI 限速（无 key 3 次/秒、有 key 10 次/秒）并行，XML 每页 100 条；③ annotate 复用 runinfo 的检索结果；④ 阶元本地缓存 `~/.cache/organise_sra/taxonomy.tsv`（90 天）；⑤ 增量更新：列出全部 SRA UID 与上次比对得新增/删除，再按 `[MDAT]` 找修改过的 experiment，只重取这些，实测增量结果与全量逐行逐列一致。`--ncbi-proxy direct|env` 可强制连接方式。
+提速做法：① 自动直连 NCBI，请求体 >1.2 KB 时走代理（见 `ncbi/eutils.py` 的 `DIRECT_MAX`）；② 请求按 NCBI 限速（无 key 3 次/秒、有 key 10 次/秒）并行，XML 每页 100 条；③ annotate 复用 runinfo 的检索结果；④ 阶元本地缓存 `~/.cache/organise_sra/taxa.sqlite`（SQLite，90 天；旧 taxonomy.tsv 缓存不再读）；⑤ 增量更新：列出全部 SRA UID 与上次比对得新增/删除，再按 `[MDAT]` 找修改过的 experiment，只重取这些，实测增量结果与全量逐行逐列一致。`--ncbi-proxy direct|env` 可强制连接方式。
 
 与其他工具的对比见 [docs/benchmark.md](docs/benchmark.md)，设计见 [docs/design.md](docs/design.md)。
 

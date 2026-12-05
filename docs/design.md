@@ -63,6 +63,15 @@
 | `lists/selected_<tag>.tsv` / `lists/run_list_<tag>.txt` | 一个样本 / 一个 run | 筛选结果；run 清单一行一个，直接给 `kingfisher get --run-identifiers-list` |
 | `reports/*.xlsx` | — | Summary / Samples / shallow_WGS / deep_WGS / long_read_WGS / RNA-Seq / Hi-C / Other / Runs / QC / Query |
 
+### 3.1 分类阶元解析（`taxa/`）
+
+- 唯一入口 `taxa.lineage.Resolver`：taxdump（SQLite 索引）→ 缓存（`taxa.sqlite`，90 天）→ NCBI efetch（每批 100，批间并行）。`taxonomy` 步骤与 `taxa` 命令共用，`taxonomy.tsv` 仍是 8 列（TaxID, rank_derived, phylum…species），只取 Resolver 记录里的这几个字段。
+- taxdump 不设默认路径：`--taxdump`、`ORGANISE_SRA_TAXDUMP` / `TAXONKIT_DB`、`taxa update-taxdump` 维护的副本（下载 → md5 校验 → 建索引 → 原子替换）。显式给的路径不存在即报错。
+- `merged.dmp` 沿链解析，遇环或深度 >50 判 not_found 并写明链；`delnodes.dmp` 命中判 deleted。NCBI 在线查不到的号无法区分，一律 not_found。
+- 顶层阶元 `domain` 与旧名 `superkingdom` 在 taxdump 和 efetch XML 里都归为 `domain`。
+- Run/项目 → TaxID：`--taxid-source auto` 先问 ENA portal（search/filereport，带 `limit=0`，否则默认截断 10 万行），ENA 没有再回退 NCBI RunInfo，每行记 `taxid_source`。
+- 旧的 `taxonomy.tsv` 缓存不再读取，也不导入。
+
 ## 4. 数据类型判别（04）
 
 > 长读长（HiFi/CLR/ONT）判别规则、`download --type` 预设、SRA 受控词表均在 `typedict.json`，可用 `--type-dict` 覆盖，见 [typedict.md](typedict.md)；SRA 元数据模型见 [sra_metadata.md](sra_metadata.md)。

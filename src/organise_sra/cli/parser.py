@@ -14,7 +14,7 @@ COMMANDS = [
     ("runinfo", "steps.runinfo"), ("annotate", "steps.annotate"), ("taxonomy", "steps.taxonomy"),
     ("table", "steps.table"), ("select", "steps.select"), ("brief", "reports.brief"), ("dist", "reports.dist"),
     ("result", "reports.result"), ("worms", "reports.worms"), ("download", "fetch.download"),
-    ("tools", "fetch.kingfisher"), ("clean", "clean"),
+    ("tools", "fetch.kingfisher"), ("clean", "clean"), ("taxa", "taxa.command"),
 ]
 INVENTORY_STEPS = ["runinfo", "annotate", "taxonomy", "table", "select", "brief", "dist"]
 HELPS = {
@@ -28,6 +28,7 @@ HELPS = {
     "result": "一张交付表: family genus species category_derived Run Gb", "worms": "按学名核对 WoRMS",
     "download": "用 kingfisher 下载 run 清单, 可断点续跑", "tools": "检查下载软件与可用方法",
     "clean": "删可再生的中间文件",
+    "taxa": "Run / BioProject / TaxID -> TaxID -> 完整分类阶元 (本地 taxdump -> 缓存 -> NCBI)",
 }
 
 

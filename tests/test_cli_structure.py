@@ -17,8 +17,8 @@ def subparsers():
     return sub.choices
 
 
-def test_sixteen_commands():
-    assert sorted(subparsers()) == sorted(NAMES) and len(NAMES) == 16
+def test_seventeen_commands():
+    assert sorted(subparsers()) == sorted(NAMES) and len(NAMES) == 17
 
 
 def test_every_option_has_help():

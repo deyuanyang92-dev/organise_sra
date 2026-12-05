@@ -24,7 +24,7 @@ from ..ncbi.parse import xml_root
 
 BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
 ENA_FILEREPORT = ("https://www.ebi.ac.uk/ena/portal/api/filereport?result=read_run"
-                  "&fields=run_accession,study_accession&format=tsv&accession=")
+                  "&fields=run_accession,study_accession&format=tsv&limit=0&accession=")     # limit=0: 不截断 (默认 10 万行)
 
 
 class EutilsError(RuntimeError):
@@ -166,21 +166,25 @@ class Eutils:
                 self.sleep(2 ** i)
         raise EutilsError(f"{endpoint} 失败 {self.retries} 次: {last}")
 
-    def ena_runs(self, acc):
-        """ENA portal filereport: 项目/研究号 -> run 号列表 (NCBI 查不到时的兜底); 失败重试 3 次后抛 EutilsError."""
-        url = ENA_FILEREPORT + urllib.parse.quote(acc)
+    def ena_text(self, url, what, tries=3):
+        """GET 一个 ENA portal 网址, 返回文本; 失败重试 tries 次后抛 EutilsError. what 只用于日志与报错."""
         last = None
-        for i in range(3):
+        for i in range(tries):
             try:
                 body = _urlopen(url) if self.transport is _urlopen else self.transport(url)
                 break
             except Exception as e:
                 last = f"{type(e).__name__}: {e}"
-                runlog.request("ENA", "filereport", {"accession": acc}, None, last, i + 1)
+                runlog.request("ENA", "portal", {"what": what}, None, last, i + 1)
                 self.sleep(1 + i)
         else:
-            raise EutilsError(f"ENA 查询 {acc} 失败: {last}")
-        runlog.request("ENA", "filereport", {"accession": acc}, len(body), None, 1)
+            raise EutilsError(f"ENA 查询 {what} 失败: {last}")
+        runlog.request("ENA", "portal", {"what": what}, len(body), None, 1)
+        return body
+
+    def ena_runs(self, acc):
+        """ENA portal filereport: 项目/研究号 -> run 号列表 (NCBI 查不到时的兜底); 失败重试 3 次后抛 EutilsError."""
+        body = self.ena_text(ENA_FILEREPORT + urllib.parse.quote(acc), acc)
         runs = [x.split("\t")[0].strip() for x in body.splitlines()[1:]]
         return list(dict.fromkeys(x for x in runs if re.match(r"^[SED]RR\d+$", x)))
 

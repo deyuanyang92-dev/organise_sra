@@ -93,17 +93,37 @@ def norm_taxid(s):
     return s[:-2] if s.endswith(".0") else s
 
 
+LINEAGE_RANKS = ("domain", "kingdom", "phylum", "class", "order", "family", "genus", "species")
+
+
+def canon_rank(rank):
+    """NCBI 2025 起把 superkingdom 改名 domain; 两种写法都归到 domain, 其余原样."""
+    return "domain" if rank == "superkingdom" else rank
+
+
+def parse_taxonomy_records(xml):
+    """efetch db=taxonomy XML -> [{taxid, name, rank, lineage {domain…species}, genetic_code, mito_genetic_code,
+    aka [已合并的旧 TaxID]}]; 阶元名取该节点自身与祖先, 自身优先 (与 efetch LineageEx + 自身的顺序一致)."""
+    out = []
+    for t in xml_root(xml).findall("Taxon"):
+        lin = {}
+        for x in t.findall("LineageEx/Taxon") + [t]:
+            r = canon_rank(x.findtext("Rank", ""))
+            if r in LINEAGE_RANKS:
+                lin[r] = x.findtext("ScientificName", "")
+        out.append({"taxid": t.findtext("TaxId", ""), "name": t.findtext("ScientificName", ""),
+                    "rank": t.findtext("Rank", ""), "lineage": lin,
+                    "genetic_code": t.findtext("GeneticCode/GCId", ""),
+                    "mito_genetic_code": t.findtext("MitoGeneticCode/MGCId", ""),
+                    "aka": [a.text for a in t.findall("AkaTaxIds/TaxId") if a.text]})
+    return out
+
+
 def parse_taxonomy_xml(xml):
     """efetch db=taxonomy XML -> [{TaxID, rank_derived, phylum…species}]; 已合并的旧 taxid (AkaTaxIds) 也各给一行."""
     rows = []
-    for t in xml_root(xml).findall("Taxon"):
-        r = {"TaxID": t.findtext("TaxId", ""), "rank_derived": t.findtext("Rank", "")}
-        r.update({k: "" for k in RANKS})
-        for x in t.findall("LineageEx/Taxon") + [t]:
-            rank = x.findtext("Rank", "")
-            if rank in RANKS:
-                r[rank] = x.findtext("ScientificName", "")
+    for t in parse_taxonomy_records(xml):
+        r = {"TaxID": t["taxid"], "rank_derived": t["rank"], **{k: t["lineage"].get(k, "") for k in RANKS}}
         rows.append(r)
-        for aka in t.findall("AkaTaxIds/TaxId"):
-            rows.append({**r, "TaxID": aka.text})
+        rows += [{**r, "TaxID": aka} for aka in t["aka"]]
     return rows
