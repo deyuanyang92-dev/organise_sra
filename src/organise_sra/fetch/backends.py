@@ -274,6 +274,22 @@ def ena_sra_files(run, fetch=http_text):
     return sources.row_sra_files(rows[0]) if rows else []
 
 
+def ena_lookup(run, a, kind, fetch=None):
+    """单个 run 的 ENA 文件信息 (kind: "fastq" | "sra"), 先读 a.ena_cache / a.ena_sra_cache (批量查询或下载计划复用而来);
+    缓存里没有才查一次 filereport, 并同时回填 fastq 与 sra 两个缓存, 同一个 run 的后续查询 (换源 / 重试) 不再请求 ENA.
+    网络错误抛 OSError, 不写缓存 (下次还会再试)."""
+    for attr in ("ena_cache", "ena_sra_cache"):
+        if getattr(a, attr, None) is None:
+            setattr(a, attr, {})
+    cache = a.ena_cache if kind == "fastq" else a.ena_sra_cache
+    if run in cache:
+        return cache[run]
+    rows = parse_rows((fetch or http_text)(ENA_API.format(run=run)))
+    a.ena_cache.setdefault(run, row_files(rows[0]) if rows else [])
+    a.ena_sra_cache.setdefault(run, sources.row_sra_files(rows[0]) if rows else [])
+    return cache[run]
+
+
 def ena_batch(runs, fetch=None, chunk=ENA_CHUNK, sra=None, progress=None):
     """一批 run 的 ENA 文件信息, 每 chunk 个 run 一次查询 (放在并发池之前, worker 里不再逐条打 API).
     -> {run: [(url, md5, bytes)]} (fastq); 查询成功但没返回的 run 记为 [] (ENA 没有). 给 sra (dict) 时同时填入
@@ -404,9 +420,8 @@ def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, g
 def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry=False, extra=()):
     """ena-fastq 数据源: 用引擎 name (aria2 / axel / curl / wget) 下载一个 run 的全部 fastq. -> Outcome;
     dry 时 why 里放将执行的命令. 文件信息优先取 a.ena_cache (download 在并发前批量查好的); 缓存里没有才逐条查."""
-    cache = getattr(a, "ena_cache", None) or {}
     try:
-        files = cache[run] if run in cache else ena_files(run, fetch or http_text)
+        files = ena_lookup(run, a, "fastq", fetch)
     except OSError as e:
         return Outcome(False, f"查询 ENA 失败: {e}")
     if not files:
@@ -542,9 +557,7 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
             out = run_sra_http(src, name, run, a, tools, fq, log, locate, runner, dry, extra)
         elif src == "ena-sra":
             def locate():
-                files = (getattr(a, "ena_sra_cache", None) or {}).get(run)
-                if files is None:
-                    files = ena_sra_files(run, fetch)
+                files = ena_lookup(run, a, "sra", fetch)
                 return files[0] if files else (None, f"ena-sra: ENA 没有 {run} 的 sra_ftp", 0)
             out = run_sra_http(src, name, run, a, tools, fq, log, locate, runner, dry, extra)
         else:

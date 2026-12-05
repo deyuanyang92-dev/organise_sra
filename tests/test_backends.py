@@ -385,3 +385,41 @@ def test_old_option_names_removed():
     for old in ("--extraction-threads", "--kingfisher-args"):
         with pytest.raises(UsageError):
             download.main(["--name", TAXON, "-r", "SRR1", old, "1"])
+
+
+# ---- ENA URL 复用: 同一批 run 只查一次 ----------------------------------------------------------------
+
+def test_ena_lookup_one_request_fills_both_caches():
+    a = argparse.Namespace()
+    urls = []
+
+    def fetch(u):
+        urls.append(u)
+        return ena_tsv()
+    assert [x[0] for x in backends.ena_lookup(RUN, a, "fastq", fetch)] == [f"https://ftp.sra.ebi.ac.uk/vol1/fastq/{n}" for n in FILES]
+    assert backends.ena_lookup(RUN, a, "sra", fetch) == [] and backends.ena_lookup(RUN, a, "fastq", fetch)
+    assert len(urls) == 1 and RUN in a.ena_cache and RUN in a.ena_sra_cache
+
+
+def test_ena_lookup_error_not_cached():
+    a = argparse.Namespace(ena_cache={}, ena_sra_cache={})
+
+    def bad(u):
+        raise OSError("boom")
+    with pytest.raises(OSError):
+        backends.ena_lookup(RUN, a, "fastq", bad)
+    assert a.ena_cache == {} and backends.ena_lookup(RUN, a, "fastq", lambda u: ena_tsv())
+
+
+def test_batch_fails_each_run_queried_once_across_retries(project, fake, monkeypatch):
+    """批量查询失败 -> 逐条回退; 即使下载失败重试, 同一 run 的 filereport 也只请求一次."""
+    def http(url, timeout=60):
+        fake.queries.append(url)
+        if "portal/api/search" in url:
+            raise OSError("batch down")
+        return fake.ena
+    monkeypatch.setattr(backends, "http_text", http)
+    monkeypatch.setenv("FAKE_MODE", "partial")
+    assert go(project, ["--backend", "aria2", "--retries", "2"]) == 1
+    singles = [q for q in fake.queries if "portal/api/filereport" in q]
+    assert len(singles) == 1 and len([q for q in fake.queries if "portal/api/search" in q]) == 1
