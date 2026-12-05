@@ -41,14 +41,15 @@ from ..classify import add_assay_type, add_long_type, add_rna_type, classify_run
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
 from ..fetch import backends, config, doctor, downloaders, longread, merge, partial
+from ..fetch import plan as plan_mod
 from ..fetch import summary as summary_mod
 from ..fetch.kingfisher import auto_methods, check, child_env, report
 from ..fetch.reporter import Reporter
 from ..io.intable import classify, split_cell
-from ..io.tsv import columns, num, write_list, write_tsv
+from ..io.tsv import columns, num, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import parse_runinfo
-from ..paths import add_common, data_dir, identity, summary
+from ..paths import add_common, data_dir, identity, outdir_of, summary
 from ..source import add_file_argument, add_list_arguments
 
 # 不给 -m 时自动: 检查各方法所需程序 (tools.py), 按 ena-ascp > aws-http > prefetch > ena-ftp 取可用的;
@@ -483,6 +484,8 @@ def add_arguments(p):
     run.add_argument("--force", action="store_true", help="忽略完成标记与已有文件, 全部重下")
     run.add_argument("--no-verify", action="store_true", help="已有文件不做 gzip 完整性检查, 直接视为完成 (旧脚本行为)")
     run.add_argument("--check-only", action="store_true", help="只检查已下载情况, 不下载 (同旧脚本 --only-check)")
+    run.add_argument("--refresh-plan", action="store_true",
+                     help="忽略 state/download_plan.json (上次的 run 列表 / 大小 / ENA URL 缓存, 24 h 内复用), 重新联网生成计划")
     run.add_argument("--check-env", action="store_true", help="只做环境体检 (等同 organise-sra doctor) 后退出")
     run.add_argument("--dry-run", action="store_true", help="只打印将执行的下载命令")
     p.set_defaults(**{k: v for k, v in config.load_download().items() if k not in config.LIST_KEYS})
@@ -608,6 +611,16 @@ def confirm_long_read(a, total_mib):
         raise NotConfirmed(f"计划下载 {total_mib / 1024:.1f} GiB, 需要确认: 非终端运行请加 --yes")
     if input(f"下载 {total_mib / 1024:.1f} GiB? [y/N] ").strip().lower() not in ("y", "yes"):
         raise NotConfirmed("未确认, 未下载")
+    a.confirmed_now = True                 # 只有终端里真的答了 y 才记入 download_plan.json
+
+
+def confirm_reused(a, plan, fq, excl):
+    """复用下载计划时的确认: 已确认且剩余体积不超过当时确认的总量 -> 免 [y/N]; 否则按原规则询问."""
+    rem = plan_mod.remaining_gb(plan, fq, excl)
+    if plan_mod.confirmed_ok(plan, rem):
+        return
+    if planned(a) or rem > a.confirm_gb:
+        confirm_long_read(a, rem * 1024)
 
 
 def plan_long_read(a, eu):
@@ -671,6 +684,23 @@ def run_long_read(a, eutils):
         return None, 0, src
     confirm_long_read(a, sum(s["selected_MiB"] for s in sm))
     return sel, d, src
+
+
+def save_plan(a, d, fq, inputs, dec, runs, projects, src_desc, sizes, proj_rows, excl, probed):
+    """把本次展开的 run 列表 / 大小 / ENA URL 写进 state/download_plan.json (原子写). 失败只警告, 不影响下载."""
+    prev = dec.plan if dec.reused else None
+    expanded = (prev or {}).get("runinfo_expanded") or ("runinfo_expanded.tsv" if projects and proj_rows else None)
+    plan = plan_mod.build(inputs, runs, projects or (prev or {}).get("projects", []), src_desc, sizes, a.ena_cache,
+                          a.ena_sra_cache, expanded, prev=prev, confirmed_now=a.confirmed_now,
+                          probed=bool(probed) or prev is None or dec.kind == "refresh_urls")
+    try:
+        if dec.kind == "refresh_urls":                     # URL 重查后体积可能变大: 超过已确认总量须重新确认
+            confirm_reused(a, plan, fq, excl)
+            if a.confirmed_now:
+                plan.update(confirmed=True, confirmed_total_gb=plan["total_gb"])
+        plan_mod.save(d, plan)
+    except OSError as e:
+        print(f"[06_download] 警告: 无法写入 download_plan.json ({e})", file=sys.stderr)
 
 
 def run_pool(todo, work, jobs, rep=None):
@@ -794,12 +824,30 @@ def run(a, eutils=None):
     a.max_rate_bytes = downloaders.parse_rate(a.max_rate)
     a.ena_sra_cache = {}
     a.ena_cache = {}
+    a.confirmed_now = False
     # 输入先解析: 非法条目 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
     ids = None
+    dec = plan_mod.Decision("none")
+    inputs = {}
+    use_plan = not a.check_only and (planned(a) or a.runs or a.run_identifiers or a.bioprojects) \
+        and not (planned(a) and (a.dry_run or a.merge != "none"))      # 计划模式的 dry-run / 合并依赖 plan_meta, 不复用
     if planned(a):
         source.check(a)
         if not a.runinfo_file:
             source.read_inputs(a)
+    elif a.runs or a.run_identifiers or a.bioprojects:
+        source.check(a)
+        ids = source.read_inputs(a)
+    if use_plan:
+        inputs = plan_mod.fingerprint_inputs(a)
+        dec = plan_mod.decide(outdir_of(a), inputs, refresh=a.refresh_plan)
+        for m in dec.msgs:
+            print(f"[06_download] {m}")
+    if dec.reused:
+        d = data_dir(a)
+        runs, projects = [x["run"] for x in dec.plan["runs"]], []
+        srcs = [dec.plan.get("src_desc", "")]
+    elif planned(a):
         try:
             runs, d, src = run_long_read(a, eutils)
         except (EutilsError, OSError) as e:
@@ -808,13 +856,11 @@ def run(a, eutils=None):
         if runs is None:
             return d
         projects, srcs = [], [f"{layout.at(d, f'run_list_{plan_stem(a)}.txt')} ({src})"]
-    elif a.runs or a.run_identifiers or a.bioprojects:
-        source.check(a)
-        ids = source.read_inputs(a)
+    elif ids is not None:
         runs, projects = list(ids.runs), list(ids.projects)
         srcs = ([str(a.runs)] if a.runs else []) + (["-r"] if a.run_identifiers else []) + \
             (["-p"] if a.bioprojects else [])
-    if not planned(a):
+    if not planned(a) and not dec.reused:
         d = data_dir(a)
     if ids is None and not planned(a):
         path = layout.at(d, f"run_list_{a.tag}.txt")
@@ -827,6 +873,8 @@ def run(a, eutils=None):
             raise UsageError(f"{path} 有非法条目: " + " ".join(got.invalid[:10]))
         runs, projects, srcs = got.runs, got.projects, [str(path)]
     proj_rows = []
+    if dec.reused and dec.plan.get("runinfo_expanded"):
+        proj_rows = read_tsv(d / dec.plan["runinfo_expanded"], required=False)[1]
     if projects:
         try:
             cb, close = progress.query_progress("查询 RunInfo", len(projects))
@@ -852,6 +900,17 @@ def run(a, eutils=None):
     runs = list(dict.fromkeys(runs))
     excl = read_exclude(a.exclude)
     todo = [r for r in runs if r not in excl]
+    fq = Path(a.fastq_dir) if a.fastq_dir else d / "fastq"
+    if dec.reused:
+        kept = plan_mod.done_runs(fq, todo)
+        rem = len(todo) - len(kept)
+        if dec.kind == "reuse":
+            print(f"[06_download] 复用已有下载计划 ({len(runs)} runs, 已完成 {len(kept)}, 剩余 {rem})，"
+                  f"如需重查请加 --refresh-plan")
+            a.ena_cache, a.ena_sra_cache = plan_mod.ena_of(dec.plan)
+            confirm_reused(a, dec.plan, fq, excl)
+        else:
+            print(f"[06_download] 下载计划 URL 已过 {plan_mod.PLAN_URL_TTL_H}h, 仅重新查询 URL ({len(runs)} runs)")
     if projects:
         layout.out(d, "run_list_expanded.txt").write_text("".join(x + "\n" for x in runs))
         if proj_rows:   # 项目展开拿到的完整 RunInfo (含 BioSample/SampleName/ScientificName/Library*/Platform/bases/size_MB) 一并落盘
@@ -863,7 +922,6 @@ def run(a, eutils=None):
             if mib / 1024 > a.confirm_gb:
                 confirm_long_read(a, mib)
 
-    fq = Path(a.fastq_dir) if a.fastq_dir else d / "fastq"
     if not a.check_only:
         summary_mod.preflight(a, runs, todo, len(runs) - len(todo), fq)
     merge_key = merge_meta = None
@@ -916,23 +974,28 @@ def run(a, eutils=None):
         with LOCK, open(hist, "a", encoding="utf-8") as fh:
             fh.write(f"{datetime.datetime.now():%F %T}\t{run}\t{event}\t{method}\t{sec}\t{note}\n")
 
+    ran_batch = False
     if a.backend_name in downloaders.ENGINES and a.source in ("auto", "ena-fastq", "ena-sra") and not a.check_only:
         # ENA 文件信息在并发池之前批量查好
-        need = [r for r in todo if a.force or not (fq / ".done" / f"{r}.json").exists()]
+        need = [r for r in todo if (a.force or not (fq / ".done" / f"{r}.json").exists()) and r not in a.ena_cache]
+        ran_batch = bool(need)
         try:
             nchunk = -(-len(need) // backends.ENA_CHUNK)
             cb, close = progress.query_progress("ENA 批量查询", nchunk)
             try:
-                a.ena_cache = backends.ena_batch(need, sra=a.ena_sra_cache, progress=cb) if need else {}
+                a.ena_cache.update(backends.ena_batch(need, sra=a.ena_sra_cache, progress=cb) if need else {})
             finally:
                 close()
             print(f"[06_download] ENA 批量查询 {len(need)} 个 run (每批 {backends.ENA_CHUNK})")
         except OSError as e:
             print(f"[06_download] ENA 批量查询失败 ({e}); 改为每个 run 单独查询", file=sys.stderr)
-    sizes = {r["Run"]: num(r.get("size_MB")) * 1024 ** 2 for r in proj_rows if r.get("size_MB")}
+    sizes = plan_mod.sizes_of(dec.plan) if dec.reused else {}
+    sizes.update({r["Run"]: num(r.get("size_MB")) * 1024 ** 2 for r in proj_rows if r.get("size_MB")})
     for r in todo:
         if not sizes.get(r) and a.ena_cache.get(r):
             sizes[r] = sum(int(x[2] or 0) for x in a.ena_cache[r])
+    if use_plan:
+        save_plan(a, d, fq, inputs, dec, runs, projects, src_desc, sizes, proj_rows, excl, ran_batch)
     a.reporter = Reporter(todo, a.jobs, fq, sizes, backend=a.backend_name, source=a.source,
                           live=not getattr(a, "no_live", False))
     with a.reporter:
