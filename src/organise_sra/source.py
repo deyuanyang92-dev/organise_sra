@@ -81,7 +81,7 @@ def read_inputs(a):
     for x in (getattr(a, "run_identifiers", None) or []) + (getattr(a, "bioprojects", None) or []):
         classify(split_cell(x), ids)
     if ids.invalid:
-        raise UsageError(f"{len(ids.invalid)} 个条目不是 SRR/ERR/DRR 或 PRJ*/SRP/ERP/DRP 号: "
+        raise UsageError(f"{len(ids.invalid)} 个条目不是 SRR/ERR/DRR 或 PRJ*/SRP/ERP/DRP/SAM*/SRS/ERS/DRS 号: "
                          + " ".join(ids.invalid[:10]) + (" ..." if len(ids.invalid) > 10 else ""))
     return ids
 
@@ -109,7 +109,7 @@ def _too_many(acc, n, max_runs):
 
 
 def _ncbi_rows(eu, acc, max_runs):
-    term = f"{acc}[BioProject]" if acc.startswith("PRJ") else acc
+    term = f"{acc}[BioProject]" if acc.startswith("PRJ") else f"{acc}[BioSample]" if acc.startswith("SAM") else acc
     r = eu.esearch("sra", term)
     if r["count"] == 0:
         return []
@@ -118,7 +118,11 @@ def _ncbi_rows(eu, acc, max_runs):
     rows = []
     for page in eu.efetch_history("sra", r["webenv"], r["query_key"], r["count"], rettype="runinfo", retmode="text"):
         rows += parse_runinfo(page)
-    if not acc.startswith("PRJ"):
+    if acc.startswith("SAM"):
+        rows = [x for x in rows if x.get("BioSample") == acc]
+    elif acc[1:3] == "RS":
+        rows = [x for x in rows if x.get("Sample") == acc]
+    elif not acc.startswith("PRJ"):
         rows = [x for x in rows if x.get("SRAStudy") == acc]
     return rows
 

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from ..cli.parser import parse_strict
 from ..exceptions import UsageError
+from . import config
 
 CONDA_BASES = ("~/miniforge3", "~/mambaforge", "~/miniconda3", "~/anaconda3", "/opt/conda")
 ASCP_HOST = ("fasp.sra.ebi.ac.uk", 33001)          # ENA 官方 Aspera 端点
@@ -72,7 +73,7 @@ def find_kingfisher(path=None, conda_env=None):
         if c.is_file() and os.access(c, os.X_OK):
             return str(c.absolute())
         raise UsageError(f"{c} 不存在或不可执行")
-    cands += [os.environ.get("KINGFISHER"), shutil.which("kingfisher")]
+    cands += [os.environ.get("KINGFISHER"), config.tool_path("kingfisher"), shutil.which("kingfisher")]
     cands += [b / "envs" / "kingfisher" / "bin" / "kingfisher" for b in conda_bases()]
     for c in cands:
         if c and Path(c).is_file() and os.access(c, os.X_OK):
@@ -85,7 +86,7 @@ def child_env(kf):
     去掉 aria2c 不支持的 socks 形式 all_proxy (http_proxy 保留)."""
     env = dict(os.environ)
     bin_dir = Path(kf).parent
-    extra = [str(bin_dir)]
+    extra = [str(bin_dir), *(d for d in config.tool_dirs() if d != str(bin_dir))]     # 配置过的 ascp 等工具的目录
     for d in ("~/.aspera/sdk", "~/.aspera/connect/bin"):
         d = Path(d).expanduser()
         if (d / "ascp").exists():

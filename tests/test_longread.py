@@ -399,14 +399,12 @@ def test_runinfo_file_input(tmp_path, monkeypatch):
     ["-p", "PRJEB64071", "--type", "nosuch", "--dry-run"],
     ["-p", "PRJEB64071", "--type", "wgs", "--include-unknown", "--dry-run"],
     ["-p", "PRJEB64071", "--max-gb", "0", "--dry-run"],
-    ["-r", "ERR11673233", "--type", "wgs", "--dry-run"],
     ["-p", "PRJEB64071", "--long-read", "both", "--max-gb", "0", "--dry-run"],
     ["-p", "PRJEB64071", "--long-read", "both", "--max-gb", "-1", "--dry-run"],
     ["--taxon", "Polynoidae", "--long-read", "hifi", "--dry-run"],
     ["-p", "PRJEB64071", "--long-read", "pacbio"],
     ["-p", "PRJEB64071", "--over-limit", "smallest"],
     ["-p", "PRJEB64071", "--include-unknown"],
-    ["-r", "ERR11673233", "--long-read", "both", "--dry-run"],
     ["--long-read", "both", "--dry-run"],
     ["-p", "PRJEB64071", "--runinfo-file", "x.csv", "--long-read", "both"],
 ])
@@ -426,7 +424,7 @@ def test_invalid_long_read_lists_choices(tmp_path, monkeypatch, capsys):
 def test_help_lists_long_read_options(capsys):
     with pytest.raises(SystemExit):
         from organise_sra.cli.parser import build_parser
-        build_parser().parse_args(["download", "-h"])
+        build_parser().parse_args(["download", "--full-help"])
     out = capsys.readouterr().out
     for opt in ("--long-read", "--max-gb", "--over-limit", "--include-unknown", "--confirm-gb", "--max-runs"):
         assert opt in out

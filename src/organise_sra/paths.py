@@ -20,7 +20,7 @@ def add_name(p):
 
 def add_common(p):
     add_name(p)
-    p.add_argument("-o", "--outdir", help="输出目录, 默认 ./<name>_sra (清单模式 --runs/-r/-p 为当前目录)")
+    p.add_argument("-o", "--outdir", "--output-directory", dest="outdir", help="输出目录, 默认 ./<name>_sra (清单模式 --runs/-r/-p 为当前目录)")
     p.add_argument("--report-dir", help="Excel 输出目录, 默认 <outdir>/reports")
     add_ncbi(p)
 

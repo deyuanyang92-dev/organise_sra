@@ -16,6 +16,7 @@
   organise-sra genome --taxon Nereididae                  # 整理全基因组组装可用数据 (HiFi/ONT/Hi-C/WGS/RNA), 按物种
   organise-sra taxa -r SRR123 -p PRJEB64071 --out t.tsv   # Run/项目/TaxID -> TaxID -> 完整阶元; taxa update-taxdump 更新本地 taxdump
   organise-sra tools --conda-env kingfisher          # 检查下载软件与可用方法
+  organise-sra config show | set tools.kingfisher PATH | init --detect-tools   # 用户级默认配置与工具路径
   organise-sra <命令> -h                              # 各命令参数
 
 inventory = runinfo annotate taxonomy table select brief dist (不下载); 每步只读上一步的 TSV、只写自己的,

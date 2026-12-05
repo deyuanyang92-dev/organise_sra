@@ -129,12 +129,12 @@ def ns(backend="auto", methods=None, kb=None):
 def test_auto_order_aria2_kingfisher_wget_sratools():
     allt = tools(aria2c=1, wget=1, prefetch=1, fasterq_dump=1)
     assert backends.choose(ns(), allt, "/kf")[0] == "aria2"
-    assert backends.choose(ns(), tools(wget=1, prefetch=1, fasterq_dump=1), "/kf")[0] == "kingfisher"
+    assert backends.choose(ns(), tools(wget=1, prefetch=1, fasterq_dump=1), "/kf")[0] == "wget"      # 原生下载在前, kingfisher 作回退
+    assert backends.choose(ns(), tools(prefetch=1, fasterq_dump=1), "/kf")[0] == "kingfisher"
     assert backends.choose(ns(), tools(wget=1, prefetch=1, fasterq_dump=1), None)[0] == "wget"
     assert backends.choose(ns(), tools(prefetch=1, fasterq_dump=1), None)[0] == "sra-tools"
     assert backends.choose(ns(methods=["aws-http"]), allt, "/kf")[0] == "kingfisher"     # -m 让 kingfisher 优先
-    with pytest.raises(UsageError, match="一个都没找到"):
-        backends.choose(ns(), tools(), None)
+    assert backends.choose(ns(), tools(), None)[0] == "urllib"      # 什么工具都没装: 纯标准库兜底, 不再报错
     with pytest.raises(UsageError, match="aria2c"):
         backends.choose(ns("aria2"), tools(wget=1), None)
 
@@ -387,6 +387,6 @@ def test_kingfisher_cmd_threads_and_extra():
 
 
 def test_old_option_names_removed():
-    for old in ("--extraction-threads", "--download-threads", "--kingfisher-args"):
+    for old in ("--extraction-threads", "--kingfisher-args"):
         with pytest.raises(UsageError):
             download.main(["--name", TAXON, "-r", "SRR1", old, "1"])

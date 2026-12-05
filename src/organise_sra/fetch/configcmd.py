@@ -1,0 +1,231 @@
+"""organise-sra config: 查看 / 修改用户级配置 ~/.config/organise_sra/config.json (ORGANISE_SRA_CONFIG 可换路径).
+
+  organise-sra config path                       # 配置文件位置
+  organise-sra config show                       # 生效的配置 (每项标 default / config 来源) 与工具解析结果
+  organise-sra config init --detect-tools        # 生成配置文件, 并把自动找到的下载工具路径填进去
+  organise-sra config set tools.kingfisher /path/to/kingfisher
+  organise-sra config set download.threads 8     # download. 前缀可省; 别名 download_threads output_format ...
+  organise-sra config unset tools.kingfisher
+  organise-sra config reset --yes               # 删除配置文件, 回到内置默认
+优先级: 命令行参数 > config.json > 内置默认. 写入前校验, 值不合法退出码 2.
+"""
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import sys
+from pathlib import Path
+
+from ..cli.parser import StrictParser, subparser
+from ..exceptions import UsageError
+from . import config
+
+ACTIONS = ["path", "show", "init", "set", "unset", "reset"]
+# --detect-tools 与 show 里解析 tools 用的程序名 (配置键 -> 可执行文件名)
+PROGRAMS = {"kingfisher": "kingfisher", "iseq": "iseq", "aria2c": "aria2c", "prefetch": "prefetch",
+            "fasterq_dump": "fasterq-dump", "ascp": "ascp"}
+
+
+def add_arguments(p):
+    sub = p.add_subparsers(dest="action", metavar="动作", parser_class=StrictParser)
+    sub.required = True
+    subparser(sub, "path", "打印配置文件路径")
+    subparser(sub, "show", "显示生效的配置 (含来源) 与工具解析结果; NCBI API key 只显示是否已设")
+    i = subparser(sub, "init", "生成配置文件 (已存在则不覆盖)")
+    i.add_argument("--detect-tools", action="store_true", help="把 PATH / conda 环境里找到的下载工具路径写进 tools 段")
+    i.add_argument("--force", action="store_true", help="文件已存在时也覆盖")
+    s = subparser(sub, "set", "设置一项: set <键> <值>")
+    s.add_argument("key", help="tools.<名> 或 download.<键>; download. 前缀可省, 别名: " + ", ".join(config.ALIASES))
+    s.add_argument("value", help="值; 列表用逗号 / 空格分隔 (backend_args 按 shell 规则拆分)")
+    u = subparser(sub, "unset", "删除一项 (回到默认 / 自动查找)")
+    u.add_argument("key", help="同 set")
+    r = subparser(sub, "reset", "删除整个配置文件")
+    r.add_argument("--yes", action="store_true", help="不询问直接删除 (非交互环境必须加)")
+
+
+def split_key(key):
+    """'tools.kingfisher' / 'download.threads' / 'threads' / 'download_threads' -> (段, 规范键)."""
+    sec, _, name = key.partition(".")
+    if not name:
+        sec, name = "download", key
+    if sec not in ("download", "tools"):
+        raise UsageError(f"未知配置段 {sec!r}; 键应写成 tools.<名> 或 download.<键>")
+    name = name.replace("-", "_")
+    if sec == "download":
+        name = config.ALIASES.get(name, name)
+        if name not in config.DOWNLOAD_KEYS:
+            raise UsageError(f"未知 download 键 {name!r}; 可用: {', '.join(config.DOWNLOAD_KEYS)}")
+    elif name not in config.TOOL_KEYS:
+        raise UsageError(f"未知 tools 键 {name!r}; 可用: {', '.join(config.TOOL_KEYS)}")
+    return sec, name
+
+
+def convert(name, text):
+    """命令行文本 -> download.<name> 期望类型的值 (类型 / 取值的最终校验在 config.save)."""
+    typ = config.DOWNLOAD_KEYS[name][0]
+    try:
+        if typ is int:
+            return int(text)
+        if typ is float:
+            return float(text)
+    except ValueError:
+        raise UsageError(f"download.{name} 应为 {typ.__name__}, 实际 {text!r}") from None
+    if typ is list:
+        return shlex.split(text) if name in config.LIST_KEYS else [x for x in re.split(r"[,\s]+", text) if x]
+    return text
+
+
+def run(a):
+    return {"path": do_path, "show": do_show, "init": do_init, "set": do_set, "unset": do_unset,
+            "reset": do_reset}[a.action](a)
+
+
+def do_path(a):
+    print(config.path())
+    return 0
+
+
+def builtin_defaults():
+    """内置默认 (不含 config.json): 在指向不存在文件的 ORGANISE_SRA_CONFIG 下建 download 解析器取默认值."""
+    from . import download
+    old = os.environ.get(config.ENV)
+    os.environ[config.ENV] = os.path.join(os.devnull, "none.json")
+    try:
+        p = StrictParser(prog="organise-sra download")
+        download.add_arguments(p)
+        got = {k: p.get_default(k) for k in config.DOWNLOAD_KEYS}
+        return {k: (None if v == argparse.SUPPRESS else v) for k, v in got.items()}
+    finally:
+        if old is None:
+            os.environ.pop(config.ENV, None)
+        else:
+            os.environ[config.ENV] = old
+
+
+def resolve_tool(key):
+    """-> (路径或 '', 来源, 状态). 顺序同运行时: config -> PATH -> conda 环境."""
+    from . import backends, kingfisher
+    val = config.read()["tools"].get(key, "").strip()
+    if val:
+        try:
+            config.check_tool(key, val)
+        except UsageError as e:
+            return val, "config", "无效: " + str(e).split(": ", 1)[-1]
+        return str(Path(val).expanduser()), "config", "ok"
+    if key == "ascp_key":
+        k = kingfisher.ascp_key()
+        return (k or ""), ("auto" if k else ""), ("ok" if k else "未找到")
+    prog = PROGRAMS[key]
+    p = shutil.which(prog)
+    if p:
+        return p, "PATH", "ok"
+    if key == "kingfisher":
+        p = kingfisher.find_kingfisher()
+    else:
+        p = backends.find_tool(prog, None)
+    return (p or ""), ("conda" if p else ""), ("ok" if p else "未找到")
+
+
+def ncbi_key_status():
+    if os.environ.get("NCBI_API_KEY"):
+        return "已设 (环境变量 NCBI_API_KEY)"
+    f = Path.home() / ".config" / "organise_sra" / "ncbi.json"
+    try:
+        if f.is_file() and json.loads(f.read_text(encoding="utf-8")).get("api_key"):
+            return f"已设 ({f})"
+    except (ValueError, OSError):
+        pass
+    return "未设"
+
+
+def do_show(a):
+    p = config.path()
+    data = config.read()
+    print(f"配置文件: {p} ({'存在' if p.is_file() else '不存在, 全部用内置默认'})")
+    print("[download]  (命令行参数优先于这里)")
+    dflt = builtin_defaults()
+    for k in config.DOWNLOAD_KEYS:
+        if k in data["download"]:
+            val, src = data["download"][k], "config"
+        else:
+            val, src = dflt.get(k), "default"
+        print(f"  {k:<15} {json.dumps(val, ensure_ascii=False):<28} [{src}]")
+    print("[tools]  (空 = 运行时从 PATH / conda 环境自动找)")
+    for k in config.TOOL_KEYS:
+        path, src, status = resolve_tool(k)
+        print(f"  {k:<15} {path or '-':<40} [{src or '-'}] {status}")
+    print(f"[ncbi]  API key: {ncbi_key_status()} (只读; 用 --api-key / NCBI_API_KEY / ncbi.json 设置)")
+    return 0
+
+
+def detect_tools():
+    out = {}
+    for k in config.TOOL_KEYS:
+        path, src, status = resolve_tool(k)
+        if path and status == "ok" and src != "config":
+            out[k] = path
+    return out
+
+
+def do_init(a):
+    p = config.path()
+    if p.exists() and not a.force:
+        print(f"[config] {p} 已存在, 未覆盖 (要重写加 --force; 修改单项用 config set)", file=sys.stderr)
+        return 1
+    data = {"download": {}, "tools": detect_tools() if a.detect_tools else {}}
+    config.save(data)
+    found = len(data["tools"])
+    print(f"[config] 已生成 {p}" + (f"; 自动找到 {found} 个工具" if a.detect_tools else "; 各项留空, 运行时自动查找"))
+    return 0
+
+
+def do_set(a):
+    sec, name = split_key(a.key)
+    data = config.read()
+    if sec == "tools":
+        val = config.check_tool(name, a.value)
+        if not val:
+            raise UsageError(f"tools.{name} 不能设为空; 要清空用 organise-sra config unset tools.{name}")
+    else:
+        val = convert(name, a.value)
+    data[sec][name] = val
+    p = config.save(data)
+    print(f"[config] {sec}.{name} = {json.dumps(val, ensure_ascii=False)}  ({p})")
+    return 0
+
+
+def do_unset(a):
+    sec, name = split_key(a.key)
+    data = config.read()
+    if name not in data[sec]:
+        print(f"[config] {sec}.{name} 本来就没设置")
+        return 0
+    del data[sec][name]
+    config.save(data)
+    print(f"[config] 已删除 {sec}.{name}")
+    return 0
+
+
+def do_reset(a):
+    p = config.path()
+    if not p.is_file():
+        print(f"[config] {p} 不存在, 无需重置")
+        return 0
+    if not a.yes:
+        if not sys.stdin.isatty():
+            raise UsageError("reset 会删除配置文件; 非交互环境请加 --yes")
+        if input(f"删除 {p}? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("[config] 已取消")
+            return 1
+    p.unlink()
+    print(f"[config] 已删除 {p}")
+    return 0
+
+
+def main(argv):
+    p = StrictParser(prog="organise-sra config", description=__doc__.split("\n")[0],
+                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_arguments(p)
+    return run(p.parse_args(argv))

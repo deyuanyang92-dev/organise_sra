@@ -20,6 +20,8 @@
 输出 (--outdir, 默认 ./<name>_sra): fastq/ (--fastq-dir), fastq/logs/<run>.log,
   download_status.tsv, runs_failed.txt (可直接作 --runs 重跑), state/download_history.tsv (每次尝试追加一行)
 """
+import argparse
+import copy
 import datetime
 import gzip
 import json
@@ -39,9 +41,9 @@ from ..classify import add_assay_type, add_long_type, add_rna_type, classify_run
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
 from ..fetch import backends, config, downloaders, longread, merge, partial
-from ..fetch.kingfisher import auto_methods, check, report
+from ..fetch.kingfisher import auto_methods, check, child_env, report
 from ..fetch.reporter import Reporter
-from ..io.intable import PROJ
+from ..io.intable import classify, split_cell
 from ..io.tsv import columns, num, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import parse_runinfo
@@ -55,6 +57,16 @@ DEFAULT_METHODS = ["aws-http", "prefetch", "ena-ftp"]      # 检查失败时的�
 OLD_METHODS = ["aws-http", "aws-cp", "gcp-cp", "ena-ascp", "ena-ftp", "prefetch"]   # 旧脚本默认
 METHODS = ["aws-http", "prefetch", "aws-cp", "gcp-cp", "ena-ascp", "ena-ftp", "ngdc-ascp", "ngdc-http"]
 FORMATS = ["sra", "fastq", "fastq.gz", "fasta", "fasta.gz"]
+CORE_DESTS = ("target", "outdir", "formats", "type", "merge", "head_gb", "dry_run", "force")   # -h 精简帮助里列出的参数
+SHORT_DESC = "下载 SRA 数据 (默认 fastq.gz). TARGET 自动识别: 单个 accession、run/项目/样本清单文件、已有项目目录."
+EXAMPLES = """示例:
+  organise-sra download SRR12118866                         单个 run -> ./fastq/
+  organise-sra download PRJNA123456 -o data                 整个 BioProject (也可给 SAMN*/SRS* 样本号)
+  organise-sra download ids.txt --type hifi --merge sample  清单 (run / 项目 / 样本可混合), 只下 HiFi, 按样本合并
+  organise-sra download SRR12118866 --head-gb 1             只取前 1 Gb (快速测试 / 线粒体组装)
+  organise-sra download failed_runs.txt                     重跑上次失败的 run
+默认零配置: 自动选下载引擎与数据源 (aria2c > curl > urllib, 缺 ENA 文件时回退 prefetch + fasterq-dump), 断点续传,
+失败的 run 不中断整批, 写入 <outdir>/failed_runs.txt. 默认值可写进 ~/.config/organise_sra/config.json (命令行优先)."""
 DEFAULT_MAX_GB = 20
 DEFAULT_CONFIRM_GB = 200
 STATUS_COLS = ["Run", "status", "method", "seconds", "size_Gb", "files", "note", "partial_mode", "partial_target"]
@@ -132,6 +144,26 @@ def gb(files):
 
 
 def download_one(run, a, kf, env, fq, history):
+    """下载一个 run; auto 模式下原生下载失败后, 依次回退到 a.fallbacks 里的 kingfisher / iseq / sra-tools."""
+    row = _download_one(run, a, kf, env, fq, history)
+    if row["status"] != "failed" or a.dry_run or a.check_only or a.partial:
+        return row
+    notes = [f"{a.backend_name}: {row['note']}"]
+    for fb in getattr(a, "fallbacks", []):
+        b = copy.copy(a)                               # a 在线程池里共享, 每次回退用副本
+        b.backend_name = fb
+        history(run, "fallback_backend", fb, 0, f"{a.backend_name} 失败; 改用 {fb}")
+        row = _download_one(run, b, kf, child_env(kf) if fb == "kingfisher" and kf else env, fq, history)
+        if row["status"] != "failed":
+            row["note"] = "; ".join([*notes, f"回退 {fb} 成功", row["note"]]).strip("; ")
+            return row
+        notes.append(f"{fb}: {row['note']}")
+    if len(notes) > 1:
+        row["note"] = " | ".join(notes)[:600]
+    return row
+
+
+def _download_one(run, a, kf, env, fq, history):
     done = fq / ".done" / f"{run}.json"
     log = fq / "logs" / f"{run}.log"
     row = {"Run": run, "status": "", "method": "", "seconds": "", "size_Gb": "", "files": "", "note": "",
@@ -256,6 +288,8 @@ def download_backend(run, a, fq, history, row, files, done):
             fh.flush()
             if name == "sra-tools":
                 out = backends.run_sratools(run, a, tools, fq, fh, dry=a.dry_run, extra=extra)
+            elif name == "iseq":
+                out = backends.run_iseq(run, a, tools, fq, fh, dry=a.dry_run, extra=extra)
             else:
                 out = backends.run_http(name, run, a, tools, fq, fh, gz_ok, dry=a.dry_run, extra=extra)
                 for k, (_src, why) in enumerate(out.hops):
@@ -315,7 +349,38 @@ def write_done(path, run, method, files, sec, extra=None):
     os.replace(tmp, path)
 
 
+class HelpAction(argparse.Action):
+    """-h 精简帮助 / --full-help 全部参数 (按组)."""
+
+    def __init__(self, option_strings, dest, full=False, help=None):
+        super().__init__(option_strings, dest, nargs=0, default=argparse.SUPPRESS, help=help)
+        self.full = full
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(parser.format_help() if self.full else short_help(parser))
+        parser.exit()
+
+
+def short_help(parser):
+    f = argparse.RawDescriptionHelpFormatter(parser.prog, max_help_position=28)
+    f.add_usage("organise-sra download [TARGET] [选项]", [], [])
+    f.add_text(SHORT_DESC)
+    f.start_section("核心参数")
+    f.add_arguments([x for x in parser._actions if x.dest in CORE_DESTS])
+    f.end_section()
+    f.add_text(EXAMPLES)
+    f.add_text("全部参数: organise-sra download --full-help")
+    return f.format_help()
+
+
 def add_arguments(p):
+    p.conflict_handler = p._optionals.conflict_handler = "resolve"      # 自带 -h (精简帮助) 覆盖 argparse 默认的
+    p.add_argument("target", nargs="?", metavar="TARGET",
+                   help="要下载的对象, 自动识别: run 号 (SRR/ERR/DRR)、BioProject (PRJ*/SRP/ERP/DRP)、BioSample (SAM*)、"
+                        "SRA 样本 (SRS/ERS/DRS); 或清单文件 (一行一个, 可混合, 非空非 # 行); 或已有项目目录 (如 Annelida_sra)")
+    p.add_argument("-h", "--help", action=HelpAction, help="显示这个精简帮助")
+    p.add_argument("--full-help", action=HelpAction, full=True, help="显示全部参数")
+    p.add_argument("--help-full", action=HelpAction, full=True, help=argparse.SUPPRESS)
     add_common(p)
     add_list_arguments(p)
     add_file_argument(p)
@@ -362,21 +427,26 @@ def add_arguments(p):
     bk.add_argument("--max-rate", help="每个下载进程的限速, 如 50M / 500K / 1G (字节/秒); 总限速约等于 -j x --max-rate; "
                                        "只对 aria2 / axel / curl / wget 生效 [不限]")
     bk.add_argument("--backend", choices=["auto", *backends.BACKENDS], default="auto",
-                    help="旧参数, 兼容: aria2 / axel / curl / wget = --source auto --downloader 该引擎; sra-tools = "
+                    help="旧参数, 兼容 (iseq = 调用 iseq -i RUN -g, 路径可由 config 的 tools.iseq 指定): aria2 / axel / curl / wget = --source auto --downloader 该引擎; sra-tools = "
                          "--source sra-tools; kingfisher = 独立后端 (-m 选方法, 自动顺序 aws-http > prefetch > ena-ftp > "
                          "ena-ascp). 显式给出且与显式 --source / --downloader 冲突时报错 [auto]")
-    kfo = p.add_argument_group("kingfisher 选项")
-    kfo.add_argument("-m", "--methods", nargs="+", choices=METHODS,
-                     help="依次尝试的下载方法 [自动: 检查软件后按 ena-ascp aws-http prefetch ena-ftp 取可用的]; "
+    kfo = p.add_argument_group("下载参数 (与 kingfisher 同名同义)")
+    kfo.add_argument("-m", "--download-methods", dest="methods", nargs="+", choices=["auto", *METHODS],
+                     help="依次尝试的 kingfisher 下载方法 [auto: 内置回退链, 不依赖 kingfisher; 给了具体方法才走 kingfisher]; "
                           f"旧脚本默认: {' '.join(OLD_METHODS)}")
-    kfo.add_argument("-f", "--formats", nargs="+", default=["fastq.gz"], choices=FORMATS,
-                     help="可接受的输出格式, 给多个时尽量少转换 [fastq.gz]")
+    kfo.add_argument("--methods", dest="methods", nargs="+", choices=["auto", *METHODS], default=argparse.SUPPRESS,
+                     help=argparse.SUPPRESS)
+    kfo.add_argument("-f", "--output-format", dest="formats", nargs="+", default=["fastq.gz"], choices=FORMATS,
+                     help="输出格式 fastq.gz / fastq / sra (多个时尽量少转换) [fastq.gz]")
+    kfo.add_argument("--formats", dest="formats", nargs="+", choices=FORMATS, default=argparse.SUPPRESS,
+                     help=argparse.SUPPRESS)
     kfo.add_argument("-j", "--jobs", type=int, default=dft["jobs"], help=f"同时下载的 run 数 [{dft['jobs']}]")
     kfo.add_argument("-t", "--threads", type=int, default=dft["threads"],
                      help="每个 run 的 CPU 线程: fasterq-dump -e、pigz -p、kingfisher -t 与 --download-threads (上限 16) "
                           f"[{dft['threads']}]")
-    kfo.add_argument("--connections", type=int, default=dft["connections"],
+    kfo.add_argument("--download-threads", dest="connections", type=int, default=dft["connections"],
                      help=f"aria2c / axel 单文件连接数 (上限 16); 总连接数约 -j x 本值 [{dft['connections']}]")
+    kfo.add_argument("--connections", dest="connections", type=int, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     kfo.add_argument("--backend-args", action="append", default=None, metavar="ARGS",
                      help="原样追加给当前后端 (aria2c / wget / kingfisher get / prefetch) 的参数, 按 shell 引号规则拆分, "
                           "可多次给; 值以 - 开头时须写成 --backend-args='--max-overall-download-limit=50M'. 后端自动回退到 sra-tools 时不传")
@@ -419,6 +489,31 @@ def main(argv, eutils=None):
     return run(parse_strict(argv, add_arguments, "download"), eutils=eutils)
 
 
+def apply_target(a):
+    """位置参数 TARGET -> 现有输入选项: 已有目录 = 项目模式 (-o 指向它); 文件 = --runs; 单个 accession = -r / -p."""
+    t = getattr(a, "target", None)
+    if not t:
+        return
+    if a.runs or a.run_identifiers or a.bioprojects or a.runinfo_file:
+        raise UsageError("TARGET 不能与 --runs / -r / -p / --runinfo-file 同时给")
+    path = Path(t)
+    if path.is_dir():
+        if a.outdir and Path(a.outdir) != path:
+            raise UsageError(f"TARGET {t} 是项目目录, 与 -o {a.outdir} 冲突")
+        a.outdir = t
+    elif path.is_file():
+        a.runs = t
+    else:
+        ids = classify(split_cell(t))
+        if ids.invalid or len(ids.runs) + len(ids.projects) != 1:
+            raise UsageError(f"TARGET {t!r} 不是 run / BioProject / BioSample / SRS 号, 也不是存在的清单文件或项目目录 "
+                             f"(相对当前目录 {Path.cwd()})")
+        if ids.runs:
+            a.run_identifiers = ids.runs
+        else:
+            a.bioprojects = ids.projects
+
+
 def planned(a):
     """是否走 "先算计划再下载" 的模式 (--long-read / --type / --max-gb / --max-run-gb 任一)."""
     return bool(a.long_read or a.type or a.platform or a.max_gb is not None or a.max_run_gb is not None)
@@ -455,13 +550,10 @@ def check_long_read(a):
         raise UsageError(f"--confirm-gb 须为正数, 收到 {a.confirm_gb:g}")
     if not (a.runs or a.run_identifiers or a.bioprojects or a.runinfo_file):
         raise UsageError("--long-read / --type / --max-gb 须给输入: -p 项目号、带项目号的 --runs 或 --runinfo-file")
-    runs = [x for x in a.run_identifiers or [] if not PROJ.match(x.upper())]
-    if runs:
-        raise UsageError("按类型/限量下载只接受项目号 (PRJ*/SRP/ERP/DRP); -r 里有: " + " ".join(runs[:10]))
 
 
 def long_read_rows(a, eu):
-    """-> (RunInfo 行 [带 input_bioproject], 输入项目号列表, 来源说明). 只接受项目号或 RunInfo 文件."""
+    """-> (RunInfo 行 [带 input_bioproject], 分组键列表, 来源说明). 输入可含 run 号 / 项目 / 样本 (按 Run 去重) 或 RunInfo 文件."""
     if a.runinfo_file:
         path = Path(a.runinfo_file)
         if not path.exists():
@@ -474,16 +566,29 @@ def long_read_rows(a, eu):
         rows = [{**r, "input_bioproject": r["BioProject"]} for r in rows]
         return rows, sorted({r["input_bioproject"] for r in rows}), str(path)
     ids = source.read_inputs(a)
-    if ids.runs:
-        raise UsageError("按类型/限量下载只接受项目号 (PRJ*/SRP/ERP/DRP); 清单里有 run 号: " + " ".join(ids.runs[:10]))
-    if not ids.projects:
-        raise UsageError("须给项目号")
-    cb, close = progress.query_progress("查询 RunInfo", len(ids.projects))
-    try:
-        rows, _, _ = source.expand_projects(eu, ids.projects, a.max_runs, progress=cb)
-    finally:
-        close()
-    return rows, ids.projects, "项目 " + " ".join(ids.projects)
+    if not ids.runs and not ids.projects:
+        raise UsageError("须给 run / 项目 / 样本号")
+    rows = []
+    if ids.projects:
+        cb, close = progress.query_progress("查询 RunInfo", len(ids.projects))
+        try:
+            rows, _, _ = source.expand_projects(eu, ids.projects, a.max_runs, progress=cb)
+        finally:
+            close()
+    keys = list(ids.projects)
+    if ids.runs:                                          # run 号: 取 RunInfo, 按所属 BioProject 分组; 已被项目展开的不重复
+        have = {r["Run"] for r in rows}
+        got = source._runinfo_rows(eu, [x for x in ids.runs if x not in have])
+        for r in got:
+            if r["Run"] not in have:
+                have.add(r["Run"])
+                rows.append({**r, "input_bioproject": r.get("BioProject") or r["Run"]})
+                if rows[-1]["input_bioproject"] not in keys:
+                    keys.append(rows[-1]["input_bioproject"])
+        lost = [x for x in ids.runs if x not in have]
+        if lost:
+            print("[06_download] RunInfo 里查不到 run: " + " ".join(lost[:10]))
+    return rows, keys, "输入 " + " ".join(ids.runs + ids.projects)[:80]
 
 
 def confirm_long_read(a, total_mib):
@@ -665,6 +770,11 @@ def run(a, eutils=None):
         rows = typedict.list_types(typedict.load(a.type_dict))
         print_types(rows, bool(getattr(a, "verbose", False)))
         return 0
+    apply_target(a)
+    if a.methods and "auto" in a.methods:                            # -m auto = 内置回退链 (不指定 kingfisher 方法)
+        if len(a.methods) > 1:
+            raise UsageError("-m auto 不能与具体方法同用")
+        a.methods = None
     check_long_read(a)
     merge.check_args(a)
     a.partial = partial.spec_from_args(a)
@@ -765,18 +875,21 @@ def run(a, eutils=None):
             print(f"[06_download] {e}")
             return 1
         print(f"[06_download] 下载后端: {a.backend_name} ({how}); 数据源: {a.source}")
-        if a.max_rate_bytes and a.backend_name in ("kingfisher", "sra-tools"):
+        a.fallbacks = backends.fallbacks(a, a.tools, kf, a.backend_name)
+        if a.fallbacks:
+            print(f"[06_download] 失败回退顺序: {a.backend_name} -> {' -> '.join(a.fallbacks)}")
+        if a.max_rate_bytes and a.backend_name in ("kingfisher", "sra-tools", "iseq"):
             print(f"[06_download] 后端 {a.backend_name} 忽略 --max-rate (只对 aria2 / axel / curl / wget 生效)", file=sys.stderr)
         if a.methods and a.backend_name != "kingfisher":
             print(f"[06_download] 后端 {a.backend_name} 忽略 -m {' '.join(a.methods)} (-m 只对 kingfisher 生效)", file=sys.stderr)
     if not a.check_only and a.backend_name == "kingfisher":
         if not kf:
             print("[06_download] 找不到 kingfisher. 安装: bash scripts/install_kingfisher.sh, 或 mamba create -n "
-                  "kingfisher -c conda-forge -c bioconda kingfisher; 已装在别处用 --conda-env / --kingfisher-bin")
+                  "kingfisher -c conda-forge -c bioconda kingfisher; 已装在别处用 --conda-env / --kingfisher-bin, 或 organise-sra config set tools.kingfisher /path/to/kingfisher")
             return 1
         info = check(kf, probe=not a.no_check and not a.methods and not a.dry_run)
         env = info["_env"]
-        a.ascp_key = a.ascp_key or info["ascp_key"]
+        a.ascp_key = a.ascp_key or config.tool_path("ascp_key") or info["ascp_key"]
         if not a.methods:
             a.methods = (auto_methods(info) if not a.no_check else []) or DEFAULT_METHODS
         print("[06_download] " + "\n   ".join(report(info)[:3]) + f"\n   使用方法: {' '.join(a.methods)}")
@@ -819,6 +932,7 @@ def run(a, eutils=None):
     write_tsv(d / "download_status.tsv", STATUS_COLS, rows)
     bad_runs = [r["Run"] for r in rows if r["status"] in BAD_STATUS]
     write_list(d / "runs_failed.txt", bad_runs)
+    write_list(d / "failed_runs.txt", bad_runs)      # 同内容; 可直接 organise-sra download failed_runs.txt 重跑
     merge_lines = []
     if merge_key is not None and not (a.check_only or interrupted):
         merge_lines = run_merge(a, d, fq, runs, merge_key, merge_meta, set(bad_runs))
@@ -831,7 +945,7 @@ def run(a, eutils=None):
         lines += [r["note"] for r in rows if r["status"] == "dry_run"][:2]
     lines += merge_lines
     if bad_runs:
-        lines.append(f"未完成 {len(bad_runs)} 个 -> {d / 'runs_failed.txt'}; 重跑同一命令即可续传")
+        lines.append(f"未完成 {len(bad_runs)} 个 -> {d / 'failed_runs.txt'}; 重跑: organise-sra download {d / 'failed_runs.txt'}")
     summary("06_download", lines)
     if interrupted:
         print("[06_download] 被中断: 已停止派发新任务, .aria2 / .sra 残留保留; 重跑同一命令即可续传")

@@ -140,7 +140,8 @@ def test_choose_engine_order_and_flags():
     allt = tl("aria2c", "axel", "curl", "wget", "prefetch", "fasterq-dump")
     assert backends.choose(ns(), allt, None)[0] == "aria2"
     assert backends.choose(ns(), tl("axel", "curl", "wget"), None)[0] == "axel"
-    assert backends.choose(ns(), tl("curl", "wget"), "/kf")[0] == "kingfisher"          # kingfisher 在 axel 之后、curl 之前
+    assert backends.choose(ns(), tl("curl", "wget"), "/kf")[0] == "curl"                # 原生下载在前, kingfisher 在 wget 之后 (作回退)
+    assert backends.choose(ns(), tl(), "/kf")[0] == "kingfisher"
     assert backends.choose(ns(downloader="wget"), allt, "/kf")[0] == "wget"             # 显式引擎不走 kingfisher
     assert backends.choose(ns(backend="curl"), allt, None)[0] == "curl"
     assert backends.choose(ns(source="sra-tools"), allt, None)[0] == "sra-tools"

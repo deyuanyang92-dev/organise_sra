@@ -24,7 +24,7 @@ STREAK = 5               # 连续失败预警阈值
 TAIL = 8192
 LOGREF = re.compile(r"\s*\(见 [^)]*\)\s*$")
 RUNID = re.compile(r"\b[SDE]RR\d+\b")
-ENGINES = ("aria2", "axel", "curl", "wget")
+ENGINES = ("aria2", "axel", "curl", "wget", "urllib")
 
 
 def split_method(method):

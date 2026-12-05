@@ -135,12 +135,27 @@ organise-sra download --runs list.txt --source aws-http        # 只用 NCBI SDL
 organise-sra download --runs list.txt --downloader aria2 -j 4 --connections 4   # 指定 HTTPS 引擎
 organise-sra download --runs list.txt --max-rate 50M           # 每个下载进程 50 MB/s; 总限速约 -j x 50M (只对 aria2/axel/curl/wget 生效)
 organise-sra download --runs list.txt --backend kingfisher     # 旧的 kingfisher 后端 (-m 选方法)
+organise-sra download --runs list.txt --backend iseq           # 调 iseq -i RUN -o DIR -t N -g (默认 -g 输出 fastq.gz; --backend-args 透传)
 ```
+
+默认 (auto) 先用原生直连下载 (aria2 > axel > curl > wget)，某个 run 失败后依次回退到已可用的 kingfisher / iseq / sra-tools；显式给 `--backend` / `--source` / `--downloader` 则不回退。iseq 后端按其文档的参数组装，只用假 iseq 脚本测试过，**未对照真实 iseq 验证**。
 
 用户默认值写在 `~/.config/organise_sra/config.json` (环境变量 `ORGANISE_SRA_CONFIG` 可指定其它路径)，命令行参数优先：
 
 ```json
-{"download": {"source": "auto", "downloader": "aria2", "jobs": 8, "max_rate": "50M", "min_free_gb": 100}}
+{"download": {"source": "auto", "downloader": "aria2", "jobs": 8, "max_rate": "50M", "min_free_gb": 100,
+              "outdir": "/data/sra", "formats": ["fastq.gz"]},
+ "tools": {"kingfisher": "/path/to/envs/kingfisher/bin/kingfisher", "iseq": "", "ascp": "", "ascp_key": ""}}
+```
+
+`tools` 段 (kingfisher iseq aria2c prefetch fasterq_dump ascp ascp_key) 留空 = 从 PATH / conda 环境自动找；写了路径必须存在且可执行，其所在目录会放进下载子进程的 PATH。找不到工具时提示 `organise-sra config set tools.kingfisher /path/to/kingfisher` 并回退到其它后端。不用手改 JSON：
+
+```bash
+organise-sra config show                           # 生效的配置 (每项标 default / config 来源) 与工具解析结果, NCBI API key 只显示是否已设
+organise-sra config init --detect-tools            # 生成配置文件并填入自动找到的工具路径 (已存在不覆盖, 加 --force)
+organise-sra config set tools.kingfisher /path/to/kingfisher
+organise-sra config set download.threads 8         # 别名: download_threads download_methods output_format output_directory
+organise-sra config unset tools.kingfisher         # path / reset [--yes] 同理
 ```
 
 键名见 `src/organise_sra/fetch/config.py`；语法错误、未知键或取值非法时退出码 2。细节与设计取舍见 [docs/design.md](docs/design.md) §3.2。

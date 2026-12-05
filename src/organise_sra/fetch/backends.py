@@ -4,7 +4,7 @@
 
   --backend (旧参数, 兼容): aria2 / axel / curl / wget = --source auto + --downloader 该引擎; sra-tools = --source sra-tools;
     kingfisher 独立 (kingfisher.py). 显式 --backend 与显式 --source / --downloader 冲突时报 UsageError.
-  auto 探测顺序 (只看程序在不在, 不联网): aria2 > axel > kingfisher > curl > wget > sra-tools.
+  auto 探测顺序 (只看程序在不在, 不联网): aria2 > axel > kingfisher > curl > wget > sra-tools > urllib (标准库兜底, 永远可用).
   数据源回退链 (--source auto): ena-fastq -> aws-http -> ena-sra -> sra-tools. 只有「该源没有这个 run / 缺工具」才换下一个源;
     已找到文件但下载或校验失败不换源, 由外层重试 (--retries) 重跑整条链.
     ena-fastq: ENA filereport 取 fastq_ftp (转 https)、fastq_md5、fastq_bytes, 逐个文件下载.
@@ -15,12 +15,14 @@
     大小已够但 md5 / gzip 校验失败 -> 删掉坏文件重下 (否则 -c 会把已满的坏文件当成已完成而跳过).
 """
 import contextlib
+import gzip
 import hashlib
 import os
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -28,21 +30,24 @@ from time import sleep
 
 from .. import progress as progress_mod
 from ..exceptions import UsageError
-from . import downloaders, sources
+from . import config, downloaders, sources
 from .downloaders import ENGINES
 from .kingfisher import conda_bases, find_kingfisher
 
-BACKENDS = [*ENGINES, "sra-tools", "kingfisher"]
-AUTO_ORDER = ["aria2", "axel", "kingfisher", "curl", "wget", "sra-tools"]
+BACKENDS = [*ENGINES, "sra-tools", "kingfisher", "iseq"]
+# 原生直连下载 (HTTPS 引擎) 在前, kingfisher / iseq / sra-tools 在后 (它们也是原生下载失败后的回退, 见 fallbacks);
+# urllib: 标准库兜底, 永远可用
+AUTO_ORDER = ["aria2", "axel", "curl", "wget", "kingfisher", "iseq", "sra-tools", "urllib"]
+FALLBACK_ORDER = ["kingfisher", "iseq", "sra-tools"]
 SOURCES = ["auto", "ena-fastq", "aws-http", "ena-sra", "sra-tools"]
 SOURCE_CHAIN = ["ena-fastq", "aws-http", "ena-sra", "sra-tools"]      # --source auto 的回退顺序
 _ENA_FIELDS = "run_accession,fastq_ftp,fastq_md5,fastq_bytes,sra_ftp,sra_md5,sra_bytes"
 ENA_API = ("https://www.ebi.ac.uk/ena/portal/api/filereport?accession={run}&result=read_run"
            f"&fields={_ENA_FIELDS}&format=tsv")
-NAMED_ENVS = ("srabench", "kingfisher")        # 先查这几个名字的 conda 环境, 再扫全部环境
+NAMED_ENVS = ("srabench", "kingfisher", "iseq")        # 先查这几个名字的 conda 环境, 再扫全部环境
 FILE_TRIES = 4
 RETRY_WAIT = 2
-TOOLS = ("aria2c", "axel", "curl", "wget", "prefetch", "fasterq-dump", "pigz", "gzip")
+TOOLS = ("aria2c", "axel", "curl", "wget", "prefetch", "fasterq-dump", "pigz", "gzip", "iseq")
 ENA_SEARCH = ("https://www.ebi.ac.uk/ena/portal/api/search?result=read_run&query={query}"
               f"&fields={_ENA_FIELDS}&format=tsv&limit=0")
 ENA_CHUNK = 50                                   # 一次 ENA 查询的 run 数 (URL 长度上限内)
@@ -92,8 +97,9 @@ def run_tmp(fq, run):
 
 
 def find_tool(name, hint=None):
-    """PATH -> hint 环境目录 (--conda-env / --kingfisher-bin) -> 名为 srabench / kingfisher 的 conda 环境 -> 其余环境."""
-    p = shutil.which(name)
+    """config.json 的 tools.<名> -> PATH -> hint 环境目录 (--conda-env / --kingfisher-bin) -> 名为 srabench / kingfisher / iseq
+    的 conda 环境 -> 其余环境."""
+    p = config.tool_path(name) or shutil.which(name)
     if p:
         return p
     dirs = []
@@ -120,22 +126,62 @@ def discover(hint=None):
 def env_for(exe):
     """把 exe 所在目录放到 PATH 最前 (等同 conda activate); socks 形式 all_proxy 去掉 (aria2c 不支持)."""
     env = dict(os.environ)
-    env["PATH"] = os.pathsep.join([str(Path(exe).parent), env.get("PATH", "")])
+    dirs = list(dict.fromkeys([str(Path(exe).parent), *config.tool_dirs()]))     # 配置过的其它工具 (ascp / prefetch ...) 的目录一并放进去
+    env["PATH"] = os.pathsep.join([*dirs, env.get("PATH", "")])
     for k in ("all_proxy", "ALL_PROXY"):
         if env.get(k, "").lower().startswith("socks"):
             env.pop(k)
     return env
 
 
+def engine_exe(name, tools):
+    """引擎的可执行文件: urllib 用当前 Python, 其余取探测到的路径."""
+    return sys.executable if name == "urllib" else tools[downloaders.EXE[name]]
+
+
+def formats_of(a):
+    return set(getattr(a, "formats", None) or ["fastq.gz"])
+
+
+def sra_only(a):
+    """-f 只要 .sra (没有 fastq / fastq.gz): 只走 .sra 数据源, 不转换."""
+    f = formats_of(a)
+    return "sra" in f and not ({"fastq", "fastq.gz"} & f)
+
+
+def plain_fastq(a):
+    """-f 要 fastq 而不要 fastq.gz: 下载或转换后解压."""
+    f = formats_of(a)
+    return "fastq" in f and "fastq.gz" not in f
+
+
+def gunzip_outputs(run, fq, log):
+    """把 <run>*.fastq.gz 流式解压成 .fastq 并删掉 .gz (先写临时文件再替换)."""
+    for p in sorted(fq.glob(f"{run}*.fastq.gz")):
+        if not re.match(rf"^{run}(_[12])?\.fastq\.gz$", p.name):
+            continue
+        out, tmp = p.with_name(p.name[:-3]), p.with_name(p.name[:-3] + ".part")
+        log.write(f"# gunzip {p.name}\n")
+        with gzip.open(p, "rb") as src, open(tmp, "wb") as dst:
+            shutil.copyfileobj(src, dst, 1 << 20)
+        os.replace(tmp, out)
+        p.unlink()
+
+
 def available(name, tools, kf):
+    if name == "urllib":
+        return True
     if name in downloaders.EXE:
         return bool(tools[downloaders.EXE[name]])
     if name == "sra-tools":
         return bool(tools["prefetch"] and tools["fasterq-dump"])
+    if name == "iseq":
+        return bool(tools.get("iseq"))
     return bool(kf)
 
 
-NEED = {**{n: e for n, e in downloaders.EXE.items()}, "sra-tools": "prefetch + fasterq-dump", "kingfisher": "kingfisher"}
+NEED = {**{n: e for n, e in downloaders.EXE.items()}, "sra-tools": "prefetch + fasterq-dump", "kingfisher": "kingfisher",
+        "iseq": "iseq"}
 
 
 def choose(a, tools, kf):
@@ -155,6 +201,8 @@ def choose(a, tools, kf):
             raise UsageError(f"--backend sra-tools 与 --source {source} 冲突")
         if backend == "kingfisher" and (source != "auto" or dl != "auto"):
             raise UsageError("--backend kingfisher 不能与 --source / --downloader 同用 (kingfisher 自带数据源与下载方法, 见 -m)")
+        if backend == "iseq" and (source != "auto" or dl != "auto"):
+            raise UsageError("--backend iseq 不能与 --source / --downloader 同用 (iseq 自带数据源)")
         name, how = backend, "指定"
     elif source == "sra-tools":
         name, how = "sra-tools", "--source sra-tools"
@@ -163,26 +211,27 @@ def choose(a, tools, kf):
     else:
         order = list(AUTO_ORDER)
         if source != "auto":
-            order.remove("kingfisher")
-            order.remove("sra-tools")
+            for n in ("kingfisher", "iseq", "sra-tools"):
+                order.remove(n)
         pinned = source == "auto" and bool(getattr(a, "methods", None) or getattr(a, "kingfisher_bin", None))
         if pinned:
             order.remove("kingfisher")
             order.insert(0, "kingfisher")
         for n in order:
             if available(n, tools, kf):
-                return _need_fasterq(name=n, source=source, tools=tools), (
+                return _need_fasterq(name=n, source=source, tools=tools, a=a), (
                     "auto 探测 " + " > ".join(order) + (" (-m / --kingfisher-bin 指定, kingfisher 优先)" if pinned else ""))
         raise UsageError("auto: aria2c、axel、kingfisher、curl、wget、prefetch+fasterq-dump 一个都没找到 "
                          "(查过 PATH 与 conda 环境; 用 --conda-env 指定所在环境)")
     if not available(name, tools, kf):
         raise UsageError(f"{'--backend' if backend != 'auto' else '--downloader / --source'} {name}: "
-                         f"找不到 {NEED[name]} (查过 PATH 与 conda 环境; 用 --conda-env 指定所在环境)")
-    return _need_fasterq(name=name, source=source, tools=tools), how
+                         f"找不到 {NEED[name]} (查过 config.json、PATH 与 conda 环境; 用 --conda-env 指定所在环境"
+                         + (f", 或 organise-sra config set tools.{name} /path/to/{name}" if name in ("kingfisher", "iseq") else "") + ")")
+    return _need_fasterq(name=name, source=source, tools=tools, a=a), how
 
 
-def _need_fasterq(name, source, tools):
-    if source in ("aws-http", "ena-sra") and not tools["fasterq-dump"]:
+def _need_fasterq(name, source, tools, a=None):
+    if source in ("aws-http", "ena-sra") and not tools["fasterq-dump"] and not (a is not None and sra_only(a)):
         raise UsageError(f"--source {source}: 下载 .sra 后需要 fasterq-dump 转成 fastq.gz, 但找不到 "
                          "(查过 PATH 与 conda 环境; 用 --conda-env 指定所在环境)")
     return name
@@ -361,7 +410,7 @@ def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry
     if not files:
         return Outcome(False, f"ENA 没有 {run} 的 fastq 文件", missing=True)
     runner = runner or subprocess.run
-    exe = tools[downloaders.EXE[name]]
+    exe = engine_exe(name, tools)
     cmds = []
     for url, md5, size in files:
         path = fq / url.rsplit("/", 1)[1]
@@ -381,7 +430,7 @@ def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry
 def run_sra_http(src, name, run, a, tools, fq, log, locate, runner=None, dry=False, extra=()):
     """aws-http / ena-sra 数据源: 引擎下载 .sra (校验 md5 与大小) -> fasterq-dump --split-3 -> pigz / gzip -> 删 .sra.
     locate() -> (url, md5, size) 或 (None, 原因, 0) 表示该源没有这个 run (missing, 回退链换下一个源)."""
-    if not tools["fasterq-dump"]:
+    if not tools["fasterq-dump"] and not sra_only(a):
         return Outcome(False, f"{src}: 缺 fasterq-dump, 无法把 .sra 转成 fastq.gz", missing=True)
     try:
         url, md5, size = locate()
@@ -393,7 +442,7 @@ def run_sra_http(src, name, run, a, tools, fq, log, locate, runner=None, dry=Fal
     sra_dir = fq / ".sra" / run
     sra = sra_dir / f"{run}.sra"
     method = f"{src}-{name}"
-    exe = tools[downloaders.EXE[name]]
+    exe = engine_exe(name, tools)
     if dry:
         cmd = downloaders.engine_cmd(name, url, sra, a.connections, getattr(a, "max_rate_bytes", None), extra)
         cmd[0] = exe
@@ -409,6 +458,12 @@ def run_sra_http(src, name, run, a, tools, fq, log, locate, runner=None, dry=Fal
 
 def finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method):
     """.sra -> fasterq-dump --split-3 -> pigz / gzip -> 删 sra_dir. 每个 run 用自己的 sra_dir/.tmp, 并发互不干扰."""
+    if sra_only(a):                                        # -f sra: 只留 .sra, 不转换
+        os.replace(sra, fq / f"{run}.sra")
+        shutil.rmtree(sra_dir, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            sra_dir.parent.rmdir()
+        return Outcome(True, method=method)
     th = str(max(1, a.threads))
     env = env_for(tools["fasterq-dump"])
     fq_extra = list(getattr(a, "fasterq_args_list", []) or [])
@@ -422,6 +477,11 @@ def finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method):
     fastqs = sorted(p for p in fq.glob(f"{run}*.fastq") if re.match(rf"^{run}(_[12])?\.fastq$", p.name))
     if not fastqs:
         return Outcome(False, "fasterq-dump 没有产出 fastq", method=method)
+    if plain_fastq(a):                                     # -f fastq: 不压缩
+        shutil.rmtree(sra_dir, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            sra_dir.parent.rmdir()
+        return Outcome(True, method=method)
     zipper = ([tools["pigz"], *FIXED["pigz"], "-p", th] if tools["pigz"] else [tools["gzip"] or "gzip", *FIXED["gzip"]])
     zcmd = [*zipper, *map(str, fastqs)]
     log.write("# " + " ".join(zcmd) + "\n")
@@ -469,7 +529,9 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
     hops = []
     out = Outcome(False, "没有可用数据源", missing=True)
     for src in chain:
-        if src == "ena-fastq":
+        if src == "ena-fastq" and sra_only(a):
+            out = Outcome(False, "ena-fastq: -f sra 只要 .sra, 该源只有 fastq.gz", missing=True)
+        elif src == "ena-fastq":
             out = run_ena(name, run, a, tools, fq, log, gz_check, fetch, runner, dry, extra)
         elif src == "aws-http":
             def locate():
@@ -490,6 +552,8 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
             else:
                 out = run_sratools(run, a, tools, fq, log, runner, dry, extra=[])    # --backend-args 是给 HTTPS 引擎的
         if not out.missing:
+            if out.ok and not dry and plain_fastq(a):
+                gunzip_outputs(run, fq, log)
             out.hops = hops
             if not out.ok and out.why:
                 out.why = f"{src}/{name} ({out.why})"
@@ -498,6 +562,42 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
     out.hops = hops[:-1]
     out.why = "; ".join(w for _, w in hops)
     return out
+
+
+def fallbacks(a, tools, kf, chosen):
+    """auto 模式 (--backend / --source / --downloader 都没指定) 下, 原生下载失败后依次回退的后端: 已可用的 kingfisher、iseq、sra-tools."""
+    if any(getattr(a, k, "auto") != "auto" for k in ("backend", "source", "downloader")):
+        return []
+    return [n for n in FALLBACK_ORDER if n != chosen and available(n, tools, kf)]
+
+
+def iseq_cmd(exe, run, a, fq, extra=()):
+    """iseq -i <run> -o <fq> -t <线程> [-g]: -g 输出 fastq.gz (-f 只要 fastq 时不加); extra = --backend-args 原样追加."""
+    cmd = [exe, "-i", run, "-o", str(fq), "-t", str(max(1, a.threads))]
+    if not plain_fastq(a):
+        cmd.append("-g")
+    return cmd + list(extra)
+
+
+def run_iseq(run, a, tools, fq, log, runner=None, dry=False, extra=()):
+    """iseq 下载一个 run 到 <fq>: 日志、完成标记、gzip 校验与其它后端共用 (调用方负责). -f sra 不支持, 返回 missing."""
+    runner = runner or subprocess.run
+    if sra_only(a):
+        return Outcome(False, "iseq 只输出 fastq / fastq.gz, 不支持 -f sra", missing=True, method="iseq")
+    cmd = iseq_cmd(tools["iseq"], run, a, fq, extra)
+    if dry:
+        return Outcome(True, " ".join(cmd), method="iseq")
+    log.write("# " + " ".join(cmd) + "\n")
+    log.flush()
+    pos = _log_pos(log)
+    with run_tmp(fq, run) as tmp:
+        env = env_for(tools["iseq"])
+        env["TMPDIR"] = str(tmp)
+        rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+    if rc != 0:
+        tail = progress_mod.summarize_error(_log_since(log, pos))
+        return Outcome(False, f"iseq 退出码 {rc}" + (f": {tail}" if tail else ""), method="iseq")
+    return Outcome(True, method="iseq")
 
 
 def kingfisher_path(a):

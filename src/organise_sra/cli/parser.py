@@ -15,7 +15,7 @@ COMMANDS = [
     ("runinfo", "steps.runinfo"), ("annotate", "steps.annotate"), ("taxonomy", "steps.taxonomy"),
     ("table", "steps.table"), ("select", "steps.select"), ("brief", "reports.brief"), ("dist", "reports.dist"),
     ("result", "reports.result"), ("worms", "reports.worms"), ("download", "fetch.download"),
-    ("tools", "fetch.kingfisher"), ("clean", "clean"), ("taxa", "taxa.command"),
+    ("tools", "fetch.kingfisher"), ("config", "fetch.configcmd"), ("clean", "clean"), ("taxa", "taxa.command"),
 ]
 INVENTORY_STEPS = ["runinfo", "annotate", "taxonomy", "table", "select", "brief", "dist"]
 HELPS = {
@@ -27,7 +27,8 @@ HELPS = {
     "table": "生成 Excel 总表并判别数据类型", "select": "按条件挑选 run 写下载清单",
     "brief": "精简表: 科 属 种 数据类型 登录号", "dist": "科×属×种×数据类型 分布",
     "result": "一张交付表: family genus species category_derived Run Gb", "worms": "按学名核对 WoRMS",
-    "download": "用 kingfisher 下载 run 清单, 可断点续跑", "tools": "检查下载软件与可用方法",
+    "download": "下载 SRA 数据 (run / 项目 / 样本 / 清单), 零配置, 可断点续跑", "tools": "检查下载软件与可用方法",
+    "config": "查看 / 修改用户级配置 config.json (默认参数与外部工具路径): path show init set unset reset",
     "clean": "删可再生的中间文件",
     "taxa": "Run / BioProject / TaxID -> TaxID -> 完整分类阶元 (本地 taxdump -> 缓存 -> NCBI)",
 }
@@ -127,8 +128,8 @@ def namespace_for(add_arguments, step, **given):
     return argparse.Namespace(**ns)
 
 
-def parse_strict(argv, add_arguments, name):
+def parse_strict(argv, add_arguments, name, **kw):
     """单个步骤独立解析 (测试 / 脚本直接调 mod.main(argv) 用), 同样严格."""
-    p = StrictParser(prog=f"organise-sra {name}")
+    p = StrictParser(prog=f"organise-sra {name}", **kw)
     add_arguments(p)
     return p.parse_args(list(argv))

@@ -10,7 +10,7 @@ from typing import List
 from ..exceptions import UsageError
 
 ACC = re.compile(r"^[SED]RR\d+$")                                  # run 号
-PROJ = re.compile(r"^(PRJ[EDN][A-Z]\d+|[SED]RP\d+)$")             # BioProject / SRA Study 号
+PROJ = re.compile(r"^(PRJ[EDN][A-Z]\d+|[SED]RP\d+|SAM[END]A?\d+|[SED]RS\d+)$")   # BioProject / SRA Study / BioSample / SRA Sample 号 (展开成 run)
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
 
