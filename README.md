@@ -206,7 +206,7 @@ organise-sra download --runs bp.txt --type rna --yes                   # 只要�
 organise-sra download --runs bp.txt --max-gb 20 --yes                  # 不分类型, 每个项目 <= 20 GiB
 ```
 
-- `--type`：逗号分隔，不分大小写。先查**字典预设**（`wgs rna hifi ont long-read hi-c atac amplicon sc-rna`），再查 `category_derived` 名（shallow_WGS 等），再查 SRA `LibraryStrategy` 词（如 ATAC-seq）。预设和长读长判别规则都在 `typedict.json`，用 `--type-dict FILE` 覆盖（深合并，`null` 删键），详见 [docs/typedict.md](docs/typedict.md)。不能与 `--long-read` 同用。
+- `--type`：逗号分隔，不分大小写。**`wgs` 只含二代短读长（`platform_type_derived=short`），不含 HiFi / ONT**；要 HiFi 用 `--type hifi`，HiFi+ONT 用 `long-read`。`download --list-types` 列出全部预设（`-v` 加筛选条件）。先查**字典预设**（`wgs rna hifi ont long-read hi-c atac amplicon sc-rna`），再查 `category_derived` 名（shallow_WGS 等），再查 SRA `LibraryStrategy` 词（如 ATAC-seq）。预设和长读长判别规则都在 `typedict.json`，用 `--type-dict FILE` 覆盖（深合并，`null` 删键），详见 [docs/typedict.md](docs/typedict.md)。不能与 `--long-read` 同用。
 - `--max-run-gb`：单个 run 的上限（SRA 大小），超过的 run 不下载（`over_run_cap`）；`--max-project-gb`（别名 `--max-gb`）：每个项目的总量上限。
 - `table`/`brief`/`dist`/`result` 的 `--report-format xlsx|tsv|csv|all`：reports/ 下交付表的格式（默认 xlsx）。
 - `--max-gb`：不给则不限量；给了按 0/1 背包选 run，单个 run 大于上限时跳过（`run_over_limit`）；大小未知（size_MB 为 0）的 run 在限量时跳过（`size_zero`）。`--over-limit`、`--confirm-gb`、`--yes` 同长读长模式。
@@ -232,6 +232,14 @@ organise-sra download PRJNA123456 --type hifi -o PRJNA123456_hifi --merge sample
 ```
 
 总量超过 `--confirm-gb`（默认 200 GiB）时，正式下载前须在终端确认；要限量加 `--max-gb 20`。
+
+**`bp.txt` 与限量的行为**（以 PRJEB64071 实测，`--dry-run`）：
+
+- `bp.txt` 一行一个项目号（PRJNA/PRJEB/PRJDB/SRP/ERP/DRP）（也可用表格列 `--column`）；`--type` / `--max-gb` 模式只接受项目号。
+- `--type wgs` 对 HiFi 项目选 0 个 run（`typed_plan.tsv` 里 reason 全是 `type`）；改 `--type hifi` 才会选中。
+- `--max-gb` **按每个 BioProject 单独计**，不是整个清单的总量，也不是单 run 上限；按 RunInfo 的 `size_MB`（SRA 文件大小）用 0/1 背包尽量装满。单 run 上限用 `--max-run-gb`。
+- 单个 HiFi run 本身大于 `--max-gb`：该 run 不下载，plan 里 reason=`run_over_limit`；项目内一个都放不下时默认选 0 个（`--over-limit skip`），加 `--over-limit smallest` 则选最小的那个 run（reason=`over_limit_smallest`，会超出上限）。
+- 计划在 `<outdir>/lists/typed_plan.tsv`（逐 run 的 selected / reason），汇总在 `typed_summary.tsv`；dry-run 终端每项目一行：`候选 N run X GiB → 选 M run Y GiB (上限 Z GiB)`。
 
 ### 长读长限量下载：`download --long-read`
 
