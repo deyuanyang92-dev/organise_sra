@@ -16,7 +16,7 @@ from organise_sra.cli import main as cli  # noqa: E402
 from organise_sra.steps import annotate, taxonomy  # noqa: E402
 
 GOLD = FIX / "golden"
-DROP = compare.DROP + ["rna_type_derived", "rna_type_rule_derived", "long_type_derived", "long_type_rule_derived"]    # 0.7.0 之后新增的派生列
+DROP = compare.DROP + ["rna_type_derived", "rna_type_rule_derived", "assay_type_derived", "assay_type_rule_derived", "long_type_derived", "long_type_rule_derived"]    # 0.7.0 之后新增的派生列
 # 基线文件名 -> 新输出里的相对路径 (输出目录分层, design v2 6)
 LAYOUT = {
     "_test_sra_SRA_2026-01-01.xlsx": "reports/_test_sra_SRA_2026-01-01.xlsx",

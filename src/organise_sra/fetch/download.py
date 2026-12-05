@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import layout, source, typedict
-from ..classify import add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
+from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
 from ..fetch import longread
@@ -350,13 +350,16 @@ def plan_long_read(a, eu):
         rows = classify_runs(rows, load_rules(a.rules, a.type_dict))
         need_long = bool(resolved) and typedict.needs_long_type(resolved)
         need_rna = bool(resolved) and typedict.needs_rna_type(resolved)
-        if need_long or need_rna:
-            want_ann = tuple(w for w, n in (("long", need_long), ("rna", need_rna)) if n)
+        need_assay = bool(resolved) and typedict.needs_assay_type(resolved)
+        if need_long or need_rna or need_assay:
+            want_ann = tuple(w for w, n in (("long", need_long), ("rna", need_rna), ("assay", need_assay)) if n)
             groups.update(longread.gather(eu, rows, td, want_ann))   # 补取注释, 再按当前字典判 long_type / rna_type
             if need_long:
                 groups = {p: add_long_type(rs, td) for p, rs in groups.items()}
             if need_rna:
                 groups = {p: add_rna_type(rs, td) for p, rs in groups.items()}
+            if need_assay:
+                groups = {p: add_assay_type(rs, td) for p, rs in groups.items()}
         else:
             for r in rows:
                 groups[r["input_bioproject"]].append(r)

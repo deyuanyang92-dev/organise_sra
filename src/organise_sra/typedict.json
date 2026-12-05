@@ -285,6 +285,36 @@
   ],
   "ignore_pattern": "^(?:|-|\\?|na|n/a|nan|none|null|unknown|unspecified|missing.*|not (?:applicable|collected|provided|available|determined).*)$"
  },
+  "spatial_rna": {
+  "_doc": "rna_type_derived=spatial_RNA 的判别, 排在 single_cell 之前 (防 10x Genomics Visium 被 10x 规则抢走). 只对 strategies 内的 run, 在 text_fields 里命中 patterns 任一条 (大小写不敏感).",
+  "strategies": ["RNA-Seq", "ssRNA-seq", "ncRNA-Seq", "miRNA-Seq", "FL-cDNA"],
+  "text_fields": ["experiment_title", "study_title", "design_description", "study_abstract"],
+  "patterns": [
+   "\\b(?:spatial(?:ly)?[- ]?(?:resolved[- ]?)?(?:transcriptom\\w*|rna[- ]?seq)|visium|stereo-?seq|slide-?seq\\w*|hdst|dbit-?seq|geomx|cosmx|xenium|seq-?scope|pixel-?seq|stomics)\\b"
+  ]
+ },
+ "methylation": {
+  "_doc": "assay_type_derived=methylation 的判别, 级联取首个命中: strategy = LibraryStrategy 在 strategies; text = LibrarySource 在 text_sources 且 LibraryStrategy 在 text_strategies 时, text_fields 命中 patterns (故意不含 RNA-Seq, 防 m6A / MeRIP-seq 混入).",
+  "strategies": ["Bisulfite-Seq", "MBD-Seq", "MeDIP-Seq", "MRE-Seq"],
+  "text_sources": ["GENOMIC"],
+  "text_strategies": ["WGS", "WGA", "OTHER"],
+  "text_fields": ["experiment_title", "study_title", "design_description", "study_abstract"],
+  "patterns": [
+   "\\b(?:bisulfite|wgbs|rrbs|em-?seq|medip-?seq|mbd-?seq|methyl-?seq|methylome)\\b"
+  ]
+ },
+ "rad_seq": {
+  "_doc": "assay_type_derived=RAD-seq 的判别, 排在 methylation 之后. 范围: LibrarySource 在 sources 且 LibraryStrategy 不在 exclude_strategies (Hi-C / 甲基化 / RNA / ATAC). 级联: strategy = LibraryStrategy 在 strategies; text = text_fields 命中 patterns; selection = LibraryStrategy 在 selection_strategies 且 LibrarySelection 在 selections.",
+  "sources": ["GENOMIC"],
+  "exclude_strategies": ["Hi-C", "Bisulfite-Seq", "MBD-Seq", "MeDIP-Seq", "MRE-Seq", "RNA-Seq", "ATAC-seq"],
+  "strategies": ["RAD-Seq"],
+  "text_fields": ["experiment_title", "study_title", "design_description", "study_abstract"],
+  "patterns": [
+   "\\b(?:ddrad(?:[- _]?seq)?|rad[- _]?seq|2b[- _]?rad|ezrad|slaf[- _]?seq|genotyping[- ]by[- ]sequencing|gbs)\\b"
+  ],
+  "selection_strategies": ["OTHER", "WGS", "WGA"],
+  "selections": ["Restriction Digest", "Reduced Representation"]
+ },
  "presets": {
   "_doc": "download --type 的名字. 每个预设 = 列→取值列表 (列内 OR, 列间 AND); --type a,b 为各预设 OR. 列可为 category_derived / long_type_derived / platform_type_derived / LibraryStrategy / LibrarySource / LibrarySelection / Platform / Model / LibraryLayout. 用到 long_type_derived 的预设会自动补取注释.",
   "wgs": {
@@ -368,9 +398,7 @@
    "platform_type_derived": [
     "short"
    ],
-   "not_rna_type_derived": [
-    "scRNA"
-   ]
+   "not_rna_type_derived": ["scRNA", "spatial_RNA"]
   },
   "long-rna": {
    "desc": "三代全长转录组 (Iso-Seq / ONT)",
@@ -380,15 +408,25 @@
    "platform_type_derived": [
     "long"
    ],
-   "not_rna_type_derived": [
-    "scRNA"
-   ]
+   "not_rna_type_derived": ["scRNA", "spatial_RNA"]
   },
   "sc-rna": {
    "desc": "单细胞转录组 (LibrarySource / 标题摘要关键词 / 样本属性, 见 single_cell; 自动补取注释)",
    "rna_type_derived": [
     "scRNA"
    ]
+  },
+  "spatial-rna": {
+   "desc": "空间转录组 (Visium / Stereo-seq 等, 标题摘要关键词, 见 spatial_rna; 自动补取注释)",
+   "rna_type_derived": ["spatial_RNA"]
+  },
+  "methylation": {
+   "desc": "DNA 甲基化 (Bisulfite-Seq / MBD / MeDIP / MRE 或 WGBS / RRBS / EM-seq 关键词, 见 methylation; 自动补取注释)",
+   "assay_type_derived": ["methylation"]
+  },
+  "rad-seq": {
+   "desc": "RAD-seq / ddRAD / GBS / 2b-RAD / SLAF (策略 / 关键词 / 建库选择, 见 rad_seq; 自动补取注释)",
+   "assay_type_derived": ["RAD-seq"]
   },
   "hi-c": {
    "desc": "Hi-C",

@@ -21,8 +21,8 @@ from ..ncbi.parse import norm_taxid
 from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
 
 LONG_GENOMIC = ("HiFi", "CLR", "ONT", "PacBio_unknown")
-DIST_ORDER = ["shallow_WGS", "deep_WGS", "HiFi", "CLR", "PacBio_unknown", "ONT", "bulk_RNA", "scRNA", "long_RNA", "Hi-C",
-              "RAD-Seq", "AMPLICON", "WGS_metagenomic"]
+DIST_ORDER = ["shallow_WGS", "deep_WGS", "HiFi", "CLR", "PacBio_unknown", "ONT", "bulk_RNA", "scRNA", "spatial_RNA", "long_RNA", "Hi-C",
+              "methylation", "RAD-seq", "RAD-Seq", "AMPLICON", "WGS_metagenomic"]
 NO_GENUS = "(no genus)"
 COLS = ["family", "genus", "species", "id_level_derived", "TaxID", "data_type", "n_samples", "n_runs", "total_Gb",
         "accessions"]
@@ -30,12 +30,16 @@ COLS = ["family", "genus", "species", "id_level_derived", "TaxID", "data_type", 
 
 def dist_type(r):
     """一行 run 的分布数据类型: 长读长基因组 -> long_type_derived (HiFi/CLR/ONT/PacBio_unknown), 长读长转录组 -> long_RNA."""
+    at = r.get("assay_type_derived", "")
+    if at:       # methylation / RAD-seq (字典 methylation / rad_seq 判定) 优先于策略名
+        return at
     lt = r.get("long_type_derived", "")
     if lt in LONG_GENOMIC:
         return lt
     cat = r.get("category_derived", "")
     if cat == "RNA-Seq":     # 短读长转录组按 rna_type_derived 拆 (字典 single_cell 判定)
-        return "scRNA" if r.get("rna_type_derived") == "scRNA" else "bulk_RNA"
+        rt = r.get("rna_type_derived")
+        return rt if rt in ("scRNA", "spatial_RNA") else "bulk_RNA"
     return "long_RNA" if cat == "long_read_RNA" else cat
 
 

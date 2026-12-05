@@ -138,13 +138,76 @@ def _sc_compiled(td):
     return [re.compile(x, re.I) for x in sc["patterns"]], re.compile(sc["ignore_pattern"], re.I)
 
 
+def _text_hit(r, fields, patterns):
+    """字段依次找正则 (大小写不敏感) -> (字段名, 命中文本) 或 None."""
+    for c in fields:
+        for p in patterns:
+            m = re.search(p, _v(r, c), re.I)
+            if m:
+                return c, m.group(0)
+    return None
+
+
+def _up(xs):
+    return {x.upper() for x in xs}
+
+
+def assay_needs_text(r, td=None):
+    """该 run 判 assay_type 是否需要标题 / 摘要 (供下载预设决定要不要补取注释)."""
+    td = td or typedict.load()
+    return _v(r, "LibrarySource").upper() in _up(td["rad_seq"]["sources"]) \
+        and _v(r, "LibraryStrategy").upper() not in _up(td["rad_seq"]["exclude_strategies"]) \
+        or _v(r, "LibraryStrategy").upper() in _up(td["methylation"]["text_strategies"])
+
+
+def assay_type(r, td=None):
+    """DNA 测序实验类型 -> (assay_type_derived, assay_type_rule_derived): methylation / RAD-seq / ''.
+    级联 (字典 methylation, rad_seq): methylation (策略 > 文本) 先于 RAD-seq (策略 > 文本 > 建库选择).
+    只看本行的值, 不读旧派生列. Hi-C 仍由 LibraryStrategy 记入 category_derived, 并被 rad_seq 排除. 无网络."""
+    td = td or typedict.load()
+    strat, src, sel = _v(r, "LibraryStrategy").upper(), _v(r, "LibrarySource").upper(), _v(r, "LibrarySelection").upper()
+    me = td["methylation"]
+    if strat in _up(me["strategies"]):
+        return "methylation", f"LibraryStrategy={_v(r, 'LibraryStrategy')}"
+    if src in _up(me["text_sources"]) and strat in _up(me["text_strategies"]):
+        hit = _text_hit(r, me["text_fields"], me["patterns"])
+        if hit:
+            return "methylation", f"text:{hit[0]}~{hit[1]}"
+    rs = td["rad_seq"]
+    if src not in _up(rs["sources"]) or strat in _up(rs["exclude_strategies"]):
+        return "", ""
+    if strat in _up(rs["strategies"]):
+        return "RAD-seq", f"LibraryStrategy={_v(r, 'LibraryStrategy')}"
+    hit = _text_hit(r, rs["text_fields"], rs["patterns"])
+    if hit:
+        return "RAD-seq", f"text:{hit[0]}~{hit[1]}"
+    if strat in _up(rs["selection_strategies"]) and sel in _up(rs["selections"]):
+        return "RAD-seq", f"LibrarySelection={_v(r, 'LibrarySelection')}"
+    return "", ""
+
+
+def add_assay_type(rows, td=None):
+    """每行加 assay_type_derived / assay_type_rule_derived (返回新行列表, 总是重判)."""
+    out = []
+    for r in rows:
+        r = dict(r)
+        r["assay_type_derived"], r["assay_type_rule_derived"] = assay_type(r, td)
+        out.append(r)
+    return out
+
+
 def rna_type(r, td=None):
-    """转录组类型 -> (rna_type_derived, rna_type_rule_derived): scRNA / long_RNA / bulk_RNA / non_RNA.
+    """转录组类型 -> (rna_type_derived, rna_type_rule_derived): spatial_RNA / scRNA / long_RNA / bulk_RNA / non_RNA.
     单细胞按字典 single_cell 的级联 (source > text > attribute) 取首个命中; 判别只看本行的值, 不读旧派生列,
     所以换字典 (--type-dict) 后重判结果随之改变. 无网络."""
     td = td or typedict.load()
     sc = td["single_cell"]
     strat, src = _v(r, "LibraryStrategy").upper(), _v(r, "LibrarySource").upper()
+    sp = td["spatial_rna"]
+    if strat in {x.upper() for x in sp["strategies"]}:     # 空间转录组先判 (防 10x Visium 被单细胞规则抢走)
+        hit = _text_hit(r, sp["text_fields"], sp["patterns"])
+        if hit:
+            return "spatial_RNA", f"text:{hit[0]}~{hit[1]}"
     in_strat = strat in {x.upper() for x in sc["strategies"]}
     pats, ignore = _sc_compiled(td)
     for step in sc["order"]:

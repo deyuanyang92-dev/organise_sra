@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 
 from .. import typedict
-from ..classify import add_long_type
+from ..classify import add_long_type, assay_needs_text
 from ..io.tsv import num, write_list, write_tsv
 from ..ncbi.parse import parse_sra_packages
 from ..paths import emit
@@ -28,13 +28,16 @@ def gather(eu, rows, td=None, want=("long",)):
     td = td or typedict.load()
     long_plats = set(td["platforms"]["long"])
     sc = td["single_cell"]
-    rna = {x.upper() for x in sc["strategies"]}
+    rna = {x.upper() for x in sc["strategies"] + td["spatial_rna"]["strategies"]}
     cols = list(ANNOTATE_COLS)
-    if "rna" in want:    # 单细胞判别要标题 / 摘要 / 样本属性
-        cols += [c for c in sc["text_fields"] + sc["attribute_columns"] if c not in cols]
+    if "rna" in want:    # 单细胞 / 空间转录组判别要标题 / 摘要 / 样本属性
+        cols += [c for c in sc["text_fields"] + sc["attribute_columns"] + td["spatial_rna"]["text_fields"] if c not in cols]
+    if "assay" in want:   # methylation / RAD-seq 判别要标题 / 摘要
+        cols += [c for c in td["methylation"]["text_fields"] + td["rad_seq"]["text_fields"] if c not in cols]
     todo = [r["Run"] for r in rows
             if ("long" in want and str(r.get("Platform") or "").upper() in long_plats)
-            or ("rna" in want and str(r.get("LibraryStrategy") or "").upper() in rna)]
+            or ("rna" in want and str(r.get("LibraryStrategy") or "").upper() in rna)
+            or ("assay" in want and assay_needs_text(r, td))]
     xml = {}
     for page in eu.map_parallel(lambda b: eu.efetch_ids("sra", b),
                                 [todo[i:i + ACC_BATCH] for i in range(0, len(todo), ACC_BATCH)]):

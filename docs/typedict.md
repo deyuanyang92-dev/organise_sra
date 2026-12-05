@@ -52,6 +52,15 @@ text / attribute 只对 `strategies`（RNA 类策略）内的 run 生效。非 R
 `download --type` 用到 `rna_type_derived` 的预设（sc-rna、short-rna）会自动补取 SRA XML 的标题、摘要、样本属性（只对 RNA 策略的 run）。
 `download --rules FILE` 覆盖 shallow/deep 阈值；`--platform` 的值不在 SRA 平台词表时在 stderr 警告。
 
+## spatial_rna / methylation / rad_seq（run 级，字典驱动）
+
+- `spatial_rna`：`rna_type_derived=spatial_RNA`，判定顺序 spatial_RNA → scRNA → long_RNA → bulk_RNA（互斥，空间先判，防 10x Visium 被单细胞的 10x 规则抢走）。RNA 策略内，`text_fields` 命中 `patterns`（visium、stereo-seq、slide-seq、spatial transcriptomics 等，带 `\b`，大小写不敏感）。预设 `spatial-rna`；`short-rna` / `long-rna` 同时排除 scRNA 与 spatial_RNA。
+- `methylation`：`assay_type_derived=methylation`。级联：`strategies`（Bisulfite-Seq、MBD-Seq、MeDIP-Seq、MRE-Seq）；`text`：仅 `LibrarySource=GENOMIC` 且策略为 WGS / WGA / OTHER（排除 RNA-Seq，防 m6A / MeRIP 混入），命中 bisulfite、wgbs、rrbs、em-seq 等。预设 `methylation`。
+- `rad_seq`：`assay_type_derived=RAD-seq`，排在 methylation 之后。范围 `LibrarySource=GENOMIC` 且策略不在 `exclude_strategies`（Hi-C、甲基化类、RNA-Seq、ATAC-seq）。级联：`strategies`（RAD-Seq）→ `text`（ddRAD、RAD-seq、2b-RAD、ezRAD、SLAF-seq、GBS 等）→ `selection`（策略为 OTHER / WGS / WGA 且 LibrarySelection 为 Restriction Digest / Reduced Representation；不覆盖 AMPLICON）。预设 `rad-seq`。
+- `table` 写入 `assay_type_derived` / `assay_type_rule_derived`，字典进 table 跳过指纹；`dist` 的 data_type 统一为 methylation / RAD-seq / spatial_RNA。`download --type spatial-rna|methylation|rad-seq` 自动补取 XML 注释。
+- 沙蚕科实测：RAD-seq 139（PRJNA750868 61 + PRJNA577895 78），methylation 2（PRJNA802599），spatial_RNA 0，Hi-C 4（bases>0）。
+- `assay_type_derived` 与 `category_derived` 并存：WGS 策略的 RAD / 甲基化 run 在 `wgs` 预设里仍会被选中，要排除请改用专用预设。
+
 ## presets（download --type）
 
 每个预设 = `列: [取值]`；列内 OR，列间 AND；`--type a,b` 是各预设 OR；取值大小写不敏感。可用列：

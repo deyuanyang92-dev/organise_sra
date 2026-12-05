@@ -8,13 +8,19 @@ from .exceptions import UsageError
 
 HERE = Path(__file__).resolve().parent
 PRESET_COLUMNS = ["category_derived", "long_type_derived", "rna_type_derived", "platform_type_derived", "LibraryStrategy", "LibrarySource",
-                  "LibrarySelection", "Platform", "Model", "LibraryLayout"]
+                  "assay_type_derived", "LibrarySelection", "Platform", "Model", "LibraryLayout"]
 LONG_TYPES = {"HiFi", "CLR", "PacBio_unknown", "ONT", "short_read", "other_strategy"}
 RULE_STEPS = {"file", "model", "text", "bytes_per_base"}
-TOP_KEYS = {"vocab", "platforms", "metagenomic_sources", "long_read", "single_cell", "presets"}
+TOP_KEYS = {"vocab", "platforms", "metagenomic_sources", "long_read", "single_cell", "spatial_rna", "methylation", "rad_seq", "presets"}
 SC_KEYS = {"strategies", "sources", "order", "text_fields", "patterns", "attribute_columns", "ignore_pattern"}
 SC_STEPS = {"source", "text", "attribute"}
-RNA_TYPES = {"scRNA", "long_RNA", "bulk_RNA", "non_RNA"}
+RNA_TYPES = {"spatial_RNA", "scRNA", "long_RNA", "bulk_RNA", "non_RNA"}
+ASSAY_TYPES = {"methylation", "RAD-seq"}
+TEXT_BLOCK_KEYS = {
+    "spatial_rna": {"strategies", "text_fields", "patterns"},
+    "methylation": {"strategies", "text_sources", "text_strategies", "text_fields", "patterns"},
+    "rad_seq": {"sources", "exclude_strategies", "strategies", "text_fields", "patterns", "selection_strategies", "selections"},
+}
 LONG_KEYS = {"strategies", "sources", "exclude_selections", "ont_platforms", "pacbio_platforms", "short_models",
              "patterns", "text_fields", "models", "bytes_per_base", "order"}
 _CACHE = {}  # type: dict
@@ -68,6 +74,14 @@ def validate(d):
             re.compile(rx)
         except re.error as e:
             bad.append(f"single_cell 正则无效 {rx!r}: {e}")
+    for blk, keys in TEXT_BLOCK_KEYS.items():
+        b = d.get(blk, {})
+        bad += [f"{blk} 未知键 {k!r}" for k in b if k not in keys]
+        for rx in b.get("patterns", []):
+            try:
+                re.compile(rx)
+            except re.error as e:
+                bad.append(f"{blk} 正则无效 {rx!r}: {e}")
     for r in lr.get("bytes_per_base", []):
         if r.get("type") not in LONG_TYPES or not ({"min", "max"} & set(r)) or "model" not in r:
             bad.append(f"long_read.bytes_per_base 条目无效: {r}")
@@ -83,6 +97,9 @@ def validate(d):
         for t in p.get("rna_type_derived", []) + p.get("not_rna_type_derived", []):
             if t not in RNA_TYPES:
                 bad.append(f"预设 {name!r} 的 rna_type_derived {t!r} 不在 {sorted(RNA_TYPES)}")
+        for t in p.get("assay_type_derived", []) + p.get("not_assay_type_derived", []):
+            if t not in ASSAY_TYPES:
+                bad.append(f"预设 {name!r} 的 assay_type_derived {t!r} 不在 {sorted(ASSAY_TYPES)}")
         for t in p.get("long_type_derived", []):
             if t not in LONG_TYPES:
                 bad.append(f"预设 {name!r} 的 long_type_derived {t!r} 不存在")
@@ -197,6 +214,10 @@ def list_types(d):
 
 def needs_long_type(resolved):
     return any("long_type_derived" in cond for _, cond in resolved)
+
+
+def needs_assay_type(resolved):
+    return any(_col(c) == "assay_type_derived" for _, cond in resolved for c in cond)
 
 
 def needs_rna_type(resolved):
