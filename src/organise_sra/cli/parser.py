@@ -6,6 +6,7 @@ import argparse
 import importlib
 from dataclasses import dataclass
 
+from .. import runlog
 from ..exceptions import UsageError
 
 # 子命令 -> 模块 (相对 organise_sra); 顺序即帮助里的顺序
@@ -49,7 +50,10 @@ class StrictParser(argparse.ArgumentParser):
             if any(n in self._seen for n in names):
                 return None
             self._seen.update(names)
-        return super().add_argument(*names, **kw)
+        act = super().add_argument(*names, **kw)
+        for n in act.option_strings:        # run.log 靠它从 argv 找出用户显式传入的选项
+            runlog.OPTION_DEST[n] = act.dest
+        return act
 
 
 def shared_options():

@@ -11,6 +11,7 @@ No JSON sidecar on purpose: the log is for people. Nothing here changes any resu
 """
 import contextvars
 import hashlib
+import os
 import platform
 import sys
 import threading
@@ -20,6 +21,9 @@ from pathlib import Path
 
 SECRET = ("api_key", "api-key", "email", "password", "token")
 MD5_MAX = 300 * 1024 * 1024
+LIST_MAX = 50                                  # 非 verbose 时 "created or changed" 最多列出的文件数
+INTERNAL = ("ena_cache",)                      # 步骤内部塞进 Namespace 的字段, 不是命令行参数
+OPTION_DEST: dict = {}                             # 选项串 -> dest, 由 StrictParser 登记
 _CUR = contextvars.ContextVar("runlog", default=None)
 
 
@@ -37,6 +41,7 @@ class RunLogger:
         self.lock = threading.Lock()
         self.t0 = time.time()
         self.step, self.nreq, self.params_done, self.verbose = None, 0, False, verbose
+        self.argv = []
         self.write("=" * 78)
         self.write(f"organise-sra {version}   started {stamp()}")
         self.write(f"command : organise-sra {' '.join(redact_argv(argv))}")
@@ -65,7 +70,7 @@ class RunLogger:
 
 class NullLogger:
     """没有打开日志 (--no-log、解析阶段、直接调用步骤) 时的占位."""
-    step, nreq, params_done = None, 0, True
+    step, nreq, params_done, verbose, argv = None, 0, True, False, ()
 
     def write(self, text):
         pass
@@ -120,15 +125,29 @@ def redact_argv(argv):
     return out
 
 
+def explicit_dests(argv):
+    """argv 里出现的选项对应的 dest 集合 (用户显式传入的参数)."""
+    out = set()
+    for tok in argv:
+        if tok.startswith("-"):
+            d = OPTION_DEST.get(tok.split("=", 1)[0])
+            if d:
+                out.add(d)
+    return out
+
+
 def params(ns):
-    """Log the final value of every parsed argument (defaults included) once per step."""
+    """Log the parameters once per step: only those the user passed explicitly (all of them with --verbose)."""
     lg = current()
     if not active() or lg.params_done:
         return
     lg.params_done = True
-    lg.write("parameters (final values, defaults included):")
+    given = explicit_dests(lg.argv)
+    lg.write("parameters (final values, defaults included):" if lg.verbose else "parameters (explicitly given):")
     for k, v in sorted(vars(ns).items()):
         if k == "cmd":
+            continue
+        if not lg.verbose and (k not in given or k in INTERNAL or k.endswith("_list")):
             continue
         lg.write(f"    {k:<14} = {'***' if k in ('api_key', 'email') and v else v!r}")
 
@@ -145,7 +164,20 @@ def request(kind, target, params_, nbytes=None, err=None, attempt=1):
 
 
 def _snap(d):
-    return {p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in d.iterdir() if p.is_file() and p.name != "run.log"}
+    """相对路径 -> (size, mtime_ns); 递归, 跳过隐藏文件/目录 (含锁文件 .*) 和 run.log, 不跟随符号链接目录."""
+    out = {}
+    for root, dirs, files in os.walk(d, followlinks=False):
+        dirs[:] = [x for x in dirs if not x.startswith(".")]
+        for f in files:
+            if f.startswith(".") or (f == "run.log" and Path(root) == d):
+                continue
+            p = Path(root) / f
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            out[p.relative_to(d).as_posix()] = (st.st_size, st.st_mtime_ns)
+    return out
 
 
 def _md5(p):
@@ -175,16 +207,17 @@ class Step:
         if not active():
             return self
         lg = current()
-        lg.step, lg.nreq, lg.params_done = self.name, 0, False
+        lg.step, lg.nreq, lg.params_done, lg.argv = self.name, 0, False, list(self.argv)
         self.t = time.time()
         self.before = _snap(self.d) if self.d and self.d.exists() else {}
         current().write("")
         current().write(f"### step: {self.name}   {stamp()}")
         current().write(f"args    : {' '.join(redact_argv(self.argv))}")
         if self.before:
-            current().write("files in output dir before this step:")
-            for n, (s, _) in sorted(self.before.items()):
-                current().write(f"    {n}  ({s} B)")
+            current().write(f"files in output dir before this step: {len(self.before)}")
+            if lg.verbose:
+                for n, (s, _) in sorted(self.before.items()):
+                    current().write(f"    {n}  ({s} B)")
         self.old = sys.stdout
         sys.stdout = _Tee(self.old)
         return self
@@ -198,9 +231,12 @@ class Step:
         after = _snap(self.d) if self.d and self.d.exists() else {}
         new = [n for n in sorted(after) if self.before.get(n) != after[n]]
         current().write("files created or changed by this step:" if new else "files created or changed by this step: none")
-        for n in new:
+        shown = new if current().verbose else new[:LIST_MAX]
+        for n in shown:
             p = self.d / n
             current().write(f"    {n}  ({_lines(p)}{after[n][0]} B, md5 {_md5(p)})")
+        if len(shown) < len(new):
+            current().write(f"    ... (+{len(new) - len(shown)} more)")
         current().write(f"network requests in this step: {current().nreq}")
         current().write(f"step {self.name} elapsed {time.time() - self.t:.1f} s")
         return False
