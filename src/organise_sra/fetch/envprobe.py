@@ -1,7 +1,7 @@
 """下载环境体检: 统一探测外部工具 (路径、版本、可用性), 结果缓存到 <缓存目录>/env_probe.json.
 
 触发: download 与 doctor. 缓存不存在、指纹 (各工具路径 + 修改时间 + 大小 + ascp 私钥) 变化、或超过
-TTL_HOURS 小时才重测; 其余时候直接读缓存. 探测并行, 每个工具 5 秒超时, 超时记不可用, 不抛异常.
+TTL_HOURS 小时才重测; 其余时候直接读缓存. 探测并行, 每个工具 15 秒超时 (PROBE_TIMEOUT), 超时记不可用, 不抛异常.
 ascp 的真实下载探测结果 (原 ascp_probe.json) 也存在这个文件的 ascp_probe 段; 读到旧文件且新文件没有该段时迁移一次, 旧文件保留.
 """
 import hashlib
@@ -15,14 +15,14 @@ from pathlib import Path
 
 SCHEMA = 1
 TTL_HOURS = 6
-PROBE_TIMEOUT = 5
+PROBE_TIMEOUT = 15      # kingfisher 冷启动 --version 实测约 6 秒 (5 秒会误判不可用)
 EXTRA_TOOLS = ("ascp", "sracat-rs", "kingfisher")
 ENGINES = ("aria2c", "axel", "curl", "wget")
 HINTS = {
     "aria2c": "aria2", "axel": "axel", "prefetch": "sra-tools", "fasterq-dump": "sra-tools",
     "sracat-rs": "sracat-rs", "kingfisher": "kingfisher", "iseq": "iseq", "pigz": "pigz",
 }
-ASCP_HINT = "(ascli config ascp install 或 mamba install -c hcc aspera-cli)"
+ASCP_HINT = "ascli config ascp install 或 mamba install -c hcc aspera-cli"
 
 
 def cache_dir():

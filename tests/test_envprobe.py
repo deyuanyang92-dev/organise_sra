@@ -237,3 +237,32 @@ def test_doctor_found_but_not_runnable_not_reported_as_missing(monkeypatch, caps
     doctor.main([])
     line = next(x for x in capsys.readouterr().out.splitlines() if " kingfisher " in x)
     assert "已找到但无法运行" in line and "/fake/bin/kingfisher" in line and "未找到" not in line
+
+
+def test_probe_timeout_is_15_and_passed_to_subprocess(monkeypatch):
+    """kingfisher 冷启动 --version 约 6 秒: 默认超时必须 >= 15, 且真的传给 subprocess.run."""
+    assert envprobe.PROBE_TIMEOUT == 15
+    seen = {}
+
+    def run(*a, **k):
+        seen["timeout"] = k.get("timeout")
+        return subprocess.CompletedProcess([], 0, "0.5.0\n", "")
+    monkeypatch.setattr(subprocess, "run", run)
+    assert envprobe.tool_version("/fake/bin/kingfisher") == (True, "0.5.0")
+    assert seen["timeout"] == envprobe.PROBE_TIMEOUT
+
+
+def test_unrunnable_message_shows_actual_timeout(monkeypatch, capsys, fakes):
+    fakes["paths"]["kingfisher"] = "/fake/bin/kingfisher"
+    monkeypatch.setattr(envprobe, "tool_version", lambda exe, timeout=5: (False, ""))
+    doctor.main([])
+    line = next(x for x in capsys.readouterr().out.splitlines() if " kingfisher " in x)
+    assert f"超时 {envprobe.PROBE_TIMEOUT}s" in line
+
+
+def test_ascp_hint_single_parentheses(monkeypatch, capsys, fakes):
+    """doctor 的 ascp 缺失行: 提示外面只有一层括号."""
+    fakes["paths"]["ascp"] = None
+    doctor.main([])
+    line = next(x for x in capsys.readouterr().out.splitlines() if " ascp " in x and "未找到" in x)
+    assert "((" not in line and "))" not in line and "ascli config ascp install" in line
