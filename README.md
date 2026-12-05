@@ -33,6 +33,13 @@ pip install git+https://github.com/deyuanyang92-dev/organise_sra.git
 # 或: git clone 后 pip install .   不安装也可: PYTHONPATH=src python3 -m organise_sra
 ```
 
+**本地源码更新方式**（开发副本，可编辑安装；改源码后立即生效）：
+
+```bash
+cd organise_sra
+git pull && pip install -e .
+```
+
 NCBI API key 可选（有 key 快约 3 倍）：`--api-key`，或环境变量 `NCBI_API_KEY` / `NCBI_EMAIL`，或 `~/.config/organise_sra/ncbi.json`：
 
 ```json
@@ -119,7 +126,7 @@ organise-sra download --runs sra_list.txt --check-only       # 只检查哪些�
 organise-sra download --runs list.txt --dry-run              # 只打印 kingfisher 命令
 organise-sra download --runs list.txt --conda-env kingfisher       # 指定 kingfisher 所在 conda 环境 (自动激活)
 organise-sra download --runs list.txt --kingfisher-bin /path/to/env  # 或给环境目录 / 可执行文件
-organise-sra download --runs list.txt -j 4 -t 8 --connections 4   # 4 个 run 并行; 每 run 8 线程; aria2 每文件 4 连接 (总约 16)
+organise-sra download --runs list.txt -j 4 -t 8 --download-threads 4   # 4 个 run 并行; 每 run 8 线程; aria2/axel 每文件 4 连接 (总约 16)
 organise-sra download --runs list.txt --backend-args='--max-overall-download-limit=50M'   # 限速, 原样传给当前后端
 organise-sra download -p PRJEB64071 --fasterq-args='--mem 4G'   # 仅 sra-tools 后端: 追加给 fasterq-dump
 organise-sra tools                                           # 检查 kingfisher 与 fasterq-dump/aria2c/ascp 等, 列出可用方法
@@ -132,7 +139,7 @@ organise-sra tools                                           # 检查 kingfisher
 ```bash
 organise-sra download --runs list.txt                          # 默认 --source auto: ENA fastq.gz 优先, 没有该 run 再取 NCBI .sra 并转换
 organise-sra download --runs list.txt --source aws-http        # 只用 NCBI SDL 的 .sra (需 fasterq-dump, 缺则报错退出)
-organise-sra download --runs list.txt --downloader aria2 -j 4 --connections 4   # 指定 HTTPS 引擎
+organise-sra download --runs list.txt --downloader aria2 -j 4 --download-threads 4   # 指定 HTTPS 引擎
 organise-sra download --runs list.txt --max-rate 50M           # 每个下载进程 50 MB/s; 总限速约 -j x 50M (只对 aria2/axel/curl/wget 生效)
 organise-sra download --runs list.txt --backend kingfisher     # 旧的 kingfisher 后端 (-m 选方法)
 organise-sra download --runs list.txt --backend iseq           # 调 iseq -i RUN -o DIR -t N -g (默认 -g 输出 fastq.gz; --backend-args 透传)
@@ -154,9 +161,38 @@ organise-sra download --runs list.txt --backend iseq           # 调 iseq -i RUN
 organise-sra config show                           # 生效的配置 (每项标 default / config 来源) 与工具解析结果, NCBI API key 只显示是否已设
 organise-sra config init --detect-tools            # 生成配置文件并填入自动找到的工具路径 (已存在不覆盖, 加 --force)
 organise-sra config set tools.kingfisher /path/to/kingfisher
-organise-sra config set download.threads 8         # 别名: download_threads download_methods output_format output_directory
+organise-sra config set download.threads 8         # 别名: download_threads(=connections) download_methods output_format output_directory
 organise-sra config unset tools.kingfisher         # path / reset [--yes] 同理
 ```
+
+常用配置示例（优先级：命令行参数 > config.json > 内置默认；写入前校验，非法值退出码 2）：
+
+```bash
+organise-sra config set source auto                # 默认下载方式 (数据源回退链; 取值同 download --source)
+organise-sra config set download.downloader aria2  # 默认 HTTPS 引擎
+organise-sra config set jobs 8                     # 同时下载的 run 数 (-j)
+organise-sra config set threads 8                  # 每个 run 的 CPU 线程 (-t)
+organise-sra config set output_format fastq.gz    # 默认输出格式 (-f)
+organise-sra config set output_directory /data/sra  # 默认输出目录 (-o)
+organise-sra config set min_free_gb 100            # 磁盘剩余低于此值不开始新下载
+organise-sra config show                           # 核对: 每项标 default / config 来源
+```
+
+`download` 核心参数（与 `organise-sra download --help` 一致；全部参数见 `--full-help`）：
+
+| 参数 | 说明 |
+|---|---|
+| `TARGET` | 要下载的对象，自动识别：run 号（SRR/ERR/DRR）、BioProject（PRJ*/SRP/ERP/DRP）、BioSample（SAM*）、SRA 样本（SRS/ERS/DRS）；或清单文件（一行一个，可混合，非空非 # 行）；或已有项目目录（如 `Annelida_sra`） |
+| `-o, --outdir, --output-directory OUTDIR` | 输出目录，默认 `./<name>_sra`（清单模式 `--runs/-r/-p` 为当前目录） |
+| `--type TYPE` | 只下这些数据类型（逗号分隔）：字典预设（wgs rna hifi ont long-read hi-c atac amplicon sc-rna ...）、`category_derived` 名（shallow_WGS ...）或 SRA LibraryStrategy 词；预设可用 `--type-dict` 增改；不能与 `--long-read` 同用；先写 `lists/typed_plan.tsv` |
+| `-f, --output-format {sra,fastq,fastq.gz,fasta,fasta.gz} ...` | 输出格式（多个时尽量少转换），默认 `fastq.gz` |
+| `-m, --download-methods {auto,aws-http,prefetch,aws-cp,gcp-cp,ena-ascp,ena-ftp,ngdc-ascp,ngdc-http} ...` | 依次尝试的 kingfisher 下载方法；默认 `auto` = 内置回退链，不依赖 kingfisher，给了具体方法才走 kingfisher |
+| `-j, --jobs JOBS` | 同时下载的 run 数，默认 4 |
+| `-t, --threads THREADS` | 每个 run 的 CPU 线程（fasterq-dump -e、pigz -p、kingfisher -t 与 `--download-threads`，上限 16），默认 8 |
+| `--merge {none,sample,project}` | 下载后合并：`none` 不合并（默认）；`sample` 按 BioSample 分组；`project` 按 BioProject 分组 |
+| `--head-gb GB` | 每个 run 只取前 GB（1e9 碱基；双端两端合计），停在完整 read（对）处；与 `--max-spots` 互斥 |
+| `--force` | 忽略完成标记与已有文件，全部重下 |
+| `--dry-run` | 只打印将执行的下载命令 |
 
 键名见 `src/organise_sra/fetch/config.py`；语法错误、未知键或取值非法时退出码 2。细节与设计取舍见 [docs/design.md](docs/design.md) §3.2。
 
@@ -177,7 +213,29 @@ organise-sra download --runs bp.txt --max-gb 20 --yes                  # 不分�
 - 类型按各 BioProject 展开的全部 run 判别（样本数据量来自 RunInfo 的 bases，与 `inventory` 同一套规则）。计划写 `lists/typed_plan.tsv`、`typed_summary.tsv`、`run_list_typed.txt`。
 - 只接受项目号或 `--runinfo-file`，不接受 run 号和 `--taxon`。
 
+### 示例：下载指定 BioProject 的 HiFi 数据
+
+`PRJNA123456` 为占位符，换成你的项目号。先 `--dry-run` 预览（只写计划，不下载），确认后去掉 `--dry-run` 正式下载：
+
+```bash
+# 1. 预览: 展开该项目的全部 run, 按推断类型只留 HiFi, 打印将执行的命令; 计划写入 lists/typed_plan.tsv
+organise-sra download PRJNA123456 --type hifi -o PRJNA123456_hifi --dry-run
+
+# 2. 看计划 (哪些 run 入选 / 被排除及原因)
+less PRJNA123456_hifi/lists/typed_plan.tsv
+
+# 3. 正式下载 (同一命令去掉 --dry-run; 中断后重跑同一命令即续传)
+organise-sra download PRJNA123456 --type hifi -o PRJNA123456_hifi
+
+# 可选: 每个样本合并成一个文件, 供组装
+organise-sra download PRJNA123456 --type hifi -o PRJNA123456_hifi --merge sample
+```
+
+总量超过 `--confirm-gb`（默认 200 GiB）时，正式下载前须在终端确认；要限量加 `--max-gb 20`。
+
 ### 长读长限量下载：`download --long-read`
+
+> `--long-read` 仍保留；新写法推荐 `--type hifi` / `--type ont`（不能与 `--long-read` 同用）。
 
 按 BioProject 取长读长（PacBio HiFi / Oxford Nanopore）数据，用于组装全基因组；**每个输入 BioProject 单独限量**。
 
