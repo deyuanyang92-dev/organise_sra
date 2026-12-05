@@ -101,8 +101,35 @@ def add_inventory_arguments(p):
     p.add_argument("--clean", action="store_true", help="跑完后删可再生的中间文件")
 
 
+GROUPS = [
+    ("获取与建表", ["inventory", "fetch", "taxa", "worms", "lineage", "genome"]),
+    ("表处理与筛选", ["brief", "dist", "result", "select"]),
+    ("下载", ["download"]),
+    ("配置与维护", ["config", "doctor", "clean"]),
+]
+LOW_LEVEL = ["runinfo", "annotate", "taxonomy", "table"]
+
+
+def top_help(prog="organise-sra"):
+    """顶层 -h: 按 4 组列命令, 最后一行是底层分步 (inventory 的各步骤, 可单独重跑)."""
+    w = max(len(n) for _, names in GROUPS for n in names) + 2
+    lines = [f"用法: {prog} <命令> [选项]   (<命令> -h 看各命令参数; -V 打印版本)", ""]
+    for title, names in GROUPS:
+        lines.append(title + ":")
+        lines += [f"  {n:<{w}}{HELPS[n]}" for n in names]
+        lines.append("")
+    lines.append("底层分步: " + " ".join(LOW_LEVEL) + "  (inventory 的各步骤, 失败可单独重跑)")
+    lines.append("公共选项: --no-log -q -v 放在命令前后都行; 选项一律不接受缩写")
+    return "\n".join(lines) + "\n"
+
+
+class TopParser(StrictParser):
+    def format_help(self):
+        return top_help(self.prog)
+
+
 def build_parser():
-    top = StrictParser(prog="organise-sra", description=__doc__.split("\n")[0], parents=[shared_options()])
+    top = TopParser(prog="organise-sra", description=__doc__.split("\n")[0], parents=[shared_options()])
     top.add_argument("-V", "--version", action="store_true", help="打印版本")
     sub = top.add_subparsers(dest="cmd", metavar="命令", parser_class=StrictParser)
     for name, _ in COMMANDS:

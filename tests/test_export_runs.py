@@ -63,3 +63,10 @@ def test_table_mode_dry_run_writes_plain_list(proj, capsys):
     assert cli.main(["download", str(proj), "--type", "shallow-wgs", "--top", "1", "--dry-run", "--no-log"]) == 0
     assert (proj / "lists" / "run_list_plan.txt").read_text().split() == ["R2"]
     assert "按碱基估算" in capsys.readouterr().out                                       # r() 表没有 size_MB 列
+
+
+def test_top_level_help_has_four_groups(capsys):
+    assert cli.main(["-h"]) == 0
+    out = capsys.readouterr().out
+    pos = [out.index(t) for t in ("获取与建表:", "表处理与筛选:", "下载:", "配置与维护:", "底层分步:")]
+    assert pos == sorted(pos) and "runinfo annotate taxonomy table" in out
