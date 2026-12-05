@@ -1,9 +1,10 @@
 import pytest
 from conftest import TAXON, load_step
 
-from organise_sra.classify import expand_types, select_samples
+from organise_sra import selection
 from organise_sra.exceptions import UsageError
 from organise_sra.io.tsv import write_tsv
+from organise_sra.selection import expand_types
 
 COLS = ["Run", "BioSample", "sample_key_derived", "category_derived", "rna_type_derived", "long_type_derived", "TaxID",
         "BioProject", "bases", "LibraryLayout", "Platform", "ReleaseDate"]
@@ -16,8 +17,16 @@ def r(run, gb, taxid="1", bp="P1", cat="shallow_WGS", sample=None, layout="PAIRE
             "bases": str(int(gb * 1e9)), "LibraryLayout": layout, "Platform": plat, "ReleaseDate": rel}
 
 
-def sel(rows, types=("shallow_WGS",), top=3, layout="PAIRED", plats=None, **kw):
-    return select_samples(rows, COLS, list(types), plats, layout, top, **kw)[1]
+def units(rows, types=("shallow_WGS",), top=3, layout="PAIRED", plats=None, **kw):
+    """旧 select_samples 的等价调用: 项目策略 each (旧行为), 经 selection.select_units."""
+    p = {"types": list(types), "platforms": plats, "layout": layout, "top": top, "per": "sample", "order": "largest",
+         "seed": None, "group_by": "species-project", "max_per_project": None, "policy": "each", "sample_runs": "all",
+         "require_biosample": False, "min_gb": None, "max_gb": None, **kw}
+    return selection.select_units(rows, COLS, p)
+
+
+def sel(rows, *a, **kw):
+    return units(rows, *a, **kw)[1]
 
 
 def keys(rows):
@@ -88,7 +97,7 @@ def test_fine_types_rna_split():
 
 
 def test_selected_type_column_is_fine():
-    cols, out = select_samples([r("S", 2, cat="RNA-Seq", rna="scRNA")], COLS, ["scRNA"], None, "PAIRED", 3)
+    cols, out = units([r("S", 2, cat="RNA-Seq", rna="scRNA")], types=["scRNA"])
     assert out[0]["category_derived"] == "scRNA" and "category_derived" in cols
 
 

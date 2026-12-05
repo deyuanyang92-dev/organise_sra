@@ -2,7 +2,7 @@
 同一批合成 run 上两边选出的集合对照, 已知差异逐条登记 (P4 换引擎时以此为验收基准, 差异必须解释)."""
 import pytest
 
-from organise_sra import classify, typedict
+from organise_sra import classify, selection, typedict
 from organise_sra.exceptions import UsageError
 
 D = typedict.load()
@@ -32,7 +32,7 @@ ROWS = [
     run("AMPLICON", category_derived="AMPLICON", LibraryStrategy="AMPLICON"),
     run("WGS_metagenomic", category_derived="WGS_metagenomic", LibrarySource="METAGENOMIC"),
 ]
-NAMES = classify.DIST_ORDER + list(classify.TYPE_ALIASES)
+NAMES = classify.DIST_ORDER + list(selection.TYPE_ALIASES)
 
 # 两套词表同名不同义的已知差异 (name -> (select/brief 多出的, download 多出的)); 修复前不得悄悄变化
 KNOWN_DIFF = {
@@ -41,7 +41,7 @@ KNOWN_DIFF = {
 
 
 def table_view(name):
-    keep = classify.type_predicate([name])
+    keep = selection.type_predicate([name])
     return {r["Run"] for r in ROWS if keep(r)}
 
 

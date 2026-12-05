@@ -5,11 +5,11 @@ from test_select import COLS, r
 from test_wormsmap import w
 
 from organise_sra import selection
-from organise_sra.classify import expand_types
 from organise_sra.cli import main as cli
 from organise_sra.cli.parser import namespace_for
 from organise_sra.exceptions import UsageError
 from organise_sra.io.tsv import read_tsv, write_tsv
+from organise_sra.selection import expand_types
 
 
 def P(**kw):

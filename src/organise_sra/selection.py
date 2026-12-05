@@ -12,19 +12,21 @@
 import random
 
 from .classify import (
-    GROUP_BYS,
-    ORDERS,
-    TYPE_ALIASES,
-    _keep,
-    _pick,
-    _unit_rows,
+    CATEGORY_ORDER,
+    DIST_ORDER,
+    LONG_GENOMIC,
     dist_type,
-    expand_types,
     split_empty,
+    summarize_samples,
 )
 from .exceptions import UsageError
 from .io.tsv import num
 from .ncbi.parse import norm_taxid
+
+TYPE_ALIASES = {"RNA": ["bulk_RNA", "scRNA", "spatial_RNA", "long_RNA"], "WGS": ["shallow_WGS", "deep_WGS"],
+                "long-read": list(LONG_GENOMIC), "short-RNA": ["bulk_RNA", "scRNA", "spatial_RNA"], "sc-RNA": ["scRNA"]}
+ORDERS = ("largest", "smallest", "random", "newest", "first")
+GROUP_BYS = ("species-project", "species", "project")
 
 DEFAULT_TYPES = "shallow_WGS,deep_WGS,bulk_RNA"
 POLICIES = ("strict", "fill", "each")
@@ -33,6 +35,114 @@ ALIASES_HELP = "; ".join(f"{k}={','.join(v)}" for k, v in TYPE_ALIASES.items())
 EXTRA_COLS = ["species_key", "sample_key_kind", "runs_in_sample", "fill_from_other_project"]
 SELECT_FIELDS = ("type", "platform", "layout", "top", "per", "min_gb", "max_gb", "order", "seed", "group_by",
                  "max_per_project", "project_policy", "sample_runs", "require_biosample")
+
+
+def _v(r, name):
+    v = r.get(name)
+    return "" if v is None else str(v)
+
+
+def _keep(rows, types, platforms, layout):
+    want = {p.upper() for p in platforms or []}
+    out = []
+    for r in rows:
+        if r.get("category_derived") not in types:
+            continue
+        if want and not want & set(_v(r, "Platform").upper().split(";")):
+            continue
+        # 精确比较 (F10): 样本混合布局 "PAIRED;SINGLE" 不能同时被 PAIRED 与 SINGLE 放行, 只在 ALL 下保留
+        if layout.upper() != "ALL" and layout.upper() != _v(r, "LibraryLayout").strip().upper():
+            continue
+        out.append(r)
+    return out
+
+
+def norm_type(t):
+    """类型名归一: 不分大小写, '-' 与 '_' 等价 (HiFi = hifi; shallow_WGS = shallow-wgs)."""
+    return t.strip().lower().replace("-", "_")
+
+
+def expand_types(spec):
+    """'RNA,deep_WGS' -> (['bulk_RNA','scRNA','spatial_RNA','long_RNA','deep_WGS']); 别名展开, 未知类型 (含旧 RNA-Seq) 抛 ValueError."""
+    known = [t for t in DIST_ORDER]
+    by_norm, alias_norm = {}, {norm_type(k): v for k, v in TYPE_ALIASES.items()}
+    for t in known:
+        by_norm.setdefault(norm_type(t), []).append(t)
+    out = []
+    for t in (x.strip() for x in spec.split(",")):
+        if not t:
+            continue
+        if norm_type(t) in alias_norm:
+            out += alias_norm[norm_type(t)]
+        elif norm_type(t) in by_norm:
+            out += by_norm[norm_type(t)]
+        else:
+            al = "; ".join(f"{k}={','.join(v)}" for k, v in TYPE_ALIASES.items())
+            raise ValueError(f"未知数据类型 {t!r}. 可用类型: {', '.join(known)}. 别名: {al}")
+    return list(dict.fromkeys(out))
+
+
+def type_predicate(types):
+    """brief / result 的 --type (名字列表) -> 行判定函数; 与 select 同一套细分类词表 (dist_type + 别名).
+    'RNA-Seq' 有歧义 (含单细胞/空间) 报错并提示; category_derived 原值 (如 long_read_WGS) 仍可直接匹配; 其余未知名报错."""
+    from .exceptions import UsageError
+    names, raw = set(), set()
+    cats = {norm_type(c) for c in CATEGORY_ORDER}
+    for t in types:
+        if norm_type(t) == "rna_seq":
+            raise UsageError("--type RNA-Seq 有歧义 (含单细胞/空间转录组); 全部转录组用 RNA, 常规转录组用 bulk_RNA")
+        try:
+            names.update(norm_type(x) for x in expand_types(t))
+        except ValueError as e:
+            if norm_type(t) not in cats:
+                raise UsageError(str(e)) from e
+            raw.add(norm_type(t))
+    return lambda r: norm_type(dist_type(r)) in names or norm_type(r.get("category_derived", "")) in raw
+
+
+def _unit_rows(runs, cols, per):
+    """run 表 -> 挑选单元: 类型改用 dist_type 细分类; per=sample 时按 样本 x 细类型 汇总 (列同 samples.tsv)."""
+    ok, _ = split_empty(runs)
+    rows = [dict(r, category_derived=dist_type(r)) for r in ok]
+    if per == "run":
+        return cols + [c for c in ("total_Gb", "runs") if c not in cols], \
+            [dict(x, total_Gb=round(num(x.get("bases")) / 1e9, 3), runs=x.get("Run", ""), _rel=x.get("ReleaseDate", ""))
+             for x in rows]
+    s_cols, out = summarize_samples(rows, cols)
+    rel = {}
+    for x in rows:
+        k = (x["sample_key_derived"], x["category_derived"])
+        rel[k] = max(rel.get(k, ""), x.get("ReleaseDate", "") or "")
+    for s in out:
+        s["_rel"] = rel[(s["sample_key_derived"], s["category_derived"])]
+    return s_cols, out
+
+
+def _unit_id(x):
+    return x.get("runs", "") if "sample_key_derived" not in x else x["sample_key_derived"] + "|" + x["category_derived"]
+
+
+def _pick(rows, order, seed, group_by, top, max_per_project):
+    rows = sorted(rows, key=_unit_id) if order != "first" else list(rows)   # 先按 id 定序: 同输入同结果
+    if order == "random":
+        random.Random(seed).shuffle(rows)
+    elif order in ("largest", "smallest"):
+        rows.sort(key=lambda r: num(r.get("total_Gb")), reverse=order == "largest")
+    elif order == "newest":
+        rows.sort(key=lambda r: r.get("_rel", ""), reverse=True)
+    n, nb, out = {}, {}, []
+    for r in rows:
+        bp = r.get("BioProject_derived") or r.get("BioProject")
+        tid, cat = norm_taxid(r.get("TaxID")), r.get("category_derived")
+        k = {"species-project": (tid, bp, cat), "species": (tid, cat), "project": (bp, cat)}[group_by]
+        if n.get(k, 0) >= top:
+            continue
+        if max_per_project and nb.get((k, bp), 0) >= max_per_project:
+            continue
+        n[k] = n.get(k, 0) + 1
+        nb[(k, bp)] = nb.get((k, bp), 0) + 1
+        out.append(r)
+    return out
 
 
 def add_selection_options(p, skip=()):
@@ -229,3 +339,64 @@ def preview_lines(sel, limit=60):
     if len(rows) > limit:
         out.append(f"... 另有 {len(rows) - limit} 行, 见 selected 清单")
     return out
+
+
+def cap_mib(max_gb):
+    """--max-gb (GiB, 可为小数) -> MiB: int(max_gb * 1024)."""
+    return int(max_gb * 1024)
+
+
+def knapsack(items, cap):
+    """0/1 背包: items = [(run, MiB)], 最大化总 MiB 且 <= cap -> 选中 run 的有序列表.
+    平手: 先比 run 数 (少者优先), 再比排序后 run 号元组 (字典序小者优先)."""
+    best = {0: ()}
+    for run, size in sorted(items, key=lambda x: (-x[1], x[0])):
+        for tot, sel in sorted(best.items(), reverse=True):
+            n = tot + size
+            if n > cap:
+                continue
+            cand = tuple(sorted(sel + (run,)))
+            old = best.get(n)
+            if old is None or (len(cand), cand) < (len(old), old):
+                best[n] = cand
+    return list(best[max(best)])
+
+
+def plan_budget(groups, col, want, cap, over_limit, run_cap=None):
+    """限量选择 (纯函数): 每个 input_bioproject 独立 0/1 背包. reason: type / size_zero / over_run_cap / selected /
+    over_limit_smallest / run_over_limit / cap_full. -> (plan_rows, summary_rows)."""
+    plan_rows, summary_rows = [], []
+    for bp in sorted(groups):
+        cands, lines = [], []
+        for r in groups[bp]:
+            t, size = r[col], int(num(r.get("size_MB")))
+            row = {"input_bioproject": bp, "Run": r["Run"], col: t, "size_MB": size}
+            if want is not None and not (want(r) if callable(want) else t in want):
+                lines.append({**row, "selected": "no", "reason": "type"})
+            elif size <= 0 and (cap is not None or run_cap is not None):
+                lines.append({**row, "selected": "no", "reason": "size_zero"})
+            elif run_cap is not None and size > run_cap:
+                lines.append({**row, "selected": "no", "reason": "over_run_cap"})
+            else:
+                cands.append(row)
+        if cap is None:
+            sel = [r["Run"] for r in cands]
+        else:
+            sel = knapsack([(r["Run"], r["size_MB"]) for r in cands], cap)
+        if not sel and cands and over_limit == "smallest":
+            sel = [min(cands, key=lambda r: (r["size_MB"], r["Run"]))["Run"]]
+        chosen = set(sel)
+        total = sum(r["size_MB"] for r in cands if r["Run"] in chosen)
+        for r in cands:
+            if r["Run"] in chosen:
+                why = "selected" if cap is None or total <= cap else "over_limit_smallest"
+            elif cap is not None and r["size_MB"] > cap:
+                why = "run_over_limit"
+            else:
+                why = "cap_full"
+            lines.append({**r, "selected": "yes" if r["Run"] in chosen else "no", "reason": why})
+        plan_rows += sorted(lines, key=lambda r: r["Run"])
+        summary_rows.append({"input_bioproject": bp, "candidates": len(cands),
+                             "candidate_MiB": sum(r["size_MB"] for r in cands), "selected": len(chosen),
+                             "selected_MiB": total, "cap_MiB": cap})
+    return plan_rows, summary_rows

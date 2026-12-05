@@ -8,9 +8,10 @@ from pathlib import Path
 
 from .. import typedict
 from ..classify import add_long_type, assay_needs_text
-from ..io.tsv import num, write_list, write_tsv
+from ..io.tsv import write_list, write_tsv
 from ..ncbi.parse import parse_sra_packages
 from ..paths import emit
+from ..selection import cap_mib, knapsack, plan_budget  # noqa: F401  (限量纯函数在 selection, 此处保留旧名)
 from ..source import ACC_BATCH
 
 WANT = {"both": ("HiFi", "ONT"), "hifi": ("HiFi",), "ont": ("ONT",)}
@@ -50,27 +51,6 @@ def gather(eu, rows, td=None, want=("long",)):
     return groups
 
 
-def cap_mib(max_gb):
-    """--max-gb (GiB, 可为小数) -> MiB: int(max_gb * 1024)."""
-    return int(max_gb * 1024)
-
-
-def knapsack(items, cap):
-    """0/1 背包: items = [(run, MiB)], 最大化总 MiB 且 <= cap -> 选中 run 的有序列表.
-    平手: 先比 run 数 (少者优先), 再比排序后 run 号元组 (字典序小者优先)."""
-    best = {0: ()}
-    for run, size in sorted(items, key=lambda x: (-x[1], x[0])):
-        for tot, sel in sorted(best.items(), reverse=True):
-            n = tot + size
-            if n > cap:
-                continue
-            cand = tuple(sorted(sel + (run,)))
-            old = best.get(n)
-            if old is None or (len(cand), cand) < (len(old), old):
-                best[n] = cand
-    return list(best[max(best)])
-
-
 def plan(groups, long_read, cap, over_limit="skip", include_unknown=False, run_cap=None, td=None):
     """groups: {input_bioproject: [RunInfo 行 (含 original_files / library_protocol 等)]} ->
     (plan_rows, summary_rows). 每个 run 必有一行和一个 reason (type / size_zero / selected /
@@ -78,7 +58,7 @@ def plan(groups, long_read, cap, over_limit="skip", include_unknown=False, run_c
     want = set(WANT[long_read])
     if include_unknown and "HiFi" in want:
         want.add("PacBio_unknown")
-    return _plan({bp: add_long_type(rs, td) for bp, rs in groups.items()}, "long_type_derived", want, cap, over_limit,
+    return plan_budget({bp: add_long_type(rs, td) for bp, rs in groups.items()}, "long_type_derived", want, cap, over_limit,
                  run_cap)
 
 
@@ -86,46 +66,8 @@ def plan_typed(groups, want, cap, over_limit="skip", run_cap=None):
     """按 category_derived (classify_runs 已加) 筛选, 每个 input_bioproject 独立限量.
     want: 类型名集合或行判定函数, None = 全部类型. cap: 每项目 MiB, None = 不限量 (此时 size 未知的 run 也选中).
     run_cap: 单个 run 的 MiB 上限, 超过的 run 不进候选 (reason=over_run_cap)."""
-    return _plan(groups, "category_derived", want if callable(want) or want is None else set(want), cap, over_limit,
+    return plan_budget(groups, "category_derived", want if callable(want) or want is None else set(want), cap, over_limit,
                  run_cap)
-
-
-def _plan(groups, col, want, cap, over_limit, run_cap=None):
-    plan_rows, summary_rows = [], []
-    for bp in sorted(groups):
-        cands, lines = [], []
-        for r in groups[bp]:
-            t, size = r[col], int(num(r.get("size_MB")))
-            row = {"input_bioproject": bp, "Run": r["Run"], col: t, "size_MB": size}
-            if want is not None and not (want(r) if callable(want) else t in want):
-                lines.append({**row, "selected": "no", "reason": "type"})
-            elif size <= 0 and (cap is not None or run_cap is not None):
-                lines.append({**row, "selected": "no", "reason": "size_zero"})
-            elif run_cap is not None and size > run_cap:
-                lines.append({**row, "selected": "no", "reason": "over_run_cap"})
-            else:
-                cands.append(row)
-        if cap is None:
-            sel = [r["Run"] for r in cands]
-        else:
-            sel = knapsack([(r["Run"], r["size_MB"]) for r in cands], cap)
-        if not sel and cands and over_limit == "smallest":
-            sel = [min(cands, key=lambda r: (r["size_MB"], r["Run"]))["Run"]]
-        chosen = set(sel)
-        total = sum(r["size_MB"] for r in cands if r["Run"] in chosen)
-        for r in cands:
-            if r["Run"] in chosen:
-                why = "selected" if cap is None or total <= cap else "over_limit_smallest"
-            elif cap is not None and r["size_MB"] > cap:
-                why = "run_over_limit"
-            else:
-                why = "cap_full"
-            lines.append({**r, "selected": "yes" if r["Run"] in chosen else "no", "reason": why})
-        plan_rows += sorted(lines, key=lambda r: r["Run"])
-        summary_rows.append({"input_bioproject": bp, "candidates": len(cands),
-                             "candidate_MiB": sum(r["size_MB"] for r in cands), "selected": len(chosen),
-                             "selected_MiB": total, "cap_MiB": cap})
-    return plan_rows, summary_rows
 
 
 def _gib(mib):
