@@ -96,9 +96,9 @@ organise-sra download --runs bp.txt --max-gb 20 --yes                  # 不分�
 ```
 
 - `--type`：逗号分隔，不分大小写。**`wgs` 只含二代短读长（`platform_type_derived=short`），不含 HiFi / ONT**；要 HiFi 用 `--type hifi`，HiFi+ONT 用 `long-read`。`download --list-types` 列出全部预设（`-v` 加筛选条件）。先查**字典预设**（`wgs rna hifi ont long-read hi-c atac amplicon sc-rna`），再查 `category_derived` 名（shallow_WGS 等），再查 SRA `LibraryStrategy` 词（如 ATAC-seq）。预设和长读长判别规则都在 `typedict.json`，用 `--type-dict FILE` 覆盖（深合并，`null` 删键），详见 [docs/typedict.md](docs/typedict.md)。不能与 `--long-read` 同用。
-- `--max-run-gb`：单个 run 的上限（SRA 大小），超过的 run 不下载（`over_run_cap`）；`--max-project-gb`（别名 `--max-gb`）：每个项目的总量上限。
+- `--max-run-gb`：单个 run 的上限（SRA 大小），超过的 run 不下载（`over_run_cap`）；`--max-project-gb`：每个项目的总量上限（旧写法 `--max-gb` 在 BioProject 模式下仍等价，会打印弃用提示；在已盘点目录里 `--max-gb` 表示单样本上限）。
 - `table`/`brief`/`dist`/`result` 的 `--report-format xlsx|tsv|csv|all`：reports/ 下交付表的格式（默认 xlsx）。
-- `--max-gb`：不给则不限量；给了按 0/1 背包选 run，单个 run 大于上限时跳过（`run_over_limit`）；大小未知（size_MB 为 0）的 run 在限量时跳过（`size_zero`）。`--over-limit`、`--confirm-gb`、`--yes` 同长读长模式。
+- `--max-project-gb`：不给则不限量；给了按 0/1 背包选 run，单个 run 大于上限时跳过（`run_over_limit`）；大小未知（size_MB 为 0）的 run 在限量时跳过（`size_zero`）。`--over-limit`、`--confirm-gb`、`--yes` 同长读长模式。
 - 类型按各 BioProject 展开的全部 run 判别（样本数据量来自 RunInfo 的 bases，与 `inventory` 同一套规则）。计划写 `lists/typed_plan.tsv`、`typed_summary.tsv`、`run_list_typed.txt`。
 - 只接受项目号或 `--runinfo-file`，不接受 run 号和 `--taxon`。
 

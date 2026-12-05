@@ -145,10 +145,10 @@ Polynoidae 实测（2026-10-27）：用 kingfisher 结果导入后 525/525 run�
 ```
 organise-sra inventory (--taxon T [--taxid N] [--query Q] | --runinfo-file F | --runs F [--column C] [--sheet S] / -r RUN... / -p PRJ...) [--name N] [-o DIR] [--report-dir DIR] [--email E] [--api-key K] [筛选选项]
 organise-sra fetch  <输入源> [--out FILE|-] [--format tsv|csv] [--state-dir DIR]
-organise-sra runinfo|annotate|taxonomy|table|select|brief|dist|result|worms|clean [--name N | -o DIR] [...]
+organise-sra runinfo|annotate|taxonomy|table|select|brief|dist|result|worms|clean [DIR] [--name N | -o DIR] [...]   # DIR = 项目目录位置参数
 organise-sra lineage TABLE [--column C] [--sheet S] [-o DIR] [--with-metadata]
 organise-sra genome <输入源> [...]
-organise-sra download [<输入源: --runs/-r/-p/--runinfo-file>] [--long-read both|hifi|ont --max-gb 20 ...] [--source --downloader --max-rate --backend ...] [kingfisher 选项]
+organise-sra download [DIR | --taxon T | <输入源: --runs/-r/-p/--runinfo-file>] [--type T --top N --project-policy strict|fill|each --worms --max-gb G] [--long-read both|hifi|ont --max-project-gb 20 ...] [--source --downloader --max-rate --backend ...] [kingfisher 选项]
 organise-sra tools | clean
 ```
 
@@ -156,9 +156,15 @@ organise-sra tools | clean
 
 身份优先级（邮箱与 key 各自判定，`ncbi/eutils.py:identity_sources`）：命令行 > 环境变量 `NCBI_EMAIL`/`NCBI_API_KEY` > `config.json` 的 `ncbi` 段（含旧顶层键）> 旧 `~/.config/organise_sra/ncbi.json`（固定路径兜底）。key 不打印、不写入输出；show / get / doctor 脱敏（≥20 位留前后各 4 位，否则 `****`）。
 
+### 6.0 统一筛选引擎与 download 表模式
+
+`selection.py` 是 `select` 与 `download` 共用的筛选引擎：`params(a)` → `select_units(table, cols, p, worms)`。`--type` 一套词表，不分大小写、`-` 与 `_` 等价。物种键默认 TaxID；`--worms` 时复用 `reports/wormsmap.py` 的合并键（种及种下按 valid_AphiaID）。`--project-policy`：`strict`（默认，每物种锁定最优 BioProject，不跨项目补）、`fill`（不足 N 时由次优项目补，标 `fill_from_other_project`）、`each`（每物种×每项目各取 N；给了 `--group-by` 即此策略）。最优项目得分 `(min(候选数,N), 总Gb, 发布日期, BioProject)`。无 BioSample 的记录保留，`sample_key_kind=run_fallback`；`--require-biosample` 排除。`--sample-runs all|best`，输出列 `runs_in_sample`。显式 `select` 不给 `--tag` 时自动命名（如 `hifi_top3`）；inventory 的清单仍是 `default`。
+
+`download` 表模式（`fetch/tablemode.py`）：没有 `-r/-p/--runs/--runinfo-file/--long-read`，已知项目目录（位置参数、`-o`、`--name`、`--taxon`），且给了 `--taxon/--taxid` 或任一筛选条件时触发。无 `table.tsv` 且给了 `--taxon` 先自动跑 `inventory`（透传 `--worms` 与 NCBI 身份），终端标「盘点 → 筛选 → 下载」；`--dry-run` 只打印 物种 | BioProject | 类型 | 样本 | Run | Gb 预览；没有筛选条件时读 `lists/run_list_default.txt` 并提示。确认总量沿用 `--confirm-gb` 与 `--yes`（非交互须 `--yes`，否则退出码 3）。表模式里 `--max-gb` 是单样本上限；`--max-project-gb`、`--long-read`、`--max-run-gb`、`--over-limit`、`--include-unknown`、`--runinfo-file` 与之互斥（退出码 2）。
+
 ### 6.1 长读长限量下载：`download --long-read`
 
-`--long-read {both,hifi,ont}` 才启用本模式（不给则 download 行为不变）。参数：`--max-gb`（默认 20，GiB，每个输入 BioProject 单独的上限，按 RunInfo `size_MB` 计，`cap_MiB = int(max_gb×1024)`，≤0 退出码 2，只与 `--long-read` 合用）、`--over-limit {skip,smallest}`（默认 skip）、`--include-unknown`（`PacBio_unknown` 当 HiFi 候选）、`--confirm-gb`（默认 200）、`--yes`、`--max-runs`（默认 5000）。只能与 `-p`、带项目号的 `--runs`、`--runinfo-file` 合用（后者取 RunInfo 的 BioProject 列作 input_bioproject）；与 `--taxon` 互斥。
+`--long-read {both,hifi,ont}` 才启用本模式（不给则 download 行为不变）。参数：`--max-project-gb`（旧名 `--max-gb`，仍可用但打印弃用提示；默认 20，GiB，每个输入 BioProject 单独的上限，按 RunInfo `size_MB` 计，`cap_MiB = int(max_gb×1024)`，≤0 退出码 2，只与 `--long-read` 合用）、`--over-limit {skip,smallest}`（默认 skip）、`--include-unknown`（`PacBio_unknown` 当 HiFi 候选）、`--confirm-gb`（默认 200）、`--yes`、`--max-runs`（默认 5000）。只能与 `-p`、带项目号的 `--runs`、`--runinfo-file` 合用（后者取 RunInfo 的 BioProject 列作 input_bioproject）；与 `--taxon` 互斥。
 
 **候选与排除**（计划里每个 run 都有一行和一个 reason）：`type`（long_type_derived 不在所选类型：both={HiFi,ONT}，hifi={HiFi}，ont={ONT}；CLR、短读长、other_strategy 一律排除）、`size_zero`（size_MB≤0，如 ERGA 的 pod5 占位 run）、`selected`、`over_limit_smallest`、`run_over_limit`（单个 run 就超过上限）、`cap_full`（单个不超限但放不进剩余容量）。
 
