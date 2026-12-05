@@ -522,7 +522,25 @@ def test_list_types_prints_all_presets(capsys):
     out = capsys.readouterr().out
     for n in ("wgs", "shallow-wgs", "deep-wgs", "short-rna", "long-rna", "sc-rna"):
         assert n in out
-    assert "NOT IN" in out
+    assert "NOT IN" not in out and "IN [" not in out        # 默认不打印底层条件
+    lines = [x for x in out.splitlines() if x.strip()]
+    assert all(len(x) <= 100 for x in lines)
+    assert main(["download", "--list-types", "-v"]) == 0
+    assert "NOT IN" in capsys.readouterr().out
+
+
+def test_list_types_in_empty_dir(tmp_path, monkeypatch):
+    from organise_sra.cli.main import main
+    monkeypatch.chdir(tmp_path)
+    assert main(["download", "--list-types"]) == 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_list_types_width_alignment():
+    from organise_sra.fetch.download import _fit, _wid
+    assert _wid("名称") == 4 and _wid("ab") == 2
+    assert _wid(_fit("说明" * 40, 20)) <= 20
+    assert _fit("short", 20) == "short"
 
 
 def test_every_preset_is_valid():

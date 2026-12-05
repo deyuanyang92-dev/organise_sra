@@ -30,6 +30,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -522,12 +523,48 @@ def run_pool(todo, work, jobs):
     return rows, interrupted
 
 
+def _wid(s):
+    """终端显示宽度: 东亚全角/宽字符算 2 列."""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+
+
+def _fit(s, width):
+    """按显示宽度截断到 width 列, 超出加 …"""
+    if _wid(s) <= width:
+        return s
+    out, w = "", 0
+    for c in s:
+        cw = _wid(c)
+        if w + cw > width - 1:
+            break
+        out, w = out + c, w + cw
+    return out + "…"
+
+
+def _pad(s, width):
+    return s + " " * (width - _wid(s))
+
+
+def print_types(rows, verbose=False):
+    """--list-types: 默认两列 (名称 + 说明, 单行不折行); verbose 才附底层条件, 条目间空行."""
+    cols = min(shutil.get_terminal_size((100, 24)).columns, 100)
+    head, body = rows[0], rows[1:]
+    w = max(_wid(r[0]) for r in rows)
+    room = max(cols - w - 2, 20)
+    if not verbose:
+        for n, desc, _ in [head] + body:
+            print(f"{_pad(n, w)}  {_fit(desc, room)}")
+        return
+    for i, (n, desc, cond) in enumerate(body):
+        if i:
+            print()
+        print(f"{n}  {desc}\n    {cond}")
+
+
 def run(a, eutils=None):
     if a.list_types:
         rows = typedict.list_types(typedict.load(a.type_dict))
-        w = max(len(r[0]) for r in rows)
-        for n, desc, cond in rows:
-            print(f"{n:<{w}}  {desc}\n{'':<{w}}    {cond}")
+        print_types(rows, bool(getattr(a, "verbose", False)))
         return 0
     check_long_read(a)
     cfg = config.load_download()                                     # 配置文件错误在这里报 UsageError (退出码 2)
