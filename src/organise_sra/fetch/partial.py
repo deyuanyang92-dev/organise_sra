@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 
 from ..exceptions import DataError, UsageError
-from . import backends
+from . import backends, procs
 
 MODES = ["auto", "ena-stream", "sra-chunks"]
 META_API = ("https://www.ebi.ac.uk/ena/portal/api/filereport?accession={run}&result=read_run"
@@ -87,7 +87,7 @@ class Writer:
         self.proc = None
         if pigz:
             self.fh = open(self.path, "wb")
-            self.proc = subprocess.Popen([pigz, "-c", "-p", str(threads)], stdin=subprocess.PIPE, stdout=self.fh)
+            self.proc = procs.spawn([pigz, "-c", "-p", str(threads)], stdin=subprocess.PIPE, stdout=self.fh)
             self.out = self.proc.stdin
         else:
             self.out = gzip.open(self.path, "wb")
@@ -160,7 +160,7 @@ def open_url(url):
 
 
 def run_cmd(cmd, log, env=None):
-    return subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+    return procs.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
 
 
 def run_meta(run):

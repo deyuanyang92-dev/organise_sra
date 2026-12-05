@@ -26,6 +26,7 @@ import datetime
 import gzip
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -33,14 +34,13 @@ import sys
 import threading
 import time
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from .. import layout, progress, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
-from ..fetch import backends, config, doctor, downloaders, longread, merge, partial
+from ..fetch import backends, config, doctor, downloaders, longread, merge, partial, procs
 from ..fetch import plan as plan_mod
 from ..fetch import summary as summary_mod
 from ..fetch.kingfisher import auto_methods, check, child_env, report
@@ -72,7 +72,8 @@ EXAMPLES = """示例:
 DEFAULT_MAX_GB = 20
 DEFAULT_CONFIRM_GB = 200
 STATUS_COLS = ["Run", "status", "method", "seconds", "size_Gb", "files", "note", "partial_mode", "partial_target"]
-BAD_STATUS = ("failed", "missing", "incomplete", "skipped", "interrupted")
+BAD_STATUS = ("failed", "missing", "incomplete", "skipped", "interrupted", "not_started")
+EXIT_BREAKER = 4                 # --max-consecutive-failures 熔断
 LOCK = threading.Lock()          # 进度输出、下载历史、统计
 
 
@@ -148,7 +149,7 @@ def gb(files):
 def download_one(run, a, kf, env, fq, history):
     """下载一个 run; auto 模式下原生下载失败后, 依次回退到 a.fallbacks 里的 kingfisher / iseq / sra-tools."""
     row = _download_one(run, a, kf, env, fq, history)
-    if row["status"] != "failed" or a.dry_run or a.check_only or a.partial:
+    if row["status"] != "failed" or a.dry_run or a.check_only or a.partial or procs.STOP.is_set():
         return row
     notes = [f"{a.backend_name}: {row['note']}"]
     for fb in getattr(a, "fallbacks", []):
@@ -156,7 +157,7 @@ def download_one(run, a, kf, env, fq, history):
         b.backend_name = fb
         history(run, "fallback_backend", fb, 0, f"{a.backend_name} 失败; 改用 {fb}")
         row = _download_one(run, b, kf, child_env(kf) if fb == "kingfisher" and kf else env, fq, history)
-        if row["status"] != "failed":
+        if row["status"] != "failed" or procs.STOP.is_set():
             row["note"] = "; ".join([*notes, f"回退 {fb} 成功", row["note"]]).strip("; ")
             return row
         notes.append(f"{fb}: {row['note']}")
@@ -230,8 +231,8 @@ def _download_one(run, a, kf, env, fq, history):
             fh.write(f"\n# {datetime.datetime.now():%F %T} attempt {attempt}: {' '.join(cmd)}\n")
             fh.flush()
             with backends.run_tmp(fq, run) as tmp:         # 每个 run 独占 TMPDIR, 并发互不踩
-                rc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env={**(env or os.environ), "TMPDIR": str(tmp)}
-                                    ).returncode
+                rc = procs.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env={**(env or os.environ), "TMPDIR": str(tmp)}
+                               ).returncode
         sec = round(time.time() - t0)
         text = log.read_bytes()[start:].decode("utf-8", errors="replace")   # 只看本次尝试写入的部分
         used = re.findall(r"Method (\S+) worked", text)
@@ -246,6 +247,8 @@ def _download_one(run, a, kf, env, fq, history):
             history(run, "done", method, sec, row["files"])
             return row
         history(run, "failed", method, sec, why)
+        if procs.STOP.is_set():
+            break
         cmd = build_cmd(kf, run, a, fq, True)          # 重试时清掉残留文件
     row.update(status="failed", seconds=sec, note=why[:300] + f" (见 logs/{run}.log)")
     return row
@@ -326,6 +329,8 @@ def download_backend(run, a, fq, history, row, files, done):
         history(run, "failed", out.method, sec, why)
         if why not in whys:
             whys.append(why)
+        if procs.STOP.is_set():
+            break
     row.update(status="failed", seconds=sec, note=f"{'; '.join(whys) or why} (见 logs/{run}.log)"[:300])
     return row
 
@@ -484,6 +489,8 @@ def add_arguments(p):
     run.add_argument("--force", action="store_true", help="忽略完成标记与已有文件, 全部重下")
     run.add_argument("--no-verify", action="store_true", help="已有文件不做 gzip 完整性检查, 直接视为完成 (旧脚本行为)")
     run.add_argument("--check-only", action="store_true", help="只检查已下载情况, 不下载 (同旧脚本 --only-check)")
+    run.add_argument("--max-consecutive-failures", type=int, default=10, metavar="N",
+                     help="连续 N 个 run 真实下载失败就停止派发新任务 (在跑的跑完), 退出码 4; 0 = 不熔断 [10]")
     run.add_argument("--refresh-plan", action="store_true",
                      help="忽略 state/download_plan.json (上次的 run 列表 / 大小 / ENA URL 缓存, 24 h 内复用), 重新联网生成计划")
     run.add_argument("--check-env", action="store_true", help="只做环境体检 (等同 organise-sra doctor) 后退出")
@@ -703,37 +710,91 @@ def save_plan(a, d, fq, inputs, dec, runs, projects, src_desc, sizes, proj_rows,
         print(f"[06_download] 警告: 无法写入 download_plan.json ({e})", file=sys.stderr)
 
 
-def run_pool(todo, work, jobs, rep=None):
-    """ThreadPoolExecutor 并发跑 work(run) -> (按 todo 顺序的 rows, 是否被中断).
-    单条抛异常只记为 failed, 不影响其余; KeyboardInterrupt 时取消尚未开始的任务, 不等运行中的 (终端 Ctrl-C 同时
-    杀掉子进程, 残留文件保留供续传)."""
+def run_pool(todo, work, jobs, rep=None, max_fail=0, state=None, flush=None):
+    """守护线程池并发跑 work(run) -> (按 todo 顺序的 rows, 是否被 Ctrl-C 中断).
+    - 单条抛异常只记为 failed, 不影响其余.
+    - 熔断: 连续 max_fail 个 run 真实下载失败 (failed, 且非 Ctrl-C 所致) 就停止派发 (在跑的跑完), 剩余 run 记
+      not_started; state["breaker"] 给出原因. 真实下载成功 (seconds 非空的 done) 清零计数; 已有 .done 跳过的 run
+      (seconds 为空) 既不计也不清零. max_fail=0 关闭.
+    - Ctrl-C (procs.interrupt_guard): 第一次停止派发并 SIGTERM 子进程组, 第二次 SIGKILL 并强退 (先调 flush(rows)).
+    线程是 daemon: 解释器退出时不 join 它们, 不会在退出阶段打 Traceback."""
+    state = state if state is not None else {}
+    pending = list(todo)
+    lock = threading.Lock()
+    halt = threading.Event()                  # 熔断: 只停派发
+    resq = queue.Queue()
+    got = {}
+    cnt = {"consec": 0}
+
     def safe(r):
         try:
             return work(r)
         except Exception as e:        # noqa: BLE001  某个 run 的意外错误不拖垮整批
             return {"Run": r, "status": "failed", "method": "", "seconds": "", "size_Gb": "", "files": "",
                     "note": f"异常 {type(e).__name__}: {e}"[:300]}
-    got = {}
-    ex = ThreadPoolExecutor(max_workers=max(1, jobs))
-    futs = {ex.submit(safe, r): r for r in todo}
-    try:
-        for f in as_completed(futs):
-            row = f.result()
-            got[futs[f]] = row
-            if rep:
-                rep.finish(futs[f], row)
-            else:
-                with LOCK:
-                    print(f"[06_download] [{len(got)}/{len(todo)}] {row['Run']} {row['status']}")
-        ex.shutdown()
-        interrupted = False
-    except KeyboardInterrupt:
-        for f in futs:
-            f.cancel()
-        ex.shutdown(wait=False)
-        interrupted = True
-    rows = [got.get(r) or {"Run": r, "status": "interrupted", "method": "", "seconds": "", "size_Gb": "", "files": "",
-                           "note": "被 Ctrl-C 中断, 重跑续传"} for r in todo]
+
+    def worker():
+        while not (procs.STOP.is_set() or halt.is_set()):
+            with lock:
+                if not pending:
+                    return
+                r = pending.pop(0)
+            row = safe(r)
+            with lock:
+                got[r] = row
+                if row["status"] == "failed" and procs.STOP.is_set():
+                    row.update(status="interrupted", note="被 Ctrl-C 中断, 重跑续传")
+                elif row["status"] == "failed":
+                    cnt["consec"] += 1
+                    if max_fail and cnt["consec"] >= max_fail and not halt.is_set():
+                        halt.set()
+                        state["breaker"] = {"n": cnt["consec"], "last": r, "why": row.get("note", ""),
+                                            "kind": progress.classify_failure(None, row.get("note", ""))}
+                elif row["status"] == "done" and row.get("seconds") not in ("", None):
+                    cnt["consec"] = 0
+            resq.put((r, row))
+
+    def snapshot():
+        left = "interrupted" if procs.STOP.is_set() else "not_started"
+        return [got.get(r) or {"Run": r, "status": left, "method": "", "seconds": "", "size_Gb": "", "files": "",
+                               "note": "被 Ctrl-C 中断, 重跑续传" if left == "interrupted" else "熔断后未派发, 重跑续传"}
+                for r in todo]
+
+    def on_force():
+        if flush:
+            flush(snapshot())
+
+    threads = [threading.Thread(target=worker, daemon=True, name=f"dl-{i}") for i in range(max(1, min(jobs, len(todo))))]
+    n = 0
+    interrupted = False
+    with procs.interrupt_guard(on_force=on_force):
+        for t in threads:
+            t.start()
+        deadline = None
+        try:
+            while any(t.is_alive() for t in threads) or not resq.empty():
+                try:
+                    r, row = resq.get(timeout=0.2)
+                except queue.Empty:
+                    r = None
+                if r is not None:
+                    n += 1
+                    if rep:
+                        rep.finish(r, row)
+                    else:
+                        with LOCK:
+                            print(f"[06_download] [{n}/{len(todo)}] {row['Run']} {row['status']}")
+                if procs.STOP.is_set():
+                    deadline = deadline or time.time() + 15
+                    if time.time() > deadline:           # 子进程已收到 SIGTERM 仍不退: 不再等
+                        procs.kill_all(procs.signal.SIGKILL)
+                        break
+        except KeyboardInterrupt:                        # 非主线程/未安装处理器时的兜底
+            procs.STOP.set()
+            procs.kill_all(procs.signal.SIGTERM)
+        interrupted = procs.STOP.is_set()
+        rows = snapshot()
+    state["interrupted"] = interrupted
     return rows, interrupted
 
 
@@ -998,8 +1059,19 @@ def run(a, eutils=None):
         save_plan(a, d, fq, inputs, dec, runs, projects, src_desc, sizes, proj_rows, excl, ran_batch)
     a.reporter = Reporter(todo, a.jobs, fq, sizes, backend=a.backend_name, source=a.source,
                           live=not getattr(a, "no_live", False))
+    if a.max_consecutive_failures < 0:
+        raise UsageError("--max-consecutive-failures 不能为负数 (0 = 不熔断)")
+    pool_state = {}
+
+    def flush_status(snap):
+        """第二次 Ctrl-C 强退前: 落盘 download_status.tsv 并还原终端."""
+        write_tsv(d / "download_status.tsv", STATUS_COLS, snap + [{"Run": r, "status": "excluded"} for r in runs if r in excl])
+        a.reporter.__exit__(None, None, None)
+
     with a.reporter:
-        rows, interrupted = run_pool(todo, lambda r: download_one(r, a, kf, env, fq, history), a.jobs, a.reporter)
+        rows, interrupted = run_pool(todo, lambda r: download_one(r, a, kf, env, fq, history), a.jobs, a.reporter,
+                                     max_fail=a.max_consecutive_failures, state=pool_state, flush=flush_status)
+    breaker = pool_state.get("breaker")
     rows += [{"Run": r, "status": "excluded", "note": f"在 {a.exclude} 中"} for r in runs if r in excl]
 
     write_tsv(d / "download_status.tsv", STATUS_COLS, rows)
@@ -1010,7 +1082,7 @@ def run(a, eutils=None):
     if merge_key is not None and not (a.check_only or interrupted):
         merge_lines = run_merge(a, d, fq, runs, merge_key, merge_meta, set(bad_runs))
     n = {s: sum(r["status"] == s for r in rows) for s in ("done", "failed", "missing", "incomplete", "skipped",
-                                                          "dry_run", "excluded", "interrupted")}
+                                                          "dry_run", "excluded", "interrupted", "not_started")}
     lines = [f"{src_desc}: {len(runs)} run -> {fq}",
              ", ".join(f"{k} {v}" for k, v in n.items() if v),
              f"状态 -> {d / 'download_status.tsv'}"]
@@ -1020,7 +1092,14 @@ def run(a, eutils=None):
     if bad_runs:
         lines.append(f"未完成 {len(bad_runs)} 个 -> {d / 'failed_runs.txt'}; 重跑: organise-sra download {d / 'failed_runs.txt'}")
     summary("06_download", lines)
+    resume = f"organise-sra download {d / 'failed_runs.txt'}" if bad_runs else "重跑同一命令"
     if interrupted:
-        print("[06_download] 被中断: 已停止派发新任务, .aria2 / .sra 残留保留; 重跑同一命令即可续传")
+        print(f"[06_download] 被中断: 已停止派发新任务并终止活跃下载, .aria2 / .sra 残留保留; 续传: 重跑同一命令"
+              f" (未完成 {len(bad_runs)} 个, 清单 {d / 'failed_runs.txt'})")
         return 130
+    if breaker:
+        print(f"[06_download] 熔断: 连续 {breaker['n']} 个 run 下载失败 (--max-consecutive-failures {a.max_consecutive_failures}),"
+              f" 已停止派发, 未开始 {n['not_started']} 个. 最近失败 {breaker['last']} [{breaker['kind']}]: {breaker['why'][:160]}")
+        print(f"[06_download] 先排查原因 (网络 / 磁盘 / 代理 / 日志 {fq / 'logs'}), 再续传: {resume} (已完成的会跳过)")
+        return EXIT_BREAKER
     return 1 if n["failed"] or n["skipped"] else 0

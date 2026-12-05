@@ -338,18 +338,13 @@ def test_run_pool_exception_isolated_and_interrupt():
     rows, intr = download.run_pool(["A", "B", "C"], work, 3)
     assert [r["status"] for r in rows] == ["done", "failed", "done"] and not intr and "boom" in rows[1]["note"]
 
-    def fake_as_completed(futs):
-        it = iter(list(futs))
-        yield next(it)
-        raise KeyboardInterrupt
-    import time as _t
-    orig = download.as_completed
-    download.as_completed = fake_as_completed
-    try:
-        rows, intr = download.run_pool(["A", "B", "C"], lambda r: (_t.sleep(0.05), {"Run": r, "status": "done"})[1], 1)
-    finally:
-        download.as_completed = orig
-    assert intr and len(rows) == 3 and {r["status"] for r in rows} <= {"done", "interrupted"}
+    from organise_sra.fetch import procs
+
+    def stopping(r):                       # 第 1 个 run 完成时收到 Ctrl-C: 其余不再派发
+        procs.STOP.set()
+        return {"Run": r, "status": "done"}
+    rows, intr = download.run_pool(["A", "B", "C"], stopping, 1)
+    assert intr and [r["status"] for r in rows] == ["done", "interrupted", "interrupted"]
 
 
 def test_split_args_shlex_safe():

@@ -101,6 +101,28 @@ def summarize_error(text, width=120):
     return clean_line(rows[-1], width)
 
 
+_FAIL_KINDS = (
+    ("disk", re.compile(r"No space left|Disk quota|disk full|磁盘剩余|ENOSPC", re.I)),
+    ("checksum", re.compile(r"md5 不符|checksum|md5sum|gzip 校验|CRC|unexpected end of file|not in gzip", re.I)),
+    ("notfound", re.compile(r"\b404\b|Not Found|ENA 没有|not found|does not exist|无资源|cannot be found", re.I)),
+    ("network", re.compile(r"timed? ?out|Connection (?:refused|reset|closed)|Could not resolve|Name or service|"
+                           r"TLS|SSL|curl: \((?:6|7|18|28|35|52|56)\)|errorCode=(?:1|2|6|7|8|19|22)\b|"
+                           r"Network|unreachable|proxy|HTTP Error 5\d\d|\b50[0-4]\b", re.I)),
+)
+
+
+def classify_failure(returncode, text=""):
+    """失败 -> 类别: interrupted | disk | checksum | notfound | network | other.
+    returncode 为信号 (负数) 或 130/143 -> interrupted; 否则按日志文字匹配, 都不像 -> other."""
+    if returncode in (130, 143) or (isinstance(returncode, int) and returncode < 0):
+        return "interrupted"
+    t = text or ""
+    for kind, pat in _FAIL_KINDS:
+        if pat.search(t):
+            return kind
+    return "other"
+
+
 # ---------------------------------------------------------------- 进度解析
 
 _ARIA = re.compile(r"\[#\w+\s+" + _SZ + r"/" + _SZ + r"\((\d+)%\)(?:.*?DL:" + _SZ + r")?")

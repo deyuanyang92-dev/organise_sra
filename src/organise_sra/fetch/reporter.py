@@ -307,4 +307,6 @@ class Reporter:
             self._thread.join(timeout=2)
         with self.lock:
             self._erase()
+            if self.tty and not self.quiet:
+                self._write("\x1b[?25h")      # 无论怎么退出都把光标还给终端
         return False

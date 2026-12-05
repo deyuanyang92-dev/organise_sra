@@ -30,7 +30,7 @@ from time import sleep
 
 from .. import progress as progress_mod
 from ..exceptions import UsageError
-from . import config, downloaders, sources
+from . import config, downloaders, procs, sources
 from .downloaders import ENGINES
 from .kingfisher import conda_bases, find_kingfisher
 
@@ -384,7 +384,7 @@ def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, g
     pos = _log_pos(log)
     for k in range(FILE_TRIES):
         rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
-        if rc == 0:
+        if rc == 0 or procs.STOP.is_set():
             break
         log.write(f"# 退出码 {rc}, 第 {k + 1}/{FILE_TRIES} 次\n")
         log.flush()
@@ -411,7 +411,7 @@ def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry
         return Outcome(False, f"查询 ENA 失败: {e}")
     if not files:
         return Outcome(False, f"ENA 没有 {run} 的 fastq 文件", missing=True)
-    runner = runner or subprocess.run
+    runner = runner or procs.run
     exe = engine_exe(name, tools)
     cmds = []
     for url, md5, size in files:
@@ -440,7 +440,7 @@ def run_sra_http(src, name, run, a, tools, fq, log, locate, runner=None, dry=Fal
         return Outcome(False, f"{src}: 查询失败 ({e})", missing=True)
     if not url:
         return Outcome(False, md5, missing=True)
-    runner = runner or subprocess.run
+    runner = runner or procs.run
     sra_dir = fq / ".sra" / run
     sra = sra_dir / f"{run}.sra"
     method = f"{src}-{name}"
@@ -501,7 +501,7 @@ def run_sratools(run, a, tools, fq, log, runner=None, dry=False, extra=()):
     """prefetch --max-size u -> fasterq-dump --split-3 -> pigz / gzip -> 删 .sra. prefetch 自带续传, 失败时 .sra 残留保留.
     每个 run 用自己的 <fq>/.sra/<run>/ (含 fasterq-dump 的 -t 临时目录), 并发时互不干扰.
     extra = --backend-args (给 prefetch); a.fasterq_args_list = --fasterq-args (给 fasterq-dump)."""
-    runner = runner or subprocess.run
+    runner = runner or procs.run
     sra_dir = fq / ".sra" / run
     th = str(max(1, a.threads))
     fq_extra = list(getattr(a, "fasterq_args_list", []) or [])
@@ -524,7 +524,7 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
     """HTTPS 引擎 name + 数据源回退链 (a.source: auto = ena-fastq -> aws-http -> ena-sra -> sra-tools, 或单个源).
     只有某个源「没有这个 run / 缺工具」才换下一个; 已找到文件但下载校验失败直接返回失败 (外层重试). -> Outcome,
     .hops 记录被跳过的源. 最后一个源也没有时返回 missing=True 的 Outcome, why 汇总全部原因."""
-    runner = runner or subprocess.run
+    runner = runner or procs.run
     fetch = fetch or http_text
     src_opt = getattr(a, "source", "auto")
     chain = SOURCE_CHAIN if src_opt == "auto" else [src_opt]
@@ -583,7 +583,7 @@ def iseq_cmd(exe, run, a, fq, extra=()):
 
 def run_iseq(run, a, tools, fq, log, runner=None, dry=False, extra=()):
     """iseq 下载一个 run 到 <fq>: 日志、完成标记、gzip 校验与其它后端共用 (调用方负责). -f sra 不支持, 返回 missing."""
-    runner = runner or subprocess.run
+    runner = runner or procs.run
     if sra_only(a):
         return Outcome(False, "iseq 只输出 fastq / fastq.gz, 不支持 -f sra", missing=True, method="iseq")
     cmd = iseq_cmd(tools["iseq"], run, a, fq, extra)
