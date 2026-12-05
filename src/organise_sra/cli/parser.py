@@ -19,7 +19,7 @@ COMMANDS = [
 ]
 INVENTORY_STEPS = ["runinfo", "annotate", "taxonomy", "table", "select", "brief", "dist"]
 HELPS = {
-    "inventory": "盘点一个类群的 SRA: runinfo→annotate→taxonomy→table→select→brief→dist (不下载)",
+    "inventory": "盘点一个类群的 SRA: runinfo→annotate→taxonomy→table→select→brief→dist (不下载; --worms 时 taxonomy 后加 worms)",
     "fetch": "只取 RunInfo 写到一个文件, 不建项目目录、不写 run.log",
     "lineage": "给表/清单补物种名与门–种阶元",
     "genome": "整理全基因组组装可用数据, 按物种",
@@ -94,6 +94,7 @@ def command_module(name):
 def add_inventory_arguments(p):
     for n in INVENTORY_STEPS:
         command_module(n).add_arguments(p)
+    command_module("worms").add_arguments(p)      # --marine-only; --worms 由 brief / dist 登记 (worms 步骤仅在 --worms 时跑)
     p.add_argument("--clean", action="store_true", help="跑完后删可再生的中间文件")
 
 

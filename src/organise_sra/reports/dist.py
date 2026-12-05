@@ -19,6 +19,7 @@ from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import MAX_CELL
 from ..ncbi.parse import norm_taxid
 from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
+from .wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms
 
 NO_GENUS = "(no genus)"
 COLS = ["family", "genus", "species", "id_level_derived", "TaxID", "data_type", "n_samples", "n_runs", "total_Gb",
@@ -30,13 +31,26 @@ def dist_order(cats):
     return [c for c in DIST_ORDER if c in cats] + sorted(c for c in cats if c not in DIST_ORDER)
 
 
-def dist_rows(table):
+def _tid_key(x):
+    return (0, int(x), x) if x.isdigit() else (1, 0, x)
+
+
+def _uniq(rs, key):
+    return ";".join(dict.fromkeys(x for x in (r.get(key, "") for r in rs) if x))
+
+
+def dist_rows(table, worms=None):
+    """worms: {TaxID: worms.tsv 行} 时 (--worms) 用 WoRMS 有效名, 并把种及种下的异名按 valid_AphiaID 合并成一行
+    (TaxID 列用 ; 连接全部原 TaxID); 只到属/科的记录仍按各自 TaxID 分行. None 时与旧版逐字相同."""
+    if worms is not None:
+        table = apply_table(table, worms)
     g = {}
     for r in table:
-        g.setdefault((norm_taxid(r.get("TaxID")), dist_type(r)), []).append(r)
+        g.setdefault((r.get("_group") or norm_taxid(r.get("TaxID")), dist_type(r)), []).append(r)
     out = []
-    for (tid, cat), rs in g.items():
+    for (_, cat), rs in g.items():
         f = rs[0]
+        tid = ";".join(sorted({norm_taxid(r.get("TaxID")) for r in rs}, key=_tid_key))
         samples = {}
         for r in rs:
             samples.setdefault(r.get("sample_key_derived") or r.get("Run"), []).append(num(r.get("bases")) / 1e9)
@@ -46,6 +60,10 @@ def dist_rows(table):
                     "n_samples": len(samples), "n_runs": len(rs),
                     "total_Gb": round(math.fsum(x for v in samples.values() for x in v), 3),
                     "accessions": ";".join(sorted(r.get("Run", "") for r in rs))})
+        if worms is not None:
+            out[-1].update({"class": f.get("class", ""), "order": f.get("order", ""),
+                            **{k: _uniq(rs, k) for k in ("worms_environment", "name_source", "ncbi_family", "ncbi_genus",
+                                                         "ncbi_species")}})
     out.sort(key=lambda x: (x["family"], x["genus"], x["species"], x["TaxID"], x["data_type"]))
     return out
 
@@ -89,6 +107,7 @@ def summary_table(table):
 def add_arguments(p):
     add_common(p)
     add_format(p)
+    add_worms_argument(p)
 
 
 def main(argv):
@@ -101,9 +120,11 @@ def run(a):
     table, empty = split_empty(read_tsv(d / "table.tsv")[1])
     for line in empty_notice(empty, "dist 统计"):
         print(line)
-    rows = dist_rows(table)
-    write_tsv(d / "dist.tsv", COLS, rows)
-    s_cols, s_rows = summary_table(table)
+    worms = load_worms(d, a) if a.worms else None
+    cols = COLS + EXTRA_COLS if worms is not None else COLS
+    rows = dist_rows(table, worms)
+    write_tsv(d / "dist.tsv", cols, rows)
+    s_cols, s_rows = summary_table(apply_table(table, worms) if worms is not None else table)
     write_tsv(d / "dist_summary.tsv", s_cols, s_rows)
     cut = 0
     xrows = []
@@ -113,7 +134,7 @@ def run(a):
             x["accessions"] = x["accessions"][:MAX_CELL - 40].rsplit(";", 1)[0] + ";...(truncated, see dist.tsv)"
             cut += 1
         xrows.append(x)
-    path = write_report(report_dir(a) / f"{name_of(a)}_dist_{today()}", {"Summary": (s_cols, s_rows), "Long": (COLS, xrows),
+    path = write_report(report_dir(a) / f"{name_of(a)}_dist_{today()}", {"Summary": (s_cols, s_rows), "Long": (cols, xrows),
                                                                     "Matrix": matrix(rows)},
                         a.report_format)[0]
     tot = s_rows[-1]

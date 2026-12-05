@@ -95,6 +95,11 @@ def _dispatch(ns, out, argv):
     if ns.cmd != "inventory":
         return run_step(ns.cmd, ns, out, argv)
     for name in INVENTORY_STEPS:
+        if name == "table" and getattr(ns, "worms", False):     # worms 读 taxonomy.tsv, 须先于 brief / dist
+            rc = run_step("worms", ns, out, argv)
+            if rc:
+                print(f"[worms] 失败 (exit {rc}); 修复后可单独重跑: organise-sra worms -o {out}")
+                return rc
         rc = run_step(name, ns, out, argv)
         if rc:
             print(f"[{name}] 失败 (exit {rc}); 修复后可单独重跑: organise-sra {name} -o {out}")

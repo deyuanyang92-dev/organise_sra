@@ -8,13 +8,14 @@ family / genus / species of species-level records use the WoRMS accepted name, r
 """
 
 from ..cli.parser import parse_strict
-from ..exceptions import DataError
 from ..io.sheets import write_report
 from ..io.tsv import read_tsv, write_tsv
 from ..ncbi.parse import norm_taxid
 from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
+from .wormsmap import EXTRA_COLS, apply_row, load_worms
 
 COLS = ["family", "genus", "species", "category_derived", "Run", "Gb"]
+WORMS_COLS = COLS + EXTRA_COLS
 
 
 def _gb(r):
@@ -25,21 +26,18 @@ def _gb(r):
 
 
 def result_rows(table, types=None, worms=None):
-    worms = {norm_taxid(k): v for k, v in (worms or {}).items()}
+    """worms: None = NCBI 分类 (6 列); 给了 dict (即使为空) = --worms: 用 WoRMS 有效名并追加 EXTRA_COLS (见 wormsmap)."""
+    wmap = {norm_taxid(k): v for k, v in (worms or {}).items()}
     out = []
     for r in table:
         if types and r.get("category_derived") not in types:
             continue
-        fam, gen, sp = r.get("family", ""), r.get("genus", ""), r.get("species", "")
-        w = worms.get(norm_taxid(r.get("TaxID", "")))
-        if w and w.get("worms_family"):
-            fam = w["worms_family"]
-            if w.get("worms_genus"):
-                gen = w["worms_genus"]
-            if r.get("id_level_derived") == "species" and w.get("worms_valid_name"):
-                sp = w["worms_valid_name"]
-        out.append({"family": fam, "genus": gen, "species": sp, "category_derived": r.get("category_derived", ""),
-                    "Run": r.get("Run", ""), "Gb": _gb(r)})
+        row = {"family": r.get("family", ""), "genus": r.get("genus", ""), "species": r.get("species", ""),
+               "category_derived": r.get("category_derived", ""), "Run": r.get("Run", ""), "Gb": _gb(r)}
+        if worms is not None:
+            o = apply_row(r, wmap.get(norm_taxid(r.get("TaxID", ""))))
+            row.update({k: o[k] for k in ("family", "genus", "species", *EXTRA_COLS)})
+        out.append(row)
     out.sort(key=lambda x: (x["family"], x["genus"], x["species"], x["category_derived"], x["Run"]))
     return out
 
@@ -48,7 +46,9 @@ def add_arguments(p):
     add_common(p)
     add_format(p)
     p.add_argument("--type", help="only these category_derived values (comma separated), default all")
-    p.add_argument("--worms", action="store_true", help="use worms.tsv (run the worms step first)")
+    p.add_argument("--worms", action="store_true",
+                   help="use worms.tsv (run the worms step first): WoRMS accepted names + class order worms_environment "
+                        "name_source ncbi_* columns; unmatched / ambiguous / phylum_mismatch rows keep NCBI names")
 
 
 def main(argv):
@@ -59,15 +59,12 @@ def main(argv):
 def run(a):
     d = data_dir(a)
     table = read_tsv(d / "table.tsv")[1]
-    worms = {}
-    if a.worms:
-        if not (d / "worms.tsv").exists():
-            raise DataError("worms.tsv not found; run: organise-sra worms --name " + name_of(a))
-        worms = {norm_taxid(w["TaxID"]): w for w in read_tsv(d / "worms.tsv")[1]}
+    worms = load_worms(d, a) if a.worms else None
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
     rows = result_rows(table, types, worms)
     rd = report_dir(a)
-    write_tsv(rd / f"{name_of(a)}_result_{today()}.tsv", COLS, rows)
-    path = write_report(rd / f"{name_of(a)}_result_{today()}", {"result": (COLS, rows)}, a.report_format)[0]
+    cols = WORMS_COLS if worms is not None else COLS
+    write_tsv(rd / f"{name_of(a)}_result_{today()}.tsv", cols, rows)
+    path = write_report(rd / f"{name_of(a)}_result_{today()}", {"result": (cols, rows)}, a.report_format)[0]
     summary("result", [f"{len(rows)} runs, {sum(r['Gb'] for r in rows):.1f} Gb total", f"-> {path}"])
     return 0

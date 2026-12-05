@@ -7,6 +7,9 @@
 worms.tsv 的 worms_note: 没有与 NCBI 同门的记录而回退取了其他门的记录时为 phylum_mismatch.
 多条同名记录 (同名异物): 优先与 NCBI 门一致的 accepted 记录; 仍无法唯一确定的列入 worms_unmatched.txt (理由 ambiguous), 不静默取第一条.
 异名: 用有效名再查一次, worms_family/worms_valid_* 取有效名的分类.
+worms.tsv 新增列 (0.8): worms_phylum/class/authority/rank/environment/resolution. worms_resolution 取值: accepted /
+synonym_resolved (异名, 已取到有效名记录) / valid_not_found (异名但查不到有效名, 下游不采用) / phylum_mismatch /
+no_match / ambiguous / no_name. 属级记录的 WoRMS genus 字段 = 属名本身 (2026-12-05 实测 Polynoe), 科级记录为空; order 可为空 (如 Travisiidae).
 worms.tsv 的 family_agree: NCBI 科与 WoRMS 科是否一致 (如 Travisia: NCBI Opheliidae / WoRMS Travisiidae).
 """
 import contextvars
@@ -26,7 +29,15 @@ from ..paths import add_common, data_dir, summary
 
 URL = "https://www.marinespecies.org/rest/AphiaRecordsByName"
 COLS = ["TaxID", "query_name", "query_level", "AphiaID", "worms_status", "worms_valid_name", "worms_valid_AphiaID",
-        "worms_order", "worms_family", "worms_genus", "match_type", "ncbi_family", "family_agree", "worms_note"]
+        "worms_order", "worms_family", "worms_genus", "match_type", "ncbi_family", "family_agree", "worms_note",
+        "worms_phylum", "worms_class", "worms_authority", "worms_rank", "worms_environment", "worms_resolution"]
+ENV_FLAGS = (("isMarine", "marine"), ("isBrackish", "brackish"), ("isFreshwater", "freshwater"),
+             ("isTerrestrial", "terrestrial"))
+
+
+def environment(rec):
+    """WoRMS isMarine/isBrackish/isFreshwater/isTerrestrial -> 'marine;brackish' (全为空/0 时为空串)."""
+    return ";".join(label for key, label in ENV_FLAGS if rec.get(key) in (1, True, "1"))
 
 
 def http_get(url, tries=3):
@@ -89,19 +100,28 @@ def build(tax_rows, matches, valid_matches):
         rec, why = pick(matches.get(name, []), t.get("phylum", "")) if name else (None, "no_name")
         if rec is None:
             unmatched.append(f"{t['TaxID']}\t{name}\t{why}")
-            rows.append(dict(base, worms_status=why))
+            rows.append(dict(base, worms_status=why, worms_resolution=why))
             continue
-        top = rec
-        if rec.get("status") != "accepted" and rec.get("valid_name"):
-            v, _ = pick(valid_matches.get(rec["valid_name"], []), t.get("phylum", ""))
+        top, res = rec, "phylum_mismatch" if why == "phylum_mismatch" else "accepted"
+        if rec.get("status") != "accepted":
+            v = None
+            if rec.get("valid_name"):
+                v, _ = pick(valid_matches.get(rec["valid_name"], []), t.get("phylum", ""))
+            # 异名必须取到有效名记录才算归并; 取不到时不拿异名记录的分类冒充 (下游当未匹配回退 NCBI)
             top = v or rec
-        fam = top.get("family", "")
+            if not v and res == "accepted":
+                res = "valid_not_found"
+            elif v and res == "accepted":
+                res = "synonym_resolved"
+        fam = top.get("family") or ""
         rows.append(dict(base, AphiaID=rec.get("AphiaID", ""), worms_status=rec.get("status", ""),
                          worms_valid_name=rec.get("valid_name", ""), worms_valid_AphiaID=rec.get("valid_AphiaID", ""),
-                         worms_order=top.get("order", ""), worms_family=fam, worms_genus=top.get("genus", ""),
+                         worms_order=top.get("order") or "", worms_family=fam, worms_genus=top.get("genus") or "",
                          match_type=rec.get("match_type", ""),
                          family_agree="" if not fam or not t.get("family") else str(fam == t.get("family")).lower(),
-                         worms_note=why))
+                         worms_note=why, worms_phylum=top.get("phylum") or "", worms_class=top.get("class") or "",
+                         worms_authority=top.get("authority") or "", worms_rank=top.get("rank") or "",
+                         worms_environment=environment(top), worms_resolution=res))
     return rows, unmatched
 
 

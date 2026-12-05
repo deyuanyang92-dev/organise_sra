@@ -11,11 +11,16 @@ from ..exceptions import UsageError
 from ..io.sheets import write_report
 from ..io.tsv import read_tsv, write_tsv
 from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
+from .wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms
 
 BASE = ["family", "genus", "species", "data_type", "accession"]
 
 
-def brief_rows(table, types=None, add=()):
+def brief_rows(table, types=None, add=(), worms=None):
+    """worms: {TaxID: worms.tsv 行} 时用 WoRMS 有效名并追加 EXTRA_COLS (见 wormsmap); None 时与旧版逐字相同."""
+    if worms is not None:
+        table = apply_table(table, worms)
+    extra = EXTRA_COLS if worms is not None else []
     out = []
     for r in table:
         if types and r.get("category_derived") not in types:
@@ -23,10 +28,11 @@ def brief_rows(table, types=None, add=()):
         sp = r.get("species", "") if r.get("id_level_derived") == "species" else ""
         row = {"family": r.get("family", ""), "genus": r.get("genus", ""), "species": sp,
                "data_type": r.get("category_derived", ""), "accession": r.get("Run", "")}
+        row.update({c: r.get(c, "") for c in extra})
         row.update({c: r.get(c, "") for c in add})
         out.append(row)
     out.sort(key=lambda x: (x["family"], x["genus"], x["species"], x["data_type"], x["accession"]))
-    return BASE + [c for c in add if c not in BASE], out
+    return BASE + extra + [c for c in add if c not in BASE + extra], out
 
 
 def add_arguments(p):
@@ -34,6 +40,7 @@ def add_arguments(p):
     add_format(p)
     p.add_argument("--type", help="只要这些数据类型 (逗号分隔), 默认全部")
     p.add_argument("--add", help="追加列 (逗号分隔, 取自 table.tsv 的列名)")
+    add_worms_argument(p)
 
 
 def main(argv):
@@ -49,7 +56,7 @@ def run(a):
     if bad:
         raise UsageError(f"table.tsv 没有这些列: {', '.join(bad)}")
     types = [x.strip() for x in a.type.split(",") if x.strip()] if a.type else None
-    cols, rows = brief_rows(table, types, add)
+    cols, rows = brief_rows(table, types, add, load_worms(d, a) if a.worms else None)
     write_tsv(d / "brief.tsv", cols, rows)
     path = write_report(report_dir(a) / f"{name_of(a)}_brief_{today()}", {"brief": (cols, rows)}, a.report_format)[0]
     summary("brief", [f"{len(rows)} run, {len({r['species'] for r in rows} - {''})} 个种", f"-> {path}"])
