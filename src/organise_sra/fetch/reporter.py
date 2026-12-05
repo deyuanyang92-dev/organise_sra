@@ -2,24 +2,29 @@
 
 规则:
 - 输出不是 TTY (重定向 / 管道) -> 纯换行日志, 不写 \\r 与 ANSI.
-- -j 1 且 TTY -> 下载中原地刷新一行 (进度 / 已下/总量 / 速度 / 用时).
-- -j > 1 -> 只打每个 run 的开始 / 完成 / 失败各一行, 另有一行汇总状态 (TTY 原地刷新; 非 TTY 每 STATUS_SEC 秒在有变化时换行打印).
-- 速度优先取 aria2c / curl / wget / ascp 自己的进度行, 取不到就用文件大小差估算.
+- -j 1 且 TTY -> 下载中原地刷新一行 (进度 / 已下/总量 / 速度 / 用时 / ETA).
+- -j > 1 且 TTY -> 常驻多行面板: 首行总览 (done / 活跃 / 合计速度 / 已用 / ETA), 其后每个活跃 run 一行 (来源/下载器, 已下/总量, 速度, ETA);
+  开始 / 完成 / 失败 / 换源行在面板上方滚动打印, 不被重绘覆盖.
+- 非 TTY、TERM=dumb 或 --no-live -> 不写 \\r 与 ANSI; -j > 1 时每 STATUS_SEC 秒在有变化时打印一行总览.
+- 速度优先取 aria2c / curl / wget / ascp 自己的进度行, 取不到就用文件大小差在 RATE_WIN 秒滑动窗内估算.
+- ETA = 剩余字节 / 当前速度; 大小未知或速度为 0 显示 '--', 不编造.
 - -q: 只留失败行与预警.
 不改 download_status.tsv / run.log / .done 的格式 (这里只写终端).
 """
 import os
 import re
+import shutil
 import sys
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 from .. import paths, progress
 
-STATUS_SEC = 10          # 非 TTY 汇总行间隔
+STATUS_SEC = 30          # 非 TTY 汇总行间隔
 TTY_SEC = 1.0            # TTY 刷新间隔
+RATE_WIN = 5.0           # 速度滑动窗 (秒)
 STREAK = 5               # 连续失败预警阈值
 TAIL = 8192
 LOGREF = re.compile(r"\s*\(见 [^)]*\)\s*$")
@@ -42,7 +47,7 @@ def split_method(method):
 
 class Reporter:
     def __init__(self, todo, jobs, fq, sizes=None, backend="", source="auto", out=None, tty=None, quiet=None,
-                 now=time.time):
+                 now=time.time, live=True):
         self.todo = list(todo)
         self.idx = {r: i + 1 for i, r in enumerate(self.todo)}
         self.total = len(self.todo)
@@ -50,41 +55,50 @@ class Reporter:
         self.sizes = sizes or {}                 # {run: 字节}
         self.backend, self.source = backend, source
         self.out = out or sys.stdout
-        self.tty = bool(self.out.isatty()) if tty is None else tty
+        if tty is None:
+            tty = bool(self.out.isatty()) and os.environ.get("TERM", "") != "dumb"
+        self.tty = bool(tty) and live           # --no-live / 非 TTY / TERM=dumb: 纯文本
         self.quiet = paths._QUIET if quiet is None else quiet
         self.now = now
+        self.t0 = now()
+        self.finished = set()
         self.lock = threading.Lock()
         self.active = {}                         # run -> {t0, source, dl, pos, last_b, last_t, speed, bytes}
         self.n_done = self.n_bad = 0
         self.streak = []                         # 当前连续失败的原因
         self.warned = 0
-        self.live = False                        # 终端上当前有一行未换行的刷新行
+        self.panel = 0                           # 终端上当前刷新区的行数 (光标停在最后一行末尾, 无换行)
         self._stop = threading.Event()
         self._thread = None
-        self._last_status = ("", 0.0)
+        self._last_status = ("", self.t0)
 
     # ---------- 输出底层
     def _write(self, text):
         self.out.write(text)
         self.out.flush()
 
+    def _erase(self):
+        if self.panel:
+            self._write("\r" + (f"\x1b[{self.panel - 1}A" if self.panel > 1 else "") + "\x1b[J")
+            self.panel = 0
+
+    def _draw(self):
+        txt = self.live_text()
+        if txt:
+            cols = shutil.get_terminal_size((100, 24)).columns - 1
+            rows = [x if len(x) <= cols else x[:cols - 1] + "…" for x in txt.split("\n")]
+            self._write("\n".join(rows))
+            self.panel = len(rows)
+
     def line(self, msg, force=False):
-        """打印一整行; TTY 下先擦掉刷新行再画回."""
+        """打印一整行; TTY 下先擦掉刷新区、打印、再画回."""
         if self.quiet and not force:
             return
         with self.lock:
-            if self.live:
-                self._write("\r\x1b[K")
-                self.live = False
+            self._erase()
             self._write(msg + "\n")
-            self._redraw()
-
-    def _redraw(self):
-        if self.tty and self.active and not self.quiet:
-            txt = self.live_text()
-            if txt:
-                self._write("\r\x1b[K" + txt)
-                self.live = True
+            if self.tty and self.active and not self.quiet:
+                self._draw()
 
     def _tag(self, run):
         return f"[{self.idx.get(run, 0)}/{self.total}] {run}"
@@ -95,8 +109,8 @@ class Reporter:
         log = self.fq / "logs" / f"{run}.log"
         pos = log.stat().st_size if log.exists() else 0
         with self.lock:
-            self.active[run] = {"t0": self.now(), "source": src, "dl": dn, "pos": pos, "last_b": 0,
-                                "last_t": self.now(), "speed": None, "bytes": 0, "pct": None, "total": None}
+            self.active[run] = {"t0": self.now(), "source": src, "dl": dn, "pos": pos, "speed": None, "bytes": 0,
+                                "pct": None, "total": None, "hist": deque([(self.now(), 0)])}
         self.line(f"{self._tag(run)} | {progress.fmt_size(self.sizes.get(run))} | {src} / {dn} | 开始")
 
     def fallback(self, run, src, why, nxt):
@@ -110,6 +124,8 @@ class Reporter:
         st = row.get("status", "")
         with self.lock:
             info = self.active.pop(run, None)
+            if st in ("done", "failed", "skipped", "existing", "excluded"):
+                self.finished.add(run)
         sec = float(row.get("seconds") or 0) or (self.now() - info["t0"] if info else 0)
         if st == "done":
             self.n_done += 1
@@ -189,33 +205,70 @@ class Reporter:
                 if prog["done"]:
                     cur = max(cur, prog["done"]) if prog["total"] is None else prog["done"]
                 st["pct"], st["total"] = prog["pct"], prog["total"] or st["total"]
-            dt = t - st["last_t"]
+            hist = st["hist"]
+            hist.append((t, cur))
+            while len(hist) > 2 and t - hist[1][0] >= RATE_WIN:     # 保留窗口起点之前的一个点
+                hist.popleft()
+            t0, b0 = hist[0]
             if prog and prog["speed"] is not None:
                 st["speed"] = prog["speed"]
-            elif dt > 0 and cur >= st["last_b"]:
-                est = (cur - st["last_b"]) / dt
-                st["speed"] = est if st["speed"] is None else 0.5 * st["speed"] + 0.5 * est
-            st["bytes"], st["last_b"], st["last_t"] = cur, cur, t
+            elif t > t0 and cur >= b0:
+                st["speed"] = (cur - b0) / (t - t0)
+            st["bytes"] = cur
 
     # ---------- 文本
+    @staticmethod
+    def eta(remain, speed):
+        """剩余字节 / 速度 -> 'mm:ss'; 大小未知或速度 <= 0 -> '--' (不编造)."""
+        if remain is None or not speed or speed <= 0:
+            return "--"
+        return progress.fmt_time(max(0, remain) / speed)
+
+    def _total(self, run):
+        st = self.active.get(run)
+        return (st and st["total"]) or self.sizes.get(run)
+
+    def overall_eta(self):
+        """所有未完成 run 的剩余字节 / 当前合计速度; 任一未完成 run 大小未知 -> '--'."""
+        speed = sum(s["speed"] or 0 for s in self.active.values())
+        remain = 0.0
+        for r in self.todo:
+            if r in self.finished:
+                continue
+            tot = self._total(r)
+            if not tot:
+                return "--"
+            remain += max(0, tot - (self.active[r]["bytes"] if r in self.active else 0))
+        return self.eta(remain, speed)
+
     def live_text(self):
-        """-j 1: 单 run 实时行; -j >1: 汇总行."""
+        """-j 1: 单 run 实时行; -j >1: 总览行 + 每个活跃 run 一行."""
         if self.jobs == 1 and len(self.active) == 1:
             run, st = next(iter(self.active.items()))
-            total = st["total"] or self.sizes.get(run)
+            total = self._total(run)
             done = st["bytes"]
             pct = st["pct"] if st["pct"] is not None else (int(100 * done / total) if total else None)
             parts = [run, f"{pct}%" if pct is not None else "--%",
                      f"{progress.fmt_size(done)}/{progress.fmt_size(total)}",
                      progress.fmt_speed(st["speed"]) if st["speed"] is not None else "? MB/s",
-                     progress.fmt_time(self.now() - st["t0"])]
+                     progress.fmt_time(self.now() - st["t0"]),
+                     "ETA " + self.eta(total - done if total else None, st["speed"])]
             return "  ".join(parts)
-        return self.status_text()
+        rows = [self.status_text()]
+        if self.tty:
+            for run, st in self.active.items():
+                total = self._total(run)
+                rows.append(f"  {run}  {st['source']}/{st['dl']}  "
+                            f"{progress.fmt_size(st['bytes'])}/{progress.fmt_size(total)}  "
+                            f"{progress.fmt_speed(st['speed']) if st['speed'] is not None else '? MB/s'}  "
+                            f"ETA {self.eta(total - st['bytes'] if total else None, st['speed'])}")
+        return "\n".join(rows)
 
     def status_text(self):
         speed = sum(s["speed"] or 0 for s in self.active.values())
-        return (f"[状态] 运行 {len(self.active)} | 完成 {self.n_done}/{self.total} | 失败 {self.n_bad} | "
-                f"总速度 {progress.fmt_speed(speed)}")
+        failed = f"  失败 {self.n_bad}" if self.n_bad else ""
+        return (f"下载 done {self.n_done}/{self.total}  活跃 {len(self.active)}{failed}  合计 {progress.fmt_speed(speed)}  "
+                f"已用 {progress.fmt_time(self.now() - self.t0)}  ETA {self.overall_eta()}")
 
     def _status_now(self):
         pass
@@ -228,8 +281,8 @@ class Reporter:
         self.sample()
         with self.lock:
             if self.tty:
-                self._write("\r\x1b[K" + self.live_text())
-                self.live = True
+                self._erase()
+                self._draw()
             elif self.jobs > 1:
                 txt, t = self._last_status
                 new = self.status_text()
@@ -253,7 +306,5 @@ class Reporter:
         if self._thread:
             self._thread.join(timeout=2)
         with self.lock:
-            if self.live:
-                self._write("\r\x1b[K")
-                self.live = False
+            self._erase()
         return False

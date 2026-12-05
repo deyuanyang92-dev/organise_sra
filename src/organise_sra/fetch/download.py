@@ -451,6 +451,8 @@ def add_arguments(p):
     kfo.add_argument("--backend-args", action="append", default=None, metavar="ARGS",
                      help="原样追加给当前后端 (aria2c / wget / kingfisher get / prefetch) 的参数, 按 shell 引号规则拆分, "
                           "可多次给; 值以 - 开头时须写成 --backend-args='--max-overall-download-limit=50M'. 后端自动回退到 sra-tools 时不传")
+    kfo.add_argument("--no-live", action="store_true",
+                     help="关闭实时刷新面板, 只打印每个 run 的开始/完成/失败行和定时总览行 (非 TTY、TERM=dumb 自动如此)")
     kfo.add_argument("--no-md5", action="store_true", help="不校验 md5 (默认校验; 同旧脚本 --disable-md5)")
     kfo.add_argument("--conda-env", "--conda_env", help="kingfisher 所在 conda 环境名或目录 (自动激活) [自动找 kingfisher]")
     kfo.add_argument("--kingfisher-bin", help="kingfisher 可执行文件或其环境目录 [自动: $KINGFISHER, PATH, <conda>/envs/kingfisher]")
@@ -931,7 +933,8 @@ def run(a, eutils=None):
     for r in todo:
         if not sizes.get(r) and a.ena_cache.get(r):
             sizes[r] = sum(int(x[2] or 0) for x in a.ena_cache[r])
-    a.reporter = Reporter(todo, a.jobs, fq, sizes, backend=a.backend_name, source=a.source)
+    a.reporter = Reporter(todo, a.jobs, fq, sizes, backend=a.backend_name, source=a.source,
+                          live=not getattr(a, "no_live", False))
     with a.reporter:
         rows, interrupted = run_pool(todo, lambda r: download_one(r, a, kf, env, fq, history), a.jobs, a.reporter)
     rows += [{"Run": r, "status": "excluded", "note": f"在 {a.exclude} 中"} for r in runs if r in excl]

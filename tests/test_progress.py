@@ -90,7 +90,7 @@ def test_step_progress_non_tty_stride_and_no_control_chars():
     t = o.getvalue()
     assert "\r" not in t and "\x1b" not in t
     lines = t.splitlines()
-    assert lines[0] == "[1/40] 查询 RunInfo: PRJ1..." and lines[-1].startswith("[40/40]")
+    assert lines[0] == "[1/40] 查询 RunInfo: PRJ1...  已用 00:00" and lines[-1].startswith("[40/40]")
     assert len(lines) == 11                      # 第 1 条 + 每 4 条 (4,8,...,40)
 
 
@@ -179,7 +179,7 @@ def test_tty_single_job_live_line_uses_cr_and_log_progress(tmp_path):
     log.write_text("[#a1 5.0GiB/10GiB(50%) CN:4 DL:18MiB ETA:5m]\n")
     r.tick()
     t = o.getvalue()
-    assert "\r\x1b[K" in t
+    assert "\r\x1b[J" in t
     assert "50%" in t and "5.0 GiB/10.0 GiB" in t and "18.0 MB/s" in t
     r.finish("ERR1", {"Run": "ERR1", "status": "done", "method": "ena-aria2", "seconds": 5, "size_Gb": 1})
 
@@ -197,13 +197,13 @@ def test_multi_job_status_line_non_tty_and_tty(tmp_path):
     r, o = mk(tmp_path, False, jobs=4, now=lambda: clock[0])
     r.start("ERR1")
     r.start("ERR2")
-    clock[0] += 11
+    clock[0] += 31
     r.tick()
-    assert "[状态] 运行 2 | 完成 0/2 | 失败 0 | 总速度" in o.getvalue() and "\r" not in o.getvalue()
+    assert "下载 done 0/2  活跃 2  合计" in o.getvalue() and "\r" not in o.getvalue()
     r2, o2 = mk(tmp_path, True, jobs=4)
     r2.start("ERR1")
     r2.tick()
-    assert "\r\x1b[K[状态]" in o2.getvalue()
+    assert "下载 done 0/2  活跃 1" in o2.getvalue() and "  ERR1  auto/aria2" in o2.getvalue()
 
 
 def test_run_pool_uses_reporter_and_isolates_exceptions(tmp_path):
@@ -217,3 +217,114 @@ def test_run_pool_uses_reporter_and_isolates_exceptions(tmp_path):
     assert not interrupted and [x["status"] for x in rows] == ["done", "failed"]
     t = o.getvalue()
     assert "[1/2] ERR1 |" in t and "[2/2] ERR2 failed | 异常 ValueError: boom" in t
+
+
+def test_step_progress_shows_elapsed(tmp_path):
+    clock = [100.0]
+    o = Out(False)
+    sp = progress.StepProgress("查询 RunInfo", 2, out=o, quiet=False, now=lambda: clock[0])
+    sp.tick(1, "PRJ1")
+    clock[0] += 42
+    sp.tick(2, "PRJ2")
+    assert "已用 00:00" in o.getvalue().splitlines()[0] and "已用 00:42" in o.getvalue().splitlines()[1]
+
+
+def _log(tmp_path, run, done, total, speed_mib):
+    (tmp_path / "logs" / f"{run}.log").write_text(
+        f"[#a1 {done}MiB/{total}MiB({100 * done // total}%) CN:4 DL:{speed_mib}MiB]\n")
+
+
+def test_panel_three_concurrent_runs_with_md5_failure(tmp_path):
+    clock = [1000.0]
+    runs = ["ERR1", "ERR2", "ERR3"]
+    (tmp_path / "logs").mkdir()
+    o = Out(True)
+    r = Reporter(runs, 3, tmp_path, sizes={"ERR1": 100 * 1024 ** 2, "ERR2": 200 * 1024 ** 2, "ERR3": 400 * 1024 ** 2},
+                 backend="aria2", source="auto", out=o, tty=True, quiet=False, now=lambda: clock[0])
+    for x in runs:
+        r.start(x)
+    _log(tmp_path, "ERR1", 50, 100, 10)
+    _log(tmp_path, "ERR2", 100, 200, 20)
+    _log(tmp_path, "ERR3", 40, 400, 4)
+    clock[0] += 5
+    o.truncate(0)
+    o.seek(0)
+    r.tick()
+    t = o.getvalue()
+    assert "下载 done 0/3  活跃 3  合计 34.0 MB/s  已用 00:05  ETA " in t
+    assert "ERR1  auto/aria2  50.0 MiB/100.0 MiB  10.0 MB/s  ETA 00:05" in t
+    assert "ERR3  auto/aria2  40.0 MiB/400.0 MiB  4.0 MB/s  ETA 01:30" in t
+    assert t.count("\n") == 3                                  # 首行 + 3 个 run 共 4 行, 最后一行不换行
+    o.truncate(0)
+    o.seek(0)
+    r.finish("ERR2", {"Run": "ERR2", "status": "failed",
+                      "note": "ena-fastq/aria2 (md5 不符: 期望 abc 实得 def) (见 logs/ERR2.log)"})
+    t = o.getvalue()
+    assert "\x1b[3A\x1b[J" in t                               # 先擦掉上一次的 4 行面板
+    fail_at = t.index("[2/3] ERR2 failed | ena-fastq/aria2 (md5 不符")
+    assert t.index("下载 done 0/3  活跃 2  失败 1") > fail_at     # 异常行在前, 面板在后重画
+    assert "| log: " in t and t.count("ERR2  auto") == 0       # 失败的 run 不再出现在面板
+
+
+def test_eta_is_dashes_when_size_or_speed_unknown(tmp_path):
+    clock = [0.0]
+    (tmp_path / "logs").mkdir()
+    r = Reporter(["A1", "A2"], 2, tmp_path, sizes={"A1": 1024 ** 2}, out=Out(True), tty=True, quiet=False,
+                 now=lambda: clock[0])
+    r.start("A1")
+    r.start("A2")
+    assert r.eta(None, 5.0) == "--" and r.eta(100, None) == "--" and r.eta(100, 0) == "--"
+    r.tick()
+    assert r.overall_eta() == "--"                 # A2 大小未知, 不编造
+    assert "ETA --" in r.live_text().splitlines()[2]
+
+
+def test_rate_uses_sliding_window_when_log_has_no_speed(tmp_path):
+    clock = [0.0]
+    (tmp_path / "logs").mkdir()
+    r = Reporter(["A1"], 2, tmp_path, sizes={"A1": 10 * 1024 ** 2}, out=Out(False), tty=False, quiet=False,
+                 now=lambda: clock[0])
+    r.start("A1")
+    f = tmp_path / "A1_1.fastq.gz"
+    for i in range(1, 9):                          # 每秒写 1 MiB (前 4 秒 0.5 MiB, 之后 1 MiB)
+        clock[0] += 1
+        f.write_bytes(b"x" * (i * 1024 ** 2))
+        r.sample()
+    assert abs(r.active["A1"]["speed"] - 1024 ** 2) < 1024
+    assert len(r.active["A1"]["hist"]) <= 8
+
+
+def test_no_live_and_dumb_term_have_no_ansi(tmp_path, monkeypatch):
+    (tmp_path / "logs").mkdir()
+    o = Out(True)
+    r = Reporter(["A1", "A2"], 2, tmp_path, out=o, tty=True, quiet=False, live=False)
+    assert r.tty is False
+    r.start("A1")
+    r.tick()
+    r.finish("A1", {"Run": "A1", "status": "failed", "note": "boom"})
+    assert "\x1b" not in o.getvalue() and "\r" not in o.getvalue()
+    monkeypatch.setenv("TERM", "dumb")
+    assert Reporter(["A1"], 1, tmp_path, out=Out(True), quiet=False).tty is False
+    monkeypatch.setenv("TERM", "xterm")
+    assert Reporter(["A1"], 1, tmp_path, out=Out(True), quiet=False).tty is True
+
+
+def test_non_tty_summary_every_30s_only_on_change(tmp_path):
+    clock = [1000.0]
+    (tmp_path / "logs").mkdir()
+    o = Out(False)
+    r = Reporter(["A1", "A2"], 2, tmp_path, out=o, tty=False, quiet=False, now=lambda: clock[0])
+    r.start("A1")
+    base = o.getvalue()
+    clock[0] += 29
+    r.tick()
+    assert o.getvalue() == base                      # 不足 30 秒不打印
+    clock[0] += 2
+    r.tick()
+    assert o.getvalue().count("下载 done 0/2") == 1
+
+
+def test_download_has_no_live_flag():
+    from organise_sra.cli.parser import build_parser
+    ns = build_parser().parse_args(["download", "--no-live", "--runs", "x"])
+    assert ns.no_live is True

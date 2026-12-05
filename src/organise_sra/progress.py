@@ -1,12 +1,13 @@
 """终端进度与报错摘要的公共件 (零依赖, 不碰 download_status.tsv / run.log / .done 的格式).
 
-- StepProgress: 元数据查询阶段的 "[i/N] 查询 RunInfo: PRJ..." 进度 (TTY 原地刷新, 非 TTY 按步长换行)
+- StepProgress: 元数据查询阶段的 "[i/N] 查询 RunInfo: PRJ...  已用 mm:ss" 进度 (TTY 原地刷新, 非 TTY 按步长换行)
 - summarize_error: 从子进程日志尾部取最后一条有效报错行 (aria2 / curl / wget / kingfisher / Python 异常)
 - parse_progress: 从 aria2c / curl / wget / ascp 的进度行取 已下 / 总量 / 速度
 - fmt_size / fmt_speed / fmt_time: 统一的人类可读格式
 """
 import re
 import sys
+import time
 
 from . import paths
 
@@ -139,8 +140,9 @@ class StepProgress:
     """查询阶段的 "[i/N] 动作: 对象..." 进度. TTY 原地刷新 (\\r); 非 TTY 只在第 1 条、最后 1 条和每 stride 条换行打印.
     -q 时不输出. out / tty / quiet 可注入 (测试用)."""
 
-    def __init__(self, action, total, out=None, tty=None, quiet=None, stride=None):
+    def __init__(self, action, total, out=None, tty=None, quiet=None, stride=None, now=time.time):
         self.action, self.total = action, total
+        self.now, self.t0 = now, now()
         self.out = out or sys.stdout
         self.tty = bool(self.out.isatty()) if tty is None else tty
         self.quiet = paths._QUIET if quiet is None else quiet
@@ -151,6 +153,7 @@ class StepProgress:
         if self.quiet:
             return
         msg = f"[{i}/{self.total}] {self.action}: {item}..." if item else f"[{i}/{self.total}] {self.action}..."
+        msg += f"  已用 {fmt_time(self.now() - self.t0)}"
         if self.tty:
             self.out.write("\r\x1b[K" + msg)
             self._open = True
