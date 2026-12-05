@@ -364,7 +364,9 @@ def kingfisher_cmd(kf, run, a, fq, force, extra=()):
 class Outcome:
     def __init__(self, ok, why="", missing=False, verified=False, method="", hops=None):
         self.ok, self.why, self.missing, self.verified, self.method = ok, why, missing, verified, method
-        self.hops = hops or []              # 回退链上被跳过的源及原因 [(源, 原因)]
+        self.hops = hops or []              # 回退链上被跳过 / 失败的源及原因 [(源, 原因)] (成功时是成功之前的, 失败时不含最后一个)
+        self.attempts = []                  # 失败时: 链上每个源的失败原因 [(源, 原因)] (含最后一个), 写进 download_status.tsv
+        self.failed = set()                 # hops 里「找到了文件但下载 / 校验失败」的源 (其余是「没有这个 run / 缺工具」)
 
 
 def _log_pos(log):
@@ -543,7 +545,7 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
     fetch = fetch or http_text
     src_opt = getattr(a, "source", "auto")
     chain = SOURCE_CHAIN if src_opt == "auto" else [src_opt]
-    hops = []
+    hops, failed = [], set()
     out = Outcome(False, "没有可用数据源", missing=True)
     for src in chain:
         if src == "ena-fastq" and sra_only(a):
@@ -566,16 +568,27 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
                                      "(--source sra-tools 或 --conda-env 指定所在环境)", missing=True)
             else:
                 out = run_sratools(run, a, tools, fq, log, runner, dry, extra=[])    # --backend-args 是给 HTTPS 引擎的
-        if not out.missing:
-            if out.ok and not dry and plain_fastq(a):
+        if out.ok:
+            if not dry and plain_fastq(a):
                 gunzip_outputs(run, fq, log)
-            out.hops = hops
-            if not out.ok and out.why:
-                out.why = f"{src}/{name} ({out.why})"
+            out.hops, out.failed = hops, failed
             return out
-        hops.append((src, out.why))
+        if out.missing:
+            hops.append((src, out.why))
+        else:
+            # 找到了文件但下载 / md5 / 大小 / 转换失败: 记下原因, 继续换下一个源 (坏文件已由 fetch_file 删除或留作续传).
+            # 磁盘满、Ctrl-C 换源没有意义, 直接结束; 外层 (download_backend) 仍会按 --retries 整条链重试.
+            hops.append((src, f"{src}/{name} ({out.why})" if out.why else src))
+            failed.add(src)
+            if procs.STOP.is_set() or progress_mod.classify_failure(None, out.why) in ("disk", "interrupted"):
+                break
+    if failed:
+        out = Outcome(False, "; ".join(w for _, w in hops), method=out.method, hops=hops[:-1])
+        out.attempts, out.failed = list(hops), failed
+        return out
     out.hops = hops[:-1]
     out.why = "; ".join(w for _, w in hops)
+    out.attempts = list(hops)
     return out
 
 

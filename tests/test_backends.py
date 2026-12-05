@@ -191,7 +191,7 @@ def test_ena_backend_downloads_and_verifies(project, fake, name, exe, capsys):
 
 def test_interrupt_then_resume_keeps_leftovers(project, fake, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "partial")
-    assert go(project, ["--backend", "aria2", "--retries", "0"]) == 1
+    assert go(project, ["--backend", "aria2", "--source", "ena-fastq", "--retries", "0"]) == 1
     part = fq(project) / f"{RUN}_1.fastq.gz"
     assert part.stat().st_size == len(GZ1) // 2 and (fq(project) / f"{RUN}_1.fastq.gz.aria2").exists()
     monkeypatch.delenv("FAKE_MODE")
@@ -213,7 +213,7 @@ def test_full_size_corrupt_file_deleted_then_redownloaded(project, fake):
 
 def test_md5_mismatch_after_download_fails_and_removes(project, fake, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "corrupt")
-    assert go(project, ["--backend", "aria2", "--retries", "1"]) == 1
+    assert go(project, ["--backend", "aria2", "--source", "ena-fastq", "--retries", "1"]) == 1
     assert not list(fq(project).glob("*.fastq.gz"))                   # 坏文件已删
     assert len(fake.lines()) == 2                                     # 试了 2 次 (首个文件每次都坏)
     assert "md5 不符" in (Path("download_status.tsv")).read_text()
@@ -420,6 +420,32 @@ def test_batch_fails_each_run_queried_once_across_retries(project, fake, monkeyp
         return fake.ena
     monkeypatch.setattr(backends, "http_text", http)
     monkeypatch.setenv("FAKE_MODE", "partial")
-    assert go(project, ["--backend", "aria2", "--retries", "2"]) == 1
+    assert go(project, ["--backend", "aria2", "--source", "ena-fastq", "--retries", "2"]) == 1
     singles = [q for q in fake.queries if "portal/api/filereport" in q]
     assert len(singles) == 1 and len([q for q in fake.queries if "portal/api/search" in q]) == 1
+
+
+# ---- 序 2: 源间容错 + 逐源失败原因 ------------------------------------------------------------------------
+def test_bad_md5_on_first_source_switches_to_next_and_succeeds(project, fake, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "corrupt")                        # ena-fastq 下到的文件 md5 不符
+    assert go(project, ["--retries", "0"]) == 0                       # 换到后面的源 (sra-tools) 成功
+    assert {p.name for p in fq(project).glob("*.fastq.gz")} == set(FILES)
+    assert not any(p.read_bytes().startswith(b"x") for p in fq(project).glob("*.fastq.gz"))   # 坏文件已清理
+    text = Path("download_status.tsv").read_text()
+    assert "done" in text and "md5 不符" in text                      # note 里留着换源原因
+    assert "回退 " in capsys.readouterr().out
+
+
+def test_all_sources_fail_keeps_each_reason_and_counts_one_failure(project, fake, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_MODE", "corrupt")
+    (tmp_path / "fakebin" / "prefetch").unlink()                      # sra-tools 也不可用
+    # --max-consecutive-failures 2: 若一个 run 内逐源计数就会误熔断 (退出码 4); 正确是 1 个 run = 1 次失败 -> 退出码 1
+    assert go(project, ["--retries", "0", "--max-consecutive-failures", "2"]) == 1
+    import csv
+    row = next(csv.DictReader(open("download_status.tsv", encoding="utf-8"), delimiter="\t"))
+    assert row["status"] == "failed"
+    sf = row["source_failures"]
+    assert "ena-fastq: " in sf and "md5 不符" in sf                    # 第一个源: 下到了但 md5 不符
+    assert "ena-sra: " in sf and "sra-tools: " in sf and "未装 sra-tools" in sf   # 其余源各自的原因
+    assert Path("failed_runs.txt").read_text() == RUN + "\n"
+    assert not list(fq(project).glob("*.fastq.gz"))
