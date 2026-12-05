@@ -37,7 +37,7 @@ from .. import layout, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
-from ..fetch import backends, longread
+from ..fetch import backends, config, downloaders, longread
 from ..fetch.kingfisher import auto_methods, check, report
 from ..io.intable import PROJ
 from ..io.tsv import columns, num, write_list, write_tsv
@@ -186,7 +186,7 @@ def download_one(run, a, kf, env, fq, history):
 
 
 def download_backend(run, a, fq, history, row, files, done):
-    """aria2 / wget / sra-tools: 残留续传 (ENA 后端在 backends.prepare_file 里按 md5 决定保留还是删除)."""
+    """aria2 / axel / curl / wget (+ 数据源回退链) / sra-tools: 残留续传 (HTTPS 源在 backends.prepare_file 里按 md5 决定保留还是删除)."""
     tools = a.tools
     if files and not a.force and not a.no_verify and not a.check_only:
         ok, why = check_files(files)
@@ -206,14 +206,14 @@ def download_backend(run, a, fq, history, row, files, done):
             row.update(status="missing")
         return row
     if a.force:                                     # --force: 清掉本 run 的文件与残留再下
-        for p in [*files, *fq.glob(f"{run}*.aria2")]:
+        for p in [*files, *(q for s in downloaders.SIDECARS for q in fq.glob(f"{run}*{s}"))]:
             p.unlink()
     free = shutil.disk_usage(fq).free / 1e9
     if free < a.min_free_gb:
         row.update(status="skipped", note=f"磁盘剩余 {free:.0f} GB < --min-free-gb {a.min_free_gb}")
         return row
     log = fq / "logs" / f"{run}.log"
-    name, out, sec, fell = a.backend_name, None, 0, False
+    name, out, sec = a.backend_name, None, 0
     extra = a.backend_args_list
     for attempt in range(1, a.retries + 2):
         t0 = time.time()
@@ -223,20 +223,18 @@ def download_backend(run, a, fq, history, row, files, done):
             if name == "sra-tools":
                 out = backends.run_sratools(run, a, tools, fq, fh, dry=a.dry_run, extra=extra)
             else:
-                out = backends.run_ena(name, run, a, tools, fq, fh, gz_ok, dry=a.dry_run, extra=extra)
-                if out.missing and a.backend == "auto" and backends.available("sra-tools", tools, None):
-                    history(run, "fallback", name, 0, out.why + "; 改用 sra-tools")
+                out = backends.run_http(name, run, a, tools, fq, fh, gz_ok, dry=a.dry_run, extra=extra)
+                for k, (_src, why) in enumerate(out.hops):
+                    nxt = out.hops[k + 1][0] if k + 1 < len(out.hops) else (out.method or "下一个源")
+                    history(run, "fallback", name, 0, f"{why}; 改用 {nxt}")
                     with LOCK:
-                        print(f"[06_download] {run}: {out.why}; 回退 sra-tools (--backend-args 是给 {a.backend_name} 的, 不传给 prefetch)")
-                    name, fell = "sra-tools", True
-                    out = backends.run_sratools(run, a, tools, fq, fh, dry=a.dry_run)
+                        print(f"[06_download] {run}: {why}; 回退 {nxt}")
         sec = round(time.time() - t0)
         if a.dry_run:
             row.update(status="dry_run", note=out.why)
             return row
         if out.missing:
-            row.update(status="failed", note=f"{out.why}; 未装 sra-tools (prefetch + fasterq-dump), 无法回退 "
-                       "(--backend sra-tools 或 --conda-env 指定所在环境)")
+            row.update(status="failed", note=out.why[:300])
             return row
         files = run_files(fq, run, a.formats)
         ok, why = (True, "") if out.ok else (False, out.why)
@@ -246,7 +244,7 @@ def download_backend(run, a, fq, history, row, files, done):
             ok, why = False, "无输出文件"
         if ok:
             write_done(done, run, out.method, files, sec)
-            note = (f"第 {attempt} 次成功" if attempt > 1 else "") + ("; ENA 无此 run, 回退 sra-tools" if fell else "")
+            note = (f"第 {attempt} 次成功" if attempt > 1 else "") + (f"; 回退: {'; '.join(w for _, w in out.hops)}" if out.hops else "")
             row.update(status="done", method=out.method, seconds=sec, size_Gb=gb(files),
                        files=";".join(p.name for p in files), note=note.strip("; "))
             history(run, "done", out.method, sec, row["files"])
@@ -298,25 +296,35 @@ def add_arguments(p):
     src.add_argument("--tag", default="default", help="select 步骤的 --tag [default]")
     src.add_argument("--exclude", help="已下载 run 列表 (每行第一列), 跳过 (同旧脚本 --compared-files)")
     bk = p.add_argument_group("下载后端")
+    dft = backends.DEFAULTS
+    bk.add_argument("--source", choices=backends.SOURCES, default="auto",
+                    help="数据源 [auto: ena-fastq (ENA 的 fastq.gz) -> aws-http (NCBI SDL 的 S3 .sra, 官方 md5) -> ena-sra "
+                         "(ENA 的 .sra) -> sra-tools (prefetch + fasterq-dump), 前一个没有该 run 才换下一个]. "
+                         "aws-http / ena-sra 下完 .sra 用 fasterq-dump --split-3 + pigz 转 fastq.gz (显式指定而缺 "
+                         "fasterq-dump 报错, auto 则跳过)")
+    bk.add_argument("--downloader", choices=["auto", *downloaders.ENGINES], default="auto",
+                    help="HTTPS 下载引擎 [auto: aria2c > axel > curl > wget 取第一个装了的 (PATH 或 conda 环境); "
+                         "kingfisher 排在 axel 之后, 给了 -m / --kingfisher-bin 时 kingfisher 优先]; 三个 HTTPS 数据源共用, "
+                         "断点续传 (aria2 .aria2 / axel .st / curl -C - / wget -c), 完整但校验失败的文件删后重下")
+    bk.add_argument("--max-rate", help="每个下载进程的限速, 如 50M / 500K / 1G (字节/秒); 总限速约等于 -j x --max-rate; "
+                                       "只对 aria2 / axel / curl / wget 生效 [不限]")
     bk.add_argument("--backend", choices=["auto", *backends.BACKENDS], default="auto",
-                    help="下载后端 [auto: 按 aria2 > kingfisher > wget > sra-tools 取第一个装了的 (程序在 PATH 或 conda 环境里); "
-                         "给了 -m / --kingfisher-bin 时 kingfisher 优先]. aria2 / wget 从 ENA https 下 fastq.gz (md5 校验, "
-                         "断点续传, ENA 没有该 run 时 auto 回退 sra-tools); sra-tools = prefetch + fasterq-dump; "
-                         "-m 只对 kingfisher 生效")
+                    help="旧参数, 兼容: aria2 / axel / curl / wget = --source auto --downloader 该引擎; sra-tools = "
+                         "--source sra-tools; kingfisher = 独立后端 (-m 选方法, 自动顺序 aws-http > prefetch > ena-ftp > "
+                         "ena-ascp). 显式给出且与显式 --source / --downloader 冲突时报错 [auto]")
     kfo = p.add_argument_group("kingfisher 选项")
     kfo.add_argument("-m", "--methods", nargs="+", choices=METHODS,
                      help="依次尝试的下载方法 [自动: 检查软件后按 ena-ascp aws-http prefetch ena-ftp 取可用的]; "
                           f"旧脚本默认: {' '.join(OLD_METHODS)}")
     kfo.add_argument("-f", "--formats", nargs="+", default=["fastq.gz"], choices=FORMATS,
                      help="可接受的输出格式, 给多个时尽量少转换 [fastq.gz]")
-    dft = backends.DEFAULTS
     kfo.add_argument("-j", "--jobs", type=int, default=dft["jobs"], help=f"同时下载的 run 数 [{dft['jobs']}]")
     kfo.add_argument("-t", "--threads", type=int, default=dft["threads"],
                      help="每个 run 的 CPU 线程: fasterq-dump -e、pigz -p、kingfisher -t 与 --download-threads (上限 16) "
                           f"[{dft['threads']}]")
     kfo.add_argument("--connections", type=int, default=dft["connections"],
-                     help=f"aria2c 单文件连接数 (-x 与 -s, 上限 16); 总连接数约 -j x 本值 [{dft['connections']}]")
-    kfo.add_argument("--backend-args", action="append", default=[], metavar="ARGS",
+                     help=f"aria2c / axel 单文件连接数 (上限 16); 总连接数约 -j x 本值 [{dft['connections']}]")
+    kfo.add_argument("--backend-args", action="append", default=None, metavar="ARGS",
                      help="原样追加给当前后端 (aria2c / wget / kingfisher get / prefetch) 的参数, 按 shell 引号规则拆分, "
                           "可多次给; 值以 - 开头时须写成 --backend-args='--max-overall-download-limit=50M'. 后端自动回退到 sra-tools 时不传")
     kfo.add_argument("--no-md5", action="store_true", help="不校验 md5 (默认校验; 同旧脚本 --disable-md5)")
@@ -324,16 +332,18 @@ def add_arguments(p):
     kfo.add_argument("--kingfisher-bin", help="kingfisher 可执行文件或其环境目录 [自动: $KINGFISHER, PATH, <conda>/envs/kingfisher]")
     kfo.add_argument("--ascp-key", help="ascp 私钥 [自动: ~/.aspera/sdk/aspera_bypass_rsa.pem]")
     kfo.add_argument("--no-check", action="store_true", help="不检查软件/网络, 直接用 -m 或默认方法")
-    kfo.add_argument("--fasterq-args", action="append", default=[], metavar="ARGS",
+    kfo.add_argument("--fasterq-args", action="append", default=None, metavar="ARGS",
                      help="原样追加给 fasterq-dump 的参数 (仅 sra-tools 后端), 可多次给, 写成 --fasterq-args='--mem 4G'")
     run = p.add_argument_group("运行")
     run.add_argument("--fastq-dir", help="下载目录 [<outdir>/fastq]")
     run.add_argument("--retries", type=int, default=dft["retries"], help=f"失败后重试次数 [{dft['retries']}]")
-    run.add_argument("--min-free-gb", type=float, default=50, help="磁盘剩余低于此值不再开始新下载 [50]")
+    run.add_argument("--min-free-gb", type=float, default=dft["min_free_gb"],
+                     help=f"磁盘剩余低于此值不再开始新下载 [{dft['min_free_gb']}]")
     run.add_argument("--force", action="store_true", help="忽略完成标记与已有文件, 全部重下")
     run.add_argument("--no-verify", action="store_true", help="已有文件不做 gzip 完整性检查, 直接视为完成 (旧脚本行为)")
     run.add_argument("--check-only", action="store_true", help="只检查已下载情况, 不下载 (同旧脚本 --only-check)")
-    run.add_argument("--dry-run", action="store_true", help="只打印 kingfisher 命令")
+    run.add_argument("--dry-run", action="store_true", help="只打印将执行的下载命令")
+    p.set_defaults(**{k: v for k, v in config.load_download().items() if k not in config.LIST_KEYS})
 
 
 def main(argv, eutils=None):
@@ -520,8 +530,14 @@ def run(a, eutils=None):
             print(f"{n:<{w}}  {desc}\n{'':<{w}}    {cond}")
         return 0
     check_long_read(a)
+    cfg = config.load_download()                                     # 配置文件错误在这里报 UsageError (退出码 2)
+    for k in config.LIST_KEYS:                                       # 命令行给了就整体替换配置里的值
+        if getattr(a, k) is None:
+            setattr(a, k, cfg.get(k, []))
     a.backend_args_list = backends.split_args(a.backend_args)       # 引号不匹配在这里就报 UsageError (退出码 2)
     a.fasterq_args_list = backends.split_args(a.fasterq_args)
+    a.max_rate_bytes = downloaders.parse_rate(a.max_rate)
+    a.ena_sra_cache = {}
     a.ena_cache = {}
     # 输入先解析: 非法条目 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
     ids = None
@@ -599,7 +615,9 @@ def run(a, eutils=None):
         except UsageError as e:
             print(f"[06_download] {e}")
             return 1
-        print(f"[06_download] 下载后端: {a.backend_name} ({how})")
+        print(f"[06_download] 下载后端: {a.backend_name} ({how}); 数据源: {a.source}")
+        if a.max_rate_bytes and a.backend_name in ("kingfisher", "sra-tools"):
+            print(f"[06_download] 后端 {a.backend_name} 忽略 --max-rate (只对 aria2 / axel / curl / wget 生效)", file=sys.stderr)
         if a.methods and a.backend_name != "kingfisher":
             print(f"[06_download] 后端 {a.backend_name} 忽略 -m {' '.join(a.methods)} (-m 只对 kingfisher 生效)", file=sys.stderr)
     if not a.check_only and a.backend_name == "kingfisher":
@@ -627,10 +645,11 @@ def run(a, eutils=None):
         with LOCK, open(hist, "a", encoding="utf-8") as fh:
             fh.write(f"{datetime.datetime.now():%F %T}\t{run}\t{event}\t{method}\t{sec}\t{note}\n")
 
-    if a.backend_name in ("aria2", "wget") and not a.check_only:     # ENA 文件信息在并发池之前批量查好
+    if a.backend_name in downloaders.ENGINES and a.source in ("auto", "ena-fastq", "ena-sra") and not a.check_only:
+        # ENA 文件信息在并发池之前批量查好
         need = [r for r in todo if a.force or not (fq / ".done" / f"{r}.json").exists()]
         try:
-            a.ena_cache = backends.ena_batch(need) if need else {}
+            a.ena_cache = backends.ena_batch(need, sra=a.ena_sra_cache) if need else {}
             print(f"[06_download] ENA 批量查询 {len(need)} 个 run (每批 {backends.ENA_CHUNK})")
         except OSError as e:
             print(f"[06_download] ENA 批量查询失败 ({e}); 改为每个 run 单独查询", file=sys.stderr)

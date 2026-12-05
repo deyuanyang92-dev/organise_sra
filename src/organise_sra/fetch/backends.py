@@ -1,13 +1,18 @@
-"""download 的下载后端: aria2 / wget (ENA https) / sra-tools (prefetch + fasterq-dump) / kingfisher.
+"""download 的下载后端: 数据源 (--source) 与下载引擎 (--downloader) 解耦; 另有 sra-tools 与 kingfisher 两个独立后端.
 
 计划、限量、.done 标记与重试仍在 download.py; 这里只管「怎么把一个 run 的 fastq.gz 弄到 fastq 目录」.
 
-  auto 探测顺序 (2026-12-05 用户定): aria2 -> kingfisher -> wget -> sra-tools; 只看程序在不在, 不联网.
-  ENA 后端 (aria2 / wget): 先查 ENA filereport 取 fastq_ftp (转 https)、fastq_md5、fastq_bytes, 再逐个文件下载.
-    续传: 有 .aria2 控制文件或文件小于 fastq_bytes -> 保留残留, 直接续传 (-c);
-          大小已够但 md5 / gzip 校验失败 -> 删掉坏文件重下 (否则 -c 会把已满的坏文件当成已完成而跳过).
-    ENA 查不到该 run (如刚提交) -> auto 回退 sra-tools, 没装则报错说明.
-  sra-tools: prefetch --max-size u (不限单文件大小) -> fasterq-dump --split-3 -> pigz (没有则 gzip) -> 删 .sra.
+  --backend (旧参数, 兼容): aria2 / axel / curl / wget = --source auto + --downloader 该引擎; sra-tools = --source sra-tools;
+    kingfisher 独立 (kingfisher.py). 显式 --backend 与显式 --source / --downloader 冲突时报 UsageError.
+  auto 探测顺序 (只看程序在不在, 不联网): aria2 > axel > kingfisher > curl > wget > sra-tools.
+  数据源回退链 (--source auto): ena-fastq -> aws-http -> ena-sra -> sra-tools. 只有「该源没有这个 run / 缺工具」才换下一个源;
+    已找到文件但下载或校验失败不换源, 由外层重试 (--retries) 重跑整条链.
+    ena-fastq: ENA filereport 取 fastq_ftp (转 https)、fastq_md5、fastq_bytes, 逐个文件下载.
+    aws-http:  NCBI SDL API 取 S3 上的 .sra (免费链接 + 官方 md5), 下载校验后 fasterq-dump --split-3 + pigz / gzip, 删 .sra.
+    ena-sra:   ENA 的 sra_ftp (排除 lite), 同样下 .sra 再转换. (2026-12-05 实测 SRR390728 / ERR3335404 的 sra_ftp 为空, 尽力而为)
+    sra-tools: prefetch --max-size u -> fasterq-dump --split-3 -> pigz (没有则 gzip) -> 删 .sra.
+  HTTPS 三个源共用 downloaders.py 的引擎与续传: 有 .aria2 / .st 控制文件或文件小于预期大小 -> 保留残留续传;
+    大小已够但 md5 / gzip 校验失败 -> 删掉坏文件重下 (否则 -c 会把已满的坏文件当成已完成而跳过).
 """
 import contextlib
 import hashlib
@@ -22,33 +27,37 @@ from pathlib import Path
 from time import sleep
 
 from ..exceptions import UsageError
+from . import downloaders, sources
+from .downloaders import ENGINES
 from .kingfisher import conda_bases, find_kingfisher
 
-BACKENDS = ["aria2", "wget", "sra-tools", "kingfisher"]
-AUTO_ORDER = ["aria2", "kingfisher", "wget", "sra-tools"]
+BACKENDS = [*ENGINES, "sra-tools", "kingfisher"]
+AUTO_ORDER = ["aria2", "axel", "kingfisher", "curl", "wget", "sra-tools"]
+SOURCES = ["auto", "ena-fastq", "aws-http", "ena-sra", "sra-tools"]
+SOURCE_CHAIN = ["ena-fastq", "aws-http", "ena-sra", "sra-tools"]      # --source auto 的回退顺序
+_ENA_FIELDS = "run_accession,fastq_ftp,fastq_md5,fastq_bytes,sra_ftp,sra_md5,sra_bytes"
 ENA_API = ("https://www.ebi.ac.uk/ena/portal/api/filereport?accession={run}&result=read_run"
-           "&fields=run_accession,fastq_ftp,fastq_md5,fastq_bytes&format=tsv")
+           f"&fields={_ENA_FIELDS}&format=tsv")
 NAMED_ENVS = ("srabench", "kingfisher")        # 先查这几个名字的 conda 环境, 再扫全部环境
 FILE_TRIES = 4
 RETRY_WAIT = 2
-TOOLS = ("aria2c", "wget", "prefetch", "fasterq-dump", "pigz", "gzip")
+TOOLS = ("aria2c", "axel", "curl", "wget", "prefetch", "fasterq-dump", "pigz", "gzip")
 ENA_SEARCH = ("https://www.ebi.ac.uk/ena/portal/api/search?result=read_run&query={query}"
-              "&fields=run_accession,fastq_ftp,fastq_md5,fastq_bytes&format=tsv&limit=0")
+              f"&fields={_ENA_FIELDS}&format=tsv&limit=0")
 ENA_CHUNK = 50                                   # 一次 ENA 查询的 run 数 (URL 长度上限内)
 
-# 所有默认值与各工具的固定参数集中在这里 (2026-12-05 用户定: 不散落硬编码). 命令行参数默认取自 DEFAULTS;
-# 用户额外参数经 --backend-args / --fasterq-args 原样追加在命令末尾 (aria2c / wget 把网址放最后之前, 见各 *_cmd).
+# 所有默认值与各工具的固定参数集中在这里 (2026-12-05 用户定: 不散落硬编码). 命令行参数默认取自 DEFAULTS
+# (可被 ~/.config/organise_sra/config.json 覆盖, 见 config.py); 用户额外参数经 --backend-args / --fasterq-args
+# 原样追加在命令末尾 (网址之前, 见 downloaders.engine_cmd).
 DEFAULTS = {
     "jobs": 4,                 # -j  并行 run 数
     "threads": 8,              # -t  单 run CPU 线程: fasterq-dump -e, pigz -p, kingfisher -t / --download-threads
-    "connections": 4,          # --connections  aria2c 单文件连接数 (-x 与 -s); 4 个 run x 4 = 16, 避免 ENA 限流
+    "connections": 4,          # --connections  aria2c / axel 单文件连接数; 4 个 run x 4 = 16, 避免 ENA 限流
     "retries": 1,              # --retries
+    "min_free_gb": 50,         # --min-free-gb
 }
-MAX_CONNECTIONS = 16           # aria2c -x 上限
+MAX_CONNECTIONS = downloaders.MAX_CONNECTIONS
 FIXED = {
-    "aria2c": ["-c", "--auto-file-renaming=false", "--console-log-level=warn", "--summary-interval=0",
-               "--max-tries=5", "--retry-wait=3", "--auto-save-interval=5"],
-    "wget": ["-c", "-nv"],
     "prefetch": ["--max-size", "u"],
     "fasterq-dump": ["--split-3"],
     "pigz": ["-f"],
@@ -118,34 +127,64 @@ def env_for(exe):
 
 
 def available(name, tools, kf):
-    if name == "aria2":
-        return bool(tools["aria2c"])
-    if name == "wget":
-        return bool(tools["wget"])
+    if name in downloaders.EXE:
+        return bool(tools[downloaders.EXE[name]])
     if name == "sra-tools":
         return bool(tools["prefetch"] and tools["fasterq-dump"])
     return bool(kf)
 
 
+NEED = {**{n: e for n, e in downloaders.EXE.items()}, "sra-tools": "prefetch + fasterq-dump", "kingfisher": "kingfisher"}
+
+
 def choose(a, tools, kf):
-    """-> (后端名, 说明). 显式 --backend 缺程序报 UsageError; auto 按 AUTO_ORDER 取第一个可用的.
-    给了 -m 或 --kingfisher-bin (只有 kingfisher 用得上) 时 auto 把 kingfisher 提到最前."""
-    need = {"aria2": "aria2c", "wget": "wget", "sra-tools": "prefetch + fasterq-dump", "kingfisher": "kingfisher"}
-    if a.backend != "auto":
-        if not available(a.backend, tools, kf):
-            raise UsageError(f"--backend {a.backend}: 找不到 {need[a.backend]} "
-                             "(查过 PATH 与 conda 环境; 用 --conda-env 指定所在环境)")
-        return a.backend, "指定"
-    order = list(AUTO_ORDER)
-    pinned = bool(a.methods or a.kingfisher_bin)
-    if pinned:
-        order.remove("kingfisher")
-        order.insert(0, "kingfisher")
-    for n in order:
-        if available(n, tools, kf):
-            return n, "auto 探测 " + " > ".join(order) + (" (-m / --kingfisher-bin 指定, kingfisher 优先)" if pinned else "")
-    raise UsageError("auto: aria2c、kingfisher、wget、prefetch+fasterq-dump 一个都没找到 "
-                     "(查过 PATH 与 conda 环境; 用 --conda-env 指定所在环境)")
+    """-> (后端名, 说明); 后端名是 aria2 / axel / curl / wget (HTTPS 数据源 + 该引擎) / sra-tools / kingfisher.
+    显式 --backend 缺程序报 UsageError, 且与显式 --source / --downloader 冲突时也报错; 显式 --downloader 或
+    --source 时不用 kingfisher; 都是 auto 时按 AUTO_ORDER 取第一个可用的 (给了 -m 或 --kingfisher-bin 时 kingfisher 提到最前).
+    显式 --source aws-http / ena-sra 缺 fasterq-dump 报 UsageError (auto 回退链里则只是跳过该源)."""
+    backend = getattr(a, "backend", "auto")
+    source = getattr(a, "source", "auto")
+    dl = getattr(a, "downloader", "auto")
+    if backend != "auto":
+        if backend in downloaders.EXE and dl not in ("auto", backend):
+            raise UsageError(f"--backend {backend} 与 --downloader {dl} 冲突 (--backend {backend} 就是用 {backend} 下载)")
+        if backend in downloaders.EXE and source == "sra-tools":
+            raise UsageError(f"--backend {backend} 与 --source sra-tools 冲突 (sra-tools 不用 HTTPS 下载引擎)")
+        if backend == "sra-tools" and source not in ("auto", "sra-tools"):
+            raise UsageError(f"--backend sra-tools 与 --source {source} 冲突")
+        if backend == "kingfisher" and (source != "auto" or dl != "auto"):
+            raise UsageError("--backend kingfisher 不能与 --source / --downloader 同用 (kingfisher 自带数据源与下载方法, 见 -m)")
+        name, how = backend, "指定"
+    elif source == "sra-tools":
+        name, how = "sra-tools", "--source sra-tools"
+    elif dl != "auto":
+        name, how = dl, "指定 --downloader"
+    else:
+        order = list(AUTO_ORDER)
+        if source != "auto":
+            order.remove("kingfisher")
+            order.remove("sra-tools")
+        pinned = source == "auto" and bool(getattr(a, "methods", None) or getattr(a, "kingfisher_bin", None))
+        if pinned:
+            order.remove("kingfisher")
+            order.insert(0, "kingfisher")
+        for n in order:
+            if available(n, tools, kf):
+                return _need_fasterq(name=n, source=source, tools=tools), (
+                    "auto 探测 " + " > ".join(order) + (" (-m / --kingfisher-bin 指定, kingfisher 优先)" if pinned else ""))
+        raise UsageError("auto: aria2c、axel、kingfisher、curl、wget、prefetch+fasterq-dump 一个都没找到 "
+                         "(查过 PATH 与 conda 环境; 用 --conda-env 指定所在环境)")
+    if not available(name, tools, kf):
+        raise UsageError(f"{'--backend' if backend != 'auto' else '--downloader / --source'} {name}: "
+                         f"找不到 {NEED[name]} (查过 PATH 与 conda 环境; 用 --conda-env 指定所在环境)")
+    return _need_fasterq(name=name, source=source, tools=tools), how
+
+
+def _need_fasterq(name, source, tools):
+    if source in ("aws-http", "ena-sra") and not tools["fasterq-dump"]:
+        raise UsageError(f"--source {source}: 下载 .sra 后需要 fasterq-dump 转成 fastq.gz, 但找不到 "
+                         "(查过 PATH 与 conda 环境; 用 --conda-env 指定所在环境)")
+    return name
 
 
 # ---- ENA ------------------------------------------------------------------------------------------------
@@ -177,9 +216,16 @@ def ena_files(run, fetch=http_text):
     return row_files(rows[0]) if rows else []
 
 
-def ena_batch(runs, fetch=None, chunk=ENA_CHUNK):
+def ena_sra_files(run, fetch=http_text):
+    """ENA filereport -> [(https 网址, md5, 字节数)] 的 sra_ftp (排除 lite); 没有返回 []."""
+    rows = parse_rows(fetch(ENA_API.format(run=run)))
+    return sources.row_sra_files(rows[0]) if rows else []
+
+
+def ena_batch(runs, fetch=None, chunk=ENA_CHUNK, sra=None):
     """一批 run 的 ENA 文件信息, 每 chunk 个 run 一次查询 (放在并发池之前, worker 里不再逐条打 API).
-    -> {run: [(url, md5, bytes)]}; 查询成功但没返回的 run 记为 [] (ENA 没有). 网络错误抛 OSError, 调用方回退逐条查."""
+    -> {run: [(url, md5, bytes)]} (fastq); 查询成功但没返回的 run 记为 [] (ENA 没有). 给 sra (dict) 时同时填入
+    {run: [(url, md5, bytes)]} 的 sra_ftp 结果. 网络错误抛 OSError, 调用方回退逐条查."""
     fetch = fetch or http_text
     out = {}
     runs = list(dict.fromkeys(runs))
@@ -187,9 +233,14 @@ def ena_batch(runs, fetch=None, chunk=ENA_CHUNK):
         part = runs[i:i + chunk]
         q = urllib.parse.quote(" OR ".join(f'run_accession="{r}"' for r in part), safe="")
         for row in parse_rows(fetch(ENA_SEARCH.format(query=q))):
-            out[row.get("run_accession", "")] = row_files(row)
+            acc = row.get("run_accession", "")
+            out[acc] = row_files(row)
+            if sra is not None:
+                sra[acc] = sources.row_sra_files(row)
         for r in part:
             out.setdefault(r, [])
+            if sra is not None:
+                sra.setdefault(r, [])
     return out
 
 
@@ -202,28 +253,29 @@ def md5_file(p):
 
 
 def prepare_file(path, md5, size, no_md5, gz_check):
-    """下载前处理已有文件 -> 'done' (已完整且校验通过) | 'resume' (保留残留续传) | 'fresh' (无文件或已删坏文件)."""
-    side = path.with_name(path.name + ".aria2")
+    """下载前处理已有文件 -> 'done' (已完整且校验通过) | 'resume' (保留残留续传) | 'fresh' (无文件或已删坏文件).
+    md5 为空 (数据源没给) 时按 no_md5 处理; size 为 0 (未知) 时只有控制文件在才续传, 否则重下."""
+    sides = [path.with_name(path.name + s) for s in downloaders.SIDECARS]
     if not path.exists():
-        side.unlink(missing_ok=True)
+        for sd in sides:
+            sd.unlink(missing_ok=True)
         return "fresh"
     n = path.stat().st_size
-    if side.exists() or n < size:
+    if any(sd.exists() for sd in sides) or (size and n < size):
         return "resume"
-    if n == size:
+    no_md5 = no_md5 or not md5
+    if size and n == size:
         if (not no_md5 and md5_file(path) == md5) or (no_md5 and gz_check(path)):
             return "done"
-    path.unlink()                          # 已满但校验失败, 或比 fastq_bytes 还大: 删掉重下
-    side.unlink(missing_ok=True)
+    path.unlink()                          # 已满但校验失败, 或比 fastq_bytes 还大, 或大小未知: 删掉重下
+    for sd in sides:
+        sd.unlink(missing_ok=True)
     return "fresh"
 
 
-def ena_cmd(name, url, fq, connections, extra=()):
-    """aria2c / wget 的完整命令; extra (--backend-args) 放在网址之前."""
-    if name == "aria2":
-        n = str(max(1, min(connections, MAX_CONNECTIONS)))
-        return ["aria2c", *FIXED["aria2c"], "-x", n, "-s", n, *extra, "-d", str(fq), "-o", url.rsplit("/", 1)[1], url]
-    return ["wget", *FIXED["wget"], *extra, "-P", str(fq), url]
+def ena_cmd(name, url, fq, connections, extra=(), max_rate=None):
+    """aria2 / axel / curl / wget 下载 url 到 fq/<网址文件名> 的完整命令; extra (--backend-args) 放在网址之前."""
+    return downloaders.engine_cmd(name, url, Path(fq) / url.rsplit("/", 1)[1], connections, max_rate, extra)
 
 
 def kingfisher_cmd(kf, run, a, fq, force, extra=()):
@@ -240,13 +292,44 @@ def kingfisher_cmd(kf, run, a, fq, force, extra=()):
 
 
 class Outcome:
-    def __init__(self, ok, why="", missing=False, verified=False, method=""):
+    def __init__(self, ok, why="", missing=False, verified=False, method="", hops=None):
         self.ok, self.why, self.missing, self.verified, self.method = ok, why, missing, verified, method
+        self.hops = hops or []              # 回退链上被跳过的源及原因 [(源, 原因)]
+
+
+def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, gz_check=None):
+    """用引擎 name 把 url 下到 dest, 带原地快速重试 (代理下 TLS 握手会偶发失败, 续传无损) 与大小 / md5 校验.
+    -> (是否成功, 失败原因, 命令串); 通过校验后文件已就位. md5 校验失败当场删文件."""
+    env = env_for(exe)
+    state = prepare_file(dest, md5, size, a.no_md5, gz_check or (lambda p: True))
+    if state == "done":
+        return True, "", ""
+    cmd = downloaders.engine_cmd(name, url, dest, a.connections, getattr(a, "max_rate_bytes", None), extra)
+    cmd[0] = exe
+    log.write(f"# {state}: {' '.join(cmd)}\n")
+    log.flush()
+    rc = 1
+    for k in range(FILE_TRIES):
+        rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+        if rc == 0:
+            break
+        log.write(f"# 退出码 {rc}, 第 {k + 1}/{FILE_TRIES} 次\n")
+        log.flush()
+        sleep(RETRY_WAIT)
+    if rc != 0:
+        return False, f"{name} 退出码 {rc}: {dest.name}", " ".join(cmd)
+    got = dest.stat().st_size if dest.exists() else -1
+    if size and got != size:
+        return False, f"{dest.name} 大小 {got} != 预期 {size}", " ".join(cmd)
+    if md5 and not a.no_md5 and md5_file(dest) != md5:
+        dest.unlink()                      # 坏文件当场删, 下一次重试从头下
+        return False, f"{dest.name} md5 不符, 已删除", " ".join(cmd)
+    return True, "", " ".join(cmd)
 
 
 def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry=False, extra=()):
-    """aria2 / wget 下载一个 run 的全部 fastq. -> Outcome; dry 时 why 里放将执行的命令.
-    文件信息优先取 a.ena_cache (download 在并发前批量查好的); 缓存里没有才逐条查."""
+    """ena-fastq 数据源: 用引擎 name (aria2 / axel / curl / wget) 下载一个 run 的全部 fastq. -> Outcome;
+    dry 时 why 里放将执行的命令. 文件信息优先取 a.ena_cache (download 在并发前批量查好的); 缓存里没有才逐条查."""
     cache = getattr(a, "ena_cache", None) or {}
     try:
         files = cache[run] if run in cache else ena_files(run, fetch or http_text)
@@ -255,42 +338,79 @@ def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry
     if not files:
         return Outcome(False, f"ENA 没有 {run} 的 fastq 文件", missing=True)
     runner = runner or subprocess.run
-    exe = tools["aria2c" if name == "aria2" else "wget"]
-    env = env_for(exe)
+    exe = tools[downloaders.EXE[name]]
     cmds = []
     for url, md5, size in files:
         path = fq / url.rsplit("/", 1)[1]
-        state = prepare_file(path, md5, size, a.no_md5, gz_check) if not dry else "fresh"
-        if state == "done":
-            continue
-        cmd = ena_cmd(name, url, fq, a.connections, extra)
-        cmd[0] = exe
-        cmds.append(" ".join(cmd))
         if dry:
+            cmd = ena_cmd(name, url, fq, a.connections, extra, getattr(a, "max_rate_bytes", None))
+            cmd[0] = exe
+            cmds.append(" ".join(cmd))
             continue
-        log.write(f"# {state}: {' '.join(cmd)}\n")
-        log.flush()
-        for k in range(FILE_TRIES):          # 代理下 TLS 握手会偶发失败 (2026-12-05 实测约 1/3), 续传无损, 就地快速重试
-            rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
-            if rc == 0:
-                break
-            log.write(f"# 退出码 {rc}, 第 {k + 1}/{FILE_TRIES} 次\n")
-            log.flush()
-            sleep(RETRY_WAIT)
-        if rc != 0:
-            return Outcome(False, f"{name} 退出码 {rc}: {path.name}", method=f"ena-{name}")
-        got = path.stat().st_size if path.exists() else -1
-        if got != size:
-            return Outcome(False, f"{path.name} 大小 {got} != fastq_bytes {size}", method=f"ena-{name}")
-        if not a.no_md5 and md5_file(path) != md5:
-            path.unlink()                  # 坏文件当场删, 下一次重试从头下
-            return Outcome(False, f"{path.name} md5 不符, 已删除", method=f"ena-{name}")
+        ok, why, _ = fetch_file(name, exe, url, path, a, log, runner, extra, md5, size, gz_check)
+        if not ok:
+            return Outcome(False, why, method=f"ena-{name}")
     if dry:
         return Outcome(True, "; ".join(cmds), method=f"ena-{name}")
     return Outcome(True, verified=not a.no_md5, method=f"ena-{name}")
 
 
-# ---- sra-tools ------------------------------------------------------------------------------------------
+def run_sra_http(src, name, run, a, tools, fq, log, locate, runner=None, dry=False, extra=()):
+    """aws-http / ena-sra 数据源: 引擎下载 .sra (校验 md5 与大小) -> fasterq-dump --split-3 -> pigz / gzip -> 删 .sra.
+    locate() -> (url, md5, size) 或 (None, 原因, 0) 表示该源没有这个 run (missing, 回退链换下一个源)."""
+    if not tools["fasterq-dump"]:
+        return Outcome(False, f"{src}: 缺 fasterq-dump, 无法把 .sra 转成 fastq.gz", missing=True)
+    try:
+        url, md5, size = locate()
+    except OSError as e:
+        return Outcome(False, f"{src}: 查询失败 ({e})", missing=True)
+    if not url:
+        return Outcome(False, md5, missing=True)
+    runner = runner or subprocess.run
+    sra_dir = fq / ".sra" / run
+    sra = sra_dir / f"{run}.sra"
+    method = f"{src}-{name}"
+    exe = tools[downloaders.EXE[name]]
+    if dry:
+        cmd = downloaders.engine_cmd(name, url, sra, a.connections, getattr(a, "max_rate_bytes", None), extra)
+        cmd[0] = exe
+        conv = [tools["fasterq-dump"], *FIXED["fasterq-dump"], "-e", str(max(1, a.threads)), "-O", str(fq), str(sra)]
+        return Outcome(True, "; ".join(" ".join(c) for c in (cmd, conv)), method=method)
+    sra_dir.mkdir(parents=True, exist_ok=True)
+    ok, why, _ = fetch_file(name, exe, url, sra, a, log, runner, extra, md5, size)
+    if not ok:
+        return Outcome(False, why, method=method)       # .sra 残留保留, 重试时续传
+    out = finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method)
+    return out
+
+
+def finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method):
+    """.sra -> fasterq-dump --split-3 -> pigz / gzip -> 删 sra_dir. 每个 run 用自己的 sra_dir/.tmp, 并发互不干扰."""
+    th = str(max(1, a.threads))
+    env = env_for(tools["fasterq-dump"])
+    fq_extra = list(getattr(a, "fasterq_args_list", []) or [])
+    (sra_dir / ".tmp").mkdir(parents=True, exist_ok=True)
+    c = [tools["fasterq-dump"], *FIXED["fasterq-dump"], "-e", th, *fq_extra, "-O", str(fq), "-t", str(sra_dir / ".tmp"), str(sra)]
+    log.write("# " + " ".join(c) + "\n")
+    log.flush()
+    rc = runner(c, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+    if rc != 0:
+        return Outcome(False, f"{Path(c[0]).name} 退出码 {rc}", method=method)
+    fastqs = sorted(p for p in fq.glob(f"{run}*.fastq") if re.match(rf"^{run}(_[12])?\.fastq$", p.name))
+    if not fastqs:
+        return Outcome(False, "fasterq-dump 没有产出 fastq", method=method)
+    zipper = ([tools["pigz"], *FIXED["pigz"], "-p", th] if tools["pigz"] else [tools["gzip"] or "gzip", *FIXED["gzip"]])
+    zcmd = [*zipper, *map(str, fastqs)]
+    log.write("# " + " ".join(zcmd) + "\n")
+    log.flush()
+    rc = runner(zcmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+    if rc != 0:
+        return Outcome(False, f"压缩退出码 {rc}", method=method)
+    shutil.rmtree(sra_dir, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        sra_dir.parent.rmdir()                 # 别的 run 还在用 .sra 时 rmdir 失败, 忽略
+    return Outcome(True, method=method)
+
 
 def run_sratools(run, a, tools, fq, log, runner=None, dry=False, extra=()):
     """prefetch --max-size u -> fasterq-dump --split-3 -> pigz / gzip -> 删 .sra. prefetch 自带续传, 失败时 .sra 残留保留.
@@ -299,34 +419,60 @@ def run_sratools(run, a, tools, fq, log, runner=None, dry=False, extra=()):
     runner = runner or subprocess.run
     sra_dir = fq / ".sra" / run
     th = str(max(1, a.threads))
-    env = env_for(tools["prefetch"])
     fq_extra = list(getattr(a, "fasterq_args_list", []) or [])
-    cmds = [[tools["prefetch"], *FIXED["prefetch"], *extra, "-O", str(sra_dir), run],
-            [tools["fasterq-dump"], *FIXED["fasterq-dump"], "-e", th, *fq_extra, "-O", str(fq),
-             "-t", str(sra_dir / ".tmp"), str(sra_dir / run / f"{run}.sra")]]
+    pre = [tools["prefetch"], *FIXED["prefetch"], *extra, "-O", str(sra_dir), run]
+    sra = sra_dir / run / f"{run}.sra"
     if dry:
-        return Outcome(True, "; ".join(" ".join(c) for c in cmds), method="sra-tools")
-    (sra_dir / ".tmp").mkdir(parents=True, exist_ok=True)
-    for c in cmds:
-        log.write("# " + " ".join(c) + "\n")
-        log.flush()
-        rc = runner(c, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
-        if rc != 0:
-            return Outcome(False, f"{Path(c[0]).name} 退出码 {rc}", method="sra-tools")
-    fastqs = sorted(p for p in fq.glob(f"{run}*.fastq") if re.match(rf"^{run}(_[12])?\.fastq$", p.name))
-    if not fastqs:
-        return Outcome(False, "fasterq-dump 没有产出 fastq", method="sra-tools")
-    zipper = ([tools["pigz"], *FIXED["pigz"], "-p", th] if tools["pigz"] else [tools["gzip"] or "gzip", *FIXED["gzip"]])
-    zcmd = [*zipper, *map(str, fastqs)]
-    log.write("# " + " ".join(zcmd) + "\n")
+        conv = [tools["fasterq-dump"], *FIXED["fasterq-dump"], "-e", th, *fq_extra, "-O", str(fq),
+                "-t", str(sra_dir / ".tmp"), str(sra)]
+        return Outcome(True, "; ".join(" ".join(c) for c in (pre, conv)), method="sra-tools")
+    sra_dir.mkdir(parents=True, exist_ok=True)
+    log.write("# " + " ".join(pre) + "\n")
     log.flush()
-    rc = runner(zcmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+    rc = runner(pre, stdout=log, stderr=subprocess.STDOUT, env=env_for(tools["prefetch"])).returncode
     if rc != 0:
-        return Outcome(False, f"压缩退出码 {rc}", method="sra-tools")
-    shutil.rmtree(sra_dir, ignore_errors=True)
-    with contextlib.suppress(OSError):
-        sra_dir.parent.rmdir()                 # 别的 run 还在用 .sra 时 rmdir 失败, 忽略
-    return Outcome(True, method="sra-tools")
+        return Outcome(False, f"{Path(pre[0]).name} 退出码 {rc}", method="sra-tools")
+    return finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, "sra-tools")
+
+
+def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry=False, extra=()):
+    """HTTPS 引擎 name + 数据源回退链 (a.source: auto = ena-fastq -> aws-http -> ena-sra -> sra-tools, 或单个源).
+    只有某个源「没有这个 run / 缺工具」才换下一个; 已找到文件但下载校验失败直接返回失败 (外层重试). -> Outcome,
+    .hops 记录被跳过的源. 最后一个源也没有时返回 missing=True 的 Outcome, why 汇总全部原因."""
+    runner = runner or subprocess.run
+    fetch = fetch or http_text
+    src_opt = getattr(a, "source", "auto")
+    chain = SOURCE_CHAIN if src_opt == "auto" else [src_opt]
+    hops = []
+    out = Outcome(False, "没有可用数据源", missing=True)
+    for src in chain:
+        if src == "ena-fastq":
+            out = run_ena(name, run, a, tools, fq, log, gz_check, fetch, runner, dry, extra)
+        elif src == "aws-http":
+            def locate():
+                got = sources.sdl_sra(fetch(sources.SDL_API.format(run=run)))
+                return got if got else (None, f"aws-http: SDL 没有 {run} 的免费 S3 .sra (或响应无法解析)", 0)
+            out = run_sra_http(src, name, run, a, tools, fq, log, locate, runner, dry, extra)
+        elif src == "ena-sra":
+            def locate():
+                files = (getattr(a, "ena_sra_cache", None) or {}).get(run)
+                if files is None:
+                    files = ena_sra_files(run, fetch)
+                return files[0] if files else (None, f"ena-sra: ENA 没有 {run} 的 sra_ftp", 0)
+            out = run_sra_http(src, name, run, a, tools, fq, log, locate, runner, dry, extra)
+        else:
+            if not available("sra-tools", tools, None):
+                out = Outcome(False, "未装 sra-tools (prefetch + fasterq-dump), 无法回退 "
+                                     "(--source sra-tools 或 --conda-env 指定所在环境)", missing=True)
+            else:
+                out = run_sratools(run, a, tools, fq, log, runner, dry, extra=[])    # --backend-args 是给 HTTPS 引擎的
+        if not out.missing:
+            out.hops = hops
+            return out
+        hops.append((src, out.why))
+    out.hops = hops[:-1]
+    out.why = "; ".join(w for _, w in hops)
+    return out
 
 
 def kingfisher_path(a):

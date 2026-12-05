@@ -16,9 +16,9 @@
 | 取元数据（标题、样本属性） | organise_sra 内置（默认），或 kingfisher annotate 的结果（见 §5） |
 | 分类阶元（门–种） | organise_sra |
 | 数据类型判别、总表、筛选 | organise_sra |
-| 下载 fastq | **kingfisher**；organise_sra 的 `download`（0.2.0 起）只做批量调度、续传与核对；`--long-read`（0.7.0）按 BioProject 限量挑 HiFi/ONT run（§6.1），见 [kingfisher.md](kingfisher.md) |
+| 下载 fastq | 默认 ENA / NCBI 数据源 + HTTPS 引擎（aria2c/axel/curl/wget）或 sra-tools；kingfisher 为可选后端（§3.2）。organise_sra 的 `download`（0.2.0 起）只做批量调度、续传与核对；`--long-read`（0.7.0）按 BioProject 限量挑 HiFi/ONT run（§6.1），见 [kingfisher.md](kingfisher.md) |
 
-**不做**：自己实现下载与格式转换（交给 kingfisher / sra-tools）；组装、注释；物种有效名校订（另用 WoRMS 工具）；图形界面。
+**不做**：自己实现下载协议与格式转换（HTTP 交给 aria2c/axel/curl/wget，`.sra` 转 fastq 交给 fasterq-dump / pigz，kingfisher 与 sra-tools 后端也由外部程序完成）；组装、注释；物种有效名校订（另用 WoRMS 工具）；图形界面。
 
 ## 2. 设计原则
 
@@ -46,7 +46,7 @@
         │
   brief, dist ► brief.tsv, dist.tsv, reports/<Taxon>_{brief,dist}_<date>.xlsx
                                          （以上七步 = inventory，一条命令串联；各步可单独重跑）
-  download ──► fastq/, download_status.tsv, runs_failed.txt   （调用 kingfisher get; 不在 inventory 中）
+  download ──► fastq/, download_status.tsv, runs_failed.txt   （数据源回退链与 HTTPS 引擎；kingfisher 后端调用 kingfisher get; 不在 inventory 中）
   fetch ─────► 一个 RunInfo 文件（不建项目目录）
   lineage / genome / result / worms / clean / tools: 独立命令
 ```
@@ -71,6 +71,30 @@
 - 顶层阶元 `domain` 与旧名 `superkingdom` 在 taxdump 和 efetch XML 里都归为 `domain`。
 - Run/项目 → TaxID：`--taxid-source auto` 先问 ENA portal（search/filereport，带 `limit=0`，否则默认截断 10 万行），ENA 没有再回退 NCBI RunInfo，每行记 `taxid_source`。
 - 旧的 `taxonomy.tsv` 缓存不再读取，也不导入。
+
+### 3.2 下载：数据源、引擎、续传与配置
+
+数据源与下载引擎解耦（`fetch/backends.py`、`downloaders.py`、`sources.py`），`download` 只调度，不实现协议。
+
+- **数据源 `--source`** `auto|ena-fastq|aws-http|ena-sra|sra-tools`，默认 `auto`，回退链 `ena-fastq → aws-http → ena-sra → sra-tools`。
+  - `ena-fastq`：ENA filereport 的 `fastq_ftp`（转 https）、`fastq_md5`、`fastq_bytes`，逐文件下载。
+  - `aws-http`：NCBI SDL API 的免费 S3 完整 `.sra`（官方 md5；排除 lite 与 `payRequired`），下完 `fasterq-dump --split-3` + pigz / gzip，删 `.sra`。
+  - `ena-sra`：ENA 的 `sra_ftp`（排除 lite），同样下 `.sra` 再转换。尽力而为：2026-12-05 实测 SRR390728、ERR3335404 该列为空。
+  - `sra-tools`：`prefetch --max-size u` → `fasterq-dump --split-3` → 压缩 → 删 `.sra`。
+- **换源条件**：只有「该源没有这个 run」或「缺工具」才换下一个源。已找到文件但下载或校验失败不换源，由 `--retries` 重跑整条链。显式 `--source aws-http` 缺 `fasterq-dump` 报错；`auto` 下则跳过该源。
+- **HTTPS 引擎 `--downloader`** `auto|aria2|axel|curl|wget`：`auto` 按 aria2c > axel > curl > wget 取第一个在 PATH 或 conda 环境里的。三个 HTTPS 数据源共用同一引擎。
+- **续传**：aria2 保留 `.aria2`，axel 保留 `.st`，curl 用 `-C -`，wget 用 `-c`。文件大小已够但 md5 / gzip 校验失败的，删掉后重下；否则 `-c` 会把已满的坏文件当成完成而跳过。
+- **限速 `--max-rate`**（如 `50M`、`500K`、`1G`、字节数）：每个下载进程各自限速，总限速约 `-j × --max-rate`。只对四个 HTTPS 引擎生效；kingfisher 与 sra-tools 忽略该参数并在 stderr 提示。
+- **兼容参数 `--backend`**：`aria2/axel/curl/wget` = `--source auto --downloader 该引擎`；`sra-tools` = `--source sra-tools`；`kingfisher` 独立后端（`kingfisher.py`）。显式 `--backend` 与显式 `--source` / `--downloader` 冲突时报错退出（退出码 1，与缺程序同）。`--backend auto` 的探测顺序为 aria2 > axel > kingfisher > curl > wget > sra-tools，只检查程序是否存在，不联网。
+- **kingfisher 自动方法顺序**（不给 `-m` 时）：aws-http > prefetch > ena-ftp > ena-ascp。ena-ascp 排最后，因为国内访问 UDP 33001 常超时，会拖慢整个 run。
+
+**配置优先级**：命令行 > `~/.config/organise_sra/config.json` > 代码内置 `DEFAULTS`。环境变量 `ORGANISE_SRA_CONFIG` 可指定路径。格式 `{"download": {...}}`，键为 `source downloader backend conda_env kingfisher_bin methods jobs threads connections retries max_rate min_free_gb backend_args fasterq_args`。文件不存在时静默忽略；语法错误、未知段、未知键或取值非法时报错，退出码 2。`--backend-args` / `--fasterq-args` 在命令行给出时整体替换配置里的值，不做合并。
+
+**设计取舍**
+- 数据源决定「下什么、校验值是多少」，引擎只决定「怎么把一个 URL 下到文件」。同一 URL 可由任一引擎下，md5 只来自数据源。
+- 不自己实现 HTTP 续传与限速，交给 aria2c / axel / curl / wget。
+- 只在「源里没有」时换源，不因校验失败换源。否则同一批 run 可能混合来自不同源的文件，且难以溯源。
+- 本轮不做 `--merge`，留待下一轮。版本号未变。
 
 ## 4. 数据类型判别（04）
 
@@ -121,7 +145,7 @@ organise-sra fetch  <输入源> [--out FILE|-] [--format tsv|csv] [--state-dir D
 organise-sra runinfo|annotate|taxonomy|table|select|brief|dist|result|worms|clean [--name N | -o DIR] [...]
 organise-sra lineage TABLE [--column C] [--sheet S] [-o DIR] [--with-metadata]
 organise-sra genome <输入源> [...]
-organise-sra download [<输入源: --runs/-r/-p/--runinfo-file>] [--long-read both|hifi|ont --max-gb 20 ...] [kingfisher 选项]
+organise-sra download [<输入源: --runs/-r/-p/--runinfo-file>] [--long-read both|hifi|ont --max-gb 20 ...] [--source --downloader --max-rate --backend ...] [kingfisher 选项]
 organise-sra tools | clean
 ```
 
@@ -193,7 +217,7 @@ src/organise_sra/
   source.py   输入源参数组与解析     project.py 项目目录推断     layout.py 目录分层
   steps/      runinfo annotate taxonomy table select     每步 run(project, cfg), 抛领域异常, 只有 cli 转退出码
   reports/    brief dist result worms genome lineage
-  fetch/      download kingfisher longread (long-read 选择) runinfo_file
+  fetch/      download backends (--source 回退链、--backend 解析) downloaders (HTTPS 引擎) sources (SDL/ENA 解析) config (config.json) kingfisher longread (long-read 选择) runinfo_file
   ncbi/       eutils (唯一的 NCBI 出口) parse
   io/         tsv xlsx intable
   classify.py rules.json  runlog.py (RunLogger 实例, contextvars 传递, 取代全局状态)  exceptions.py  clean.py

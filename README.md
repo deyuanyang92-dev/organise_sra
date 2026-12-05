@@ -9,9 +9,9 @@
 5. **Excel 总表 + 下载清单**
 6. **已有 SRR 清单 / 表格 → 分类阶元**（`lineage`）
 7. **全基因组组装数据整理**（`genome`）：给科 / 门 / 种，自动挑出 HiFi、PacBio、ONT、二代 WGS、Hi-C、转录组，按物种汇总数据量与覆盖度并评级
-8. **批量下载**（`download`）：调用 [kingfisher](https://github.com/wwood/kingfisher-download) 并行下载 fastq.gz，md5 校验、断点续跑；**`--long-read`** 按 BioProject 限量挑选 HiFi / ONT 长读长 run
+8. **批量下载**（`download`）：从 ENA / NCBI 并行下载 fastq.gz（也可用 kingfisher 后端），md5 校验、断点续跑、可限速；**`--long-read`** 按 BioProject 限量挑选 HiFi / ONT 长读长 run
 
-下载本身由 kingfisher 完成（需另装，见 [docs/kingfisher.md](docs/kingfisher.md)）；盘点各步骤不需要 kingfisher。
+下载默认不需要 kingfisher：`--source auto` 按 ENA fastq → NCBI .sra → ENA .sra → sra-tools 回退，HTTPS 文件由 aria2c / axel / curl / wget 之一下载（按 aria2c > axel > kingfisher > curl > wget > sra-tools 取第一个装了的）。kingfisher 后端的安装见 [docs/kingfisher.md](docs/kingfisher.md)；盘点各步骤不需要 kingfisher。
 
 *English: inventory a taxon's NCBI SRA raw data (RunInfo + sample attributes + phylum–species lineage + inferred data type such as shallow vs. deep WGS), write an Excel report and run lists, and batch-download with `kingfisher get` (parallel, md5-checked, resumable); `download --long-read` picks HiFi/ONT runs per BioProject under a size cap. Pure Python standard library, no dependencies.*
 
@@ -52,8 +52,8 @@ NCBI API key 可选（有 key 快约 3 倍）：`--api-key`，或环境变量 `N
 | `runinfo` `annotate` `taxonomy` `table` `select` | inventory 的各单独步骤，可单独重跑 |
 | `brief` `dist` `result` | 精简登录号表 / 科×属×种×类型分布 / 一张交付表 |
 | `worms` | 按学名核对 WoRMS |
-| `download` | 用 kingfisher 下载 run 清单，可断点续跑；`--long-read` 限量挑长读长 |
-| `tools` | 检查 kingfisher 与可用下载方法 |
+| `download` | 下载 run 清单（数据源回退链 + HTTPS 引擎，或 kingfisher 后端），可断点续跑；`--long-read` 限量挑长读长 |
+| `tools` | 检查下载引擎、数据源所需程序与 kingfisher 可用方法 |
 | `clean` | 删可再生的中间文件 |
 
 ## 输入源参数
@@ -125,7 +125,25 @@ organise-sra download -p PRJEB64071 --fasterq-args='--mem 4G'   # 仅 sra-tools 
 organise-sra tools                                           # 检查 kingfisher 与 fasterq-dump/aria2c/ascp 等, 列出可用方法
 ```
 
-**中断后重跑同一命令即续传。** 每个 run 一次 `kingfisher get`，`-j` 并行；成功写 `fastq/.done/<run>.json`；已有文件做 gzip / 成对检查后才跳过；失败的 run 写 `runs_failed.txt`，可直接作 `--runs` 重跑。
+**中断后重跑同一命令即续传。** `-j` 并行；成功写 `fastq/.done/<run>.json`；已有文件做 gzip / 成对检查后才跳过；失败的 run 写 `runs_failed.txt`，可直接作 `--runs` 重跑。
+
+### 数据源、下载引擎与配置
+
+```bash
+organise-sra download --runs list.txt                          # 默认 --source auto: ENA fastq.gz 优先, 没有该 run 再取 NCBI .sra 并转换
+organise-sra download --runs list.txt --source aws-http        # 只用 NCBI SDL 的 .sra (需 fasterq-dump, 缺则报错退出)
+organise-sra download --runs list.txt --downloader aria2 -j 4 --connections 4   # 指定 HTTPS 引擎
+organise-sra download --runs list.txt --max-rate 50M           # 每个下载进程 50 MB/s; 总限速约 -j x 50M (只对 aria2/axel/curl/wget 生效)
+organise-sra download --runs list.txt --backend kingfisher     # 旧的 kingfisher 后端 (-m 选方法)
+```
+
+用户默认值写在 `~/.config/organise_sra/config.json` (环境变量 `ORGANISE_SRA_CONFIG` 可指定其它路径)，命令行参数优先：
+
+```json
+{"download": {"source": "auto", "downloader": "aria2", "jobs": 8, "max_rate": "50M", "min_free_gb": 100}}
+```
+
+键名见 `src/organise_sra/fetch/config.py`；语法错误、未知键或取值非法时退出码 2。细节与设计取舍见 [docs/design.md](docs/design.md) §3.2。
 
 ### 按数据类型 / 限量下载：`download --type`、`--max-gb`
 
@@ -196,7 +214,7 @@ bash scripts/install_kingfisher.sh      # conda 环境 kingfisher, kingfisher 0.
 # 或: mamba create -n kingfisher -c conda-forge -c bioconda kingfisher=0.5.0
 ```
 
-不必 `conda activate`：`download` 自动找 `<conda>/envs/kingfisher`（或 `--conda-env 名字` / `--kingfisher-bin 路径`），把该环境放到 PATH 最前（相当于激活）。不给 `-m` 时**自动检查软件**并按 ena-ascp → aws-http → prefetch → ena-ftp 取可用的；ena-ascp 只有在 ascp 真实试下载 2/2 成功后才启用（结果缓存 6 小时，`organise-sra tools --reprobe` 重测）。方法对比、全部选项、Snakemake 用法、常见报错见 **[docs/kingfisher.md](docs/kingfisher.md)**。
+不必 `conda activate`：`download` 自动找 `<conda>/envs/kingfisher`（或 `--conda-env 名字` / `--kingfisher-bin 路径`），把该环境放到 PATH 最前（相当于激活）。不给 `-m` 时**自动检查软件**并按 aws-http → prefetch → ena-ftp → ena-ascp 取可用的（ena-ascp 排最后，国内 UDP 33001 常超时）；ena-ascp 只有在 ascp 真实试下载 2/2 成功后才启用（结果缓存 6 小时，`organise-sra tools --reprobe` 重测）。方法对比、全部选项、Snakemake 用法、常见报错见 **[docs/kingfisher.md](docs/kingfisher.md)**。
 
 ## 输出目录
 
@@ -233,7 +251,7 @@ Polynoidae_sra/
 | `lineage` | SRR 清单或 TSV/CSV/xlsx 的一列 → `<文件名>_lineage.tsv/.xlsx` | = runinfo + taxonomy 两步，结果按行写回原表；`--column`、`--sheet`、`--with-metadata` |
 | `genome` | 输入源 → `genome/` | 复用已有 `table.tsv`（没有则先跑 runinfo / annotate / taxonomy / table，`--refresh` 强制重跑）；角色判定与评级规则见 `organise-sra genome -h` |
 | `tools` | — | 检查 kingfisher 环境与各下载方法所需程序，ascp 真实试下载 |
-| `download` | `lists/run_list_<tag>.txt` / `--runs` / `-r` / `-p` → `fastq/`、`download_status.tsv`、`runs_failed.txt`、`state/download_history.tsv` | 混合清单里的项目号展开为 run 后去重；项目查不到 run 则不开始下载；每个 run 一次 `kingfisher get`；只解析本次尝试的日志 |
+| `download` | `lists/run_list_<tag>.txt` / `--runs` / `-r` / `-p` → `fastq/`、`download_status.tsv`、`runs_failed.txt`、`state/download_history.tsv` | 混合清单里的项目号展开为 run 后去重；项目查不到 run 则不开始下载；kingfisher 后端每个 run 一次 `kingfisher get`，其余后端按数据源回退链取文件；只解析本次尝试的日志 |
 
 ## 数据类型（`category_derived`，阈值在 `rules.json`，可用 `table --rules` 换）
 

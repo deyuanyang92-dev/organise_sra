@@ -1,7 +1,7 @@
 # 用 kingfisher 下载 SRA 数据
 
-organise_sra 只负责「查清有什么、挑哪些」；真正下载交给 [kingfisher](https://github.com/wwood/kingfisher-download)（Woodcroft et al.）。
-`organise-sra download` 是对 `kingfisher get` 的批量封装，整合了用户以前的几个本地脚本（见文末 §7）。
+organise_sra 只负责「查清有什么、挑哪些」；下载可交给 [kingfisher](https://github.com/wwood/kingfisher-download)（Woodcroft et al.），也可不装 kingfisher，由内置的数据源回退链与 HTTPS 引擎完成（见 [design.md](design.md) §3.2）。
+`organise-sra download` 的 kingfisher 后端（`--backend kingfisher`）是对 `kingfisher get` 的批量封装，整合了用户以前的几个本地脚本（见文末 §7）。
 
 最后核对：2026-10-28，kingfisher **0.5.0**（2026-04-10 发布，bioconda / PyPI 最新版）。
 
@@ -29,7 +29,7 @@ organise-sra tools --reprobe                # 重新试 ascp (例如刚打开代
 organise-sra download --runs list.txt --conda-env kingfisher
 ```
 
-不给 `-m` 时 download 会先做同样的检查，按 **ena-ascp → aws-http → prefetch → ena-ftp** 取所需程序齐全的方法（`aws-http` 要 aria2c 或 curl + fasterq-dump，`prefetch` 要 prefetch + fasterq-dump，`ena-ftp` 要 curl 或 aria2c）。ena-ascp 只有在 ascp、可用私钥都在，且**真实试下载一个 4 MB 文件 2 次都成功**时才启用（结果缓存 6 小时于 `~/.cache/organise_sra/ascp_probe.json`），并自动传 `--ascp-ssh-key`（见 §6 问题 4）。`--no-check` 跳过检查。
+不给 `-m` 时 download 会先做同样的检查，按 **aws-http → prefetch → ena-ftp → ena-ascp** 取所需程序齐全的方法（ena-ascp 排最后：国内 UDP 33001 常超时，2026-12-05 用户定）（`aws-http` 要 aria2c 或 curl + fasterq-dump，`prefetch` 要 prefetch + fasterq-dump，`ena-ftp` 要 curl 或 aria2c）。ena-ascp 只有在 ascp、可用私钥都在，且**真实试下载一个 4 MB 文件 2 次都成功**时才启用（结果缓存 6 小时于 `~/.cache/organise_sra/ascp_probe.json`），并自动传 `--ascp-ssh-key`（见 §6 问题 4）。`--no-check` 跳过检查。
 
 ### 0.5.0 相对 0.4.1 的变化
 
@@ -82,7 +82,10 @@ organise-sra download -p PRJNA621514 SRP260223                   # 先经 NCBI �
   -j 4                    同时下载 4 个 run (默认 4)
   --connections 4         aria2c 单文件连接数 -x 与 -s (默认 4, 上限 16); 总连接数约 -j × --connections
   -t 8                    单 run CPU 线程 (默认 8): fasterq-dump -e、pigz -p、kingfisher -t 与 --download-threads (上限 16)
-  --backend {auto,aria2,wget,sra-tools,kingfisher}  下载后端 (默认 auto)
+  --source {auto,ena-fastq,aws-http,ena-sra,sra-tools}  数据源 (默认 auto, 回退链见 design.md §3.2)
+  --downloader {auto,aria2,axel,curl,wget}  HTTPS 下载引擎 (默认 auto)
+  --max-rate 50M         每个下载进程限速 (只对 aria2/axel/curl/wget 生效; kingfisher 忽略)
+  --backend {auto,aria2,axel,curl,wget,sra-tools,kingfisher}  旧参数, 兼容 (默认 auto; 与 --source/--downloader 显式冲突时退出码 2)
   -m aws-http ena-ftp     下载方法顺序
   -f fastq.gz             输出格式
   --fastq-dir DIR         下载目录 (默认 <outdir>/fastq)

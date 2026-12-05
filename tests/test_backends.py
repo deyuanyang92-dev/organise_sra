@@ -248,8 +248,8 @@ def test_ena_lacks_run_without_sratools_reports_error(project, fake, monkeypatch
 
 def test_explicit_ena_backend_never_falls_back(project, fake):
     fake.ena = ena_tsv(files={})
-    assert go(project, ["--backend", "wget"]) == 1
-    assert not any(c.startswith("prefetch") for c in fake.lines())
+    assert go(project, ["--backend", "wget", "--source", "ena-fastq"]) == 1      # 单个数据源不走回退链
+    assert not any(c.startswith(("prefetch", "fasterq-dump")) for c in fake.lines())
 
 
 def test_methods_ignored_for_other_backends(project, fake, capsys):

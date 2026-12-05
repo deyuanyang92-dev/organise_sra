@@ -174,7 +174,7 @@ def test_ascp_used_only_when_reachable(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "probe_ascp", lambda *a, **k: False)
     assert "ena-ascp" not in tools.auto_methods(tools.check(kf))
     monkeypatch.setattr(tools, "probe_ascp", lambda *a, **k: True)
-    assert tools.auto_methods(tools.check(kf))[0] == "ena-ascp"
+    assert tools.auto_methods(tools.check(kf))[-1] == "ena-ascp"       # ena-ascp 排在最后 (国内 UDP 33001 常超时)
 
 
 def test_ascp_key_passed_to_kingfisher(project, tmp_path, monkeypatch):
