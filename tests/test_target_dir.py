@@ -14,8 +14,9 @@ def proj(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     d = tmp_path / "X_sra"
     d.mkdir()
-    write_tsv(d / "table.tsv", COLS, [r("R1", 2, cat="shallow_WGS"), r("R2", 3, cat="shallow_WGS", sample="S2"),
-                                      r("R3", 1, cat="deep_WGS", sample="S3")])
+    rows = [r("R1", 2, cat="shallow_WGS"), r("R2", 3, cat="shallow_WGS", sample="S2"), r("R3", 1, cat="deep_WGS", sample="S3")]
+    tax = {"family": "F", "genus": "G", "species": "G s", "id_level_derived": "species"}     # L2 报表命令的必需列 (contract.REQUIRED)
+    write_tsv(d / "table.tsv", COLS + list(tax), [dict(x, **tax) for x in rows])
     write_list(d / "lists" / "run_list_default.txt", ["R1", "R2", "R3"])
     return d
 

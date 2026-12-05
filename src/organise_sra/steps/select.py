@@ -18,8 +18,9 @@ fill 由次优项目补齐并标 fill_from_other_project; each 每个项目各�
 """
 from .. import layout
 from ..cli.parser import parse_strict
-from ..io.tsv import num, read_tsv, write_list, write_tsv
-from ..paths import add_common, add_project_dir, data_dir, summary
+from ..contract import load_table
+from ..io.tsv import num, write_list, write_tsv
+from ..paths import add_common, add_project_dir, data_dir, summary, table_path
 from ..reports.wormsmap import add_worms_argument, load_worms
 from ..runlog import info
 from ..selection import add_selection_options, auto_tag, condition_text, params, run_ids, select_units
@@ -40,7 +41,7 @@ def main(argv):
 def run(a):
     d = data_dir(a)
     p = params(a)
-    cols, table = read_tsv(d / "table.tsv")
+    cols, table = load_table("select", table_path(a, d))
     cols, sel = select_units(table, cols, p, load_worms(d, a) if getattr(a, "worms", False) else None)
     tag = a.tag or ("default" if getattr(a, "cmd", None) == "inventory" else auto_tag(p))
     runs = run_ids(sel)

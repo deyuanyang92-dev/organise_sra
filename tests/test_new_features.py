@@ -59,7 +59,10 @@ def test_brief_default_columns_and_add(project):
     assert "F\tA\t\tshallow_WGS\tSRR2\tP1" in lines            # 只到属: 种列留空
     assert "F\tA\tA b\tshallow_WGS\tSRR1\tP1" in lines
     assert list((project / "reports").glob("*_brief_*.xlsx"))
-    assert cli.main(["brief", "--name", TAXON, "--type", "RNA-Seq"]) == 0
+    assert cli.main(["brief", "--name", TAXON, "--type", "RNA-Seq"]) == 2     # 有歧义, 改用 RNA / bulk_RNA
+    assert cli.main(["brief", "--name", TAXON, "--type", "bulk_RNA"]) == 0
+    assert len((d / "brief.tsv").read_text().splitlines()) == 2
+    assert cli.main(["brief", "--name", TAXON, "--type", "RNA"]) == 0          # 别名同样可用
     assert len((d / "brief.tsv").read_text().splitlines()) == 2
 
 

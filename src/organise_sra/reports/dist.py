@@ -14,11 +14,12 @@ import math
 
 from ..classify import DIST_ORDER, LONG_GENOMIC, dist_type, empty_notice, split_empty  # noqa: F401
 from ..cli.parser import parse_strict
+from ..contract import load_table
 from ..io.sheets import write_report
-from ..io.tsv import num, read_tsv, write_tsv
+from ..io.tsv import num, write_tsv
 from ..io.xlsx import MAX_CELL
 from ..ncbi.parse import norm_taxid
-from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, today
+from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, table_path, today
 from .wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms
 
 NO_GENUS = "(no genus)"
@@ -118,7 +119,7 @@ def main(argv):
 
 def run(a):
     d = data_dir(a)
-    table, empty = split_empty(read_tsv(d / "table.tsv")[1])
+    table, empty = split_empty(load_table("dist", table_path(a, d))[1])
     for line in empty_notice(empty, "dist 统计"):
         print(line)
     worms = load_worms(d, a) if a.worms else None

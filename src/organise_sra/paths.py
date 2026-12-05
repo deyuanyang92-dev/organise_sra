@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from . import layout, project, runlog
-from .exceptions import UsageError
+from .exceptions import DataError, UsageError
 from .ncbi.eutils import load_identity
 
 
@@ -60,6 +60,10 @@ def name_of(a):
         return g("bioprojects")[0].upper()
     if g("run_identifiers"):
         return "runs"
+    f = target_file(a)
+    if f is not None:                        # 位置参数是表文件: 取文件名 (table.tsv 则取它所在项目目录名)
+        n = f.resolve().parent.name if f.stem == "table" else f.stem
+        return n[:-4] if n.endswith("_sra") else n
     for k in ("outdir", "project_dir"):
         if g(k):
             n = Path(g(k)).resolve().name
@@ -83,10 +87,38 @@ def _has_name(a):
                                              "run_identifiers"))
 
 
+def target_file(a):
+    """位置参数 TARGET 是已存在的文件 (如 Foo_sra/table.tsv) 时返回它, 否则 None."""
+    pd = getattr(a, "project_dir", None)
+    return Path(pd) if pd and Path(pd).is_file() else None
+
+
+TABLE_TARGET_CMDS = ("brief", "dist", "result", "select")      # 可以直接读一个 table.tsv 文件的命令
+
+
+def check_target(a):
+    """位置参数 TARGET 预检 (在建任何目录、日志之前): 不存在 -> DataError; 文件只允许表命令."""
+    pd = getattr(a, "project_dir", None)
+    if not pd:
+        return
+    p = Path(pd)
+    if not p.exists():
+        raise DataError(f"找不到 {pd} (项目目录或 table.tsv); 先运行 organise-sra inventory 盘点")
+    if p.is_file() and getattr(a, "cmd", None) not in TABLE_TARGET_CMDS:
+        raise UsageError(f"{a.cmd} 需要项目目录, 不接受文件 {pd}")
+
+
+def table_path(a, d):
+    """表命令读哪张表: TARGET 是文件就读它, 否则 <项目目录>/table.tsv."""
+    return target_file(a) or d / "table.tsv"
+
+
 def outdir_of(a):
-    """-o 缺省: 类群模式 ./<name>_sra; 清单模式 (--runs/-r/-p) 为当前目录."""
+    """-o 缺省: 类群模式 ./<name>_sra; 清单模式 (--runs/-r/-p) 为当前目录; TARGET 是表文件时为当前目录."""
     if a.outdir:
         return Path(a.outdir)
+    if target_file(a) is not None:
+        return Path(".")
     if getattr(a, "project_dir", None):
         return Path(a.project_dir)
     if list_mode(a):

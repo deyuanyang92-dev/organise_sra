@@ -74,6 +74,7 @@ def _main(argv):
         if getattr(ns, "taxon", None) and ns.taxon != ns.taxon_pos:
             raise UsageError(f"类群名给了两次且不同: {ns.taxon_pos} 与 --taxon {ns.taxon}")
         ns.taxon = ns.taxon_pos
+    paths.check_target(ns)                                          # TARGET 不存在 / 类型不对: 不建任何文件
     cfg = Config.from_namespace(ns)
     if hasattr(ns, "run_identifiers") or hasattr(ns, "taxon"):      # 输入源参数先查, 出错时不建任何文件
         source.preflight(ns, need=ns.cmd in ("inventory", "runinfo", "fetch", "genome"))
@@ -110,7 +111,9 @@ def _dispatch(ns, out, argv):
             if rc:
                 print(f"[worms] 失败 (exit {rc}); 修复后可单独重跑: organise-sra worms -o {out}")
                 return rc
-        rc = run_step(name, ns, out, argv)
+        # select 的 --type 不属于 brief / dist: 给它们 ns 拷贝并清空 type (否则 inventory --type RNA 得到空 brief)
+        sub = argparse.Namespace(**{**vars(ns), "type": None}) if name in ("brief", "dist") else ns
+        rc = run_step(name, sub, out, argv)
         if rc:
             print(f"[{name}] 失败 (exit {rc}); 修复后可单独重跑: organise-sra {name} -o {out}")
             return rc

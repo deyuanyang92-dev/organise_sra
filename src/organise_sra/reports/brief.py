@@ -6,12 +6,13 @@ species 列只在鉴定到种时填 (id_level_derived=species); 只到属/科的
 --add 的列名取自 table.tsv (Excel 总表 Runs 页的列).
 """
 
-from ..classify import norm_type
+from ..classify import type_predicate
 from ..cli.parser import parse_strict
+from ..contract import load_table
 from ..exceptions import UsageError
 from ..io.sheets import write_report
-from ..io.tsv import read_tsv, write_tsv
-from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, today
+from ..io.tsv import write_tsv
+from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, table_path, today
 from .wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms
 
 BASE = ["family", "genus", "species", "data_type", "accession"]
@@ -19,13 +20,13 @@ BASE = ["family", "genus", "species", "data_type", "accession"]
 
 def brief_rows(table, types=None, add=(), worms=None):
     """worms: {TaxID: worms.tsv 行} 时用 WoRMS 有效名并追加 EXTRA_COLS (见 wormsmap); None 时与旧版逐字相同."""
-    types = {norm_type(x) for x in types} if types else None     # 不分大小写, - 与 _ 等价
+    keep = type_predicate(types) if types else None     # 与 select 同一套类型词表 (别名、不分大小写、- 与 _ 等价)
     if worms is not None:
         table = apply_table(table, worms)
     extra = EXTRA_COLS if worms is not None else []
     out = []
     for r in table:
-        if types and norm_type(r.get("category_derived", "")) not in types:
+        if keep and not keep(r):
             continue
         sp = r.get("species", "") if r.get("id_level_derived") == "species" else ""
         row = {"family": r.get("family", ""), "genus": r.get("genus", ""), "species": sp,
@@ -53,7 +54,7 @@ def main(argv):
 
 def run(a):
     d = data_dir(a)
-    tcols, table = read_tsv(d / "table.tsv")
+    tcols, table = load_table("brief", table_path(a, d))
     add = [c.strip() for c in (a.add or "").split(",") if c.strip()]
     bad = [c for c in add if c not in tcols]
     if bad:

@@ -315,6 +315,10 @@
   "selection_strategies": ["OTHER", "WGS", "WGA"],
   "selections": ["Restriction Digest", "Reduced Representation"]
  },
+ "aliases": {
+  "_doc": "别名 -> 预设名: 名字归一 (不分大小写, - 与 _ 等价) 后仍对不上预设名的同义词. select / brief 的细分类名都要能在这里或预设里解析, tests/test_vocab.py 检查两套词表一致.",
+  "scRNA": "sc-rna"
+ },
  "presets": {
   "_doc": "download --type 的名字. 每个预设 = 列→取值列表 (列内 OR, 列间 AND); --type a,b 为各预设 OR. 列可为 category_derived / long_type_derived / platform_type_derived / LibraryStrategy / LibrarySource / LibrarySelection / Platform / Model / LibraryLayout. 用到 long_type_derived 的预设会自动补取注释.",
   "wgs": {
@@ -377,10 +381,34 @@
     "ONT"
    ]
   },
+  "clr": {
+   "desc": "PacBio CLR (连续长读长, 低精度)",
+   "long_type_derived": [
+    "CLR"
+   ]
+  },
+  "pacbio-unknown": {
+   "desc": "PacBio 但无法判 HiFi / CLR",
+   "long_type_derived": [
+    "PacBio_unknown"
+   ]
+  },
+  "bulk-rna": {
+   "desc": "常规转录组 (category_derived=RNA-Seq, 不含单细胞/空间; 自动补取注释); 与 select / brief 的 bulk_RNA 同义",
+   "category_derived": [
+    "RNA-Seq"
+   ],
+   "not_rna_type_derived": [
+    "scRNA",
+    "spatial_RNA"
+   ]
+  },
   "long-read": {
-   "desc": "HiFi + ONT",
+   "desc": "全部长读长基因组 (HiFi + CLR + PacBio_unknown + ONT); 只要高精度用 hifi",
    "long_type_derived": [
     "HiFi",
+    "CLR",
+    "PacBio_unknown",
     "ONT"
    ]
   },

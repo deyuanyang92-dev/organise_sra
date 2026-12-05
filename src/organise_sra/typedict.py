@@ -11,7 +11,7 @@ PRESET_COLUMNS = ["category_derived", "long_type_derived", "rna_type_derived", "
                   "assay_type_derived", "LibrarySelection", "Platform", "Model", "LibraryLayout"]
 LONG_TYPES = {"HiFi", "CLR", "PacBio_unknown", "ONT", "short_read", "other_strategy"}
 RULE_STEPS = {"file", "model", "text", "bytes_per_base"}
-TOP_KEYS = {"vocab", "platforms", "metagenomic_sources", "long_read", "single_cell", "spatial_rna", "methylation", "rad_seq", "presets"}
+TOP_KEYS = {"aliases", "vocab", "platforms", "metagenomic_sources", "long_read", "single_cell", "spatial_rna", "methylation", "rad_seq", "presets"}
 SC_KEYS = {"strategies", "sources", "order", "text_fields", "patterns", "attribute_columns", "ignore_pattern"}
 SC_STEPS = {"source", "text", "attribute"}
 RNA_TYPES = {"spatial_RNA", "scRNA", "long_RNA", "bulk_RNA", "non_RNA"}
@@ -85,6 +85,9 @@ def validate(d):
     for r in lr.get("bytes_per_base", []):
         if r.get("type") not in LONG_TYPES or not ({"min", "max"} & set(r)) or "model" not in r:
             bad.append(f"long_read.bytes_per_base 条目无效: {r}")
+    for al, tgt in d.get("aliases", {}).items():
+        if tgt not in d.get("presets", {}):
+            bad.append(f"别名 {al!r} 指向不存在的预设 {tgt!r}")
     for name, p in d.get("presets", {}).items():
         cols = [k for k in p if k != "desc"]
         if not cols:
@@ -147,12 +150,16 @@ def resolve_presets(spec, d):
         return s.lower().replace("-", "_")
     presets = {nm(k): (k, v) for k, v in d["presets"].items()}
     cats = {nm(c): c for c in CATEGORY_ORDER}
+    aliases = {nm(a): t for a, t in d.get("aliases", {}).items()}
     strat = {nm(s): s for s in d["vocab"]["library_strategy"]}
     out = []
     for tok in (x.strip() for x in spec.split(",")):
         if not tok:
             continue
         t = nm(tok)
+        if t == "rna_seq":      # 与 select / brief 一致: RNA-Seq 含单细胞/空间, 有歧义
+            raise UsageError("--type RNA-Seq 有歧义 (含单细胞/空间转录组); 全部转录组用 rna, 常规转录组用 bulk_RNA 或 short-rna")
+        t = nm(aliases[t]) if t in aliases else t
         if t in presets:
             name, p = presets[t]
             out.append((name, {c: v for c, v in p.items() if c != "desc"}))

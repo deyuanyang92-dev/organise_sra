@@ -464,6 +464,24 @@ def expand_types(spec):
     return list(dict.fromkeys(out))
 
 
+def type_predicate(types):
+    """brief / result 的 --type (名字列表) -> 行判定函数; 与 select 同一套细分类词表 (dist_type + 别名).
+    'RNA-Seq' 有歧义 (含单细胞/空间) 报错并提示; category_derived 原值 (如 long_read_WGS) 仍可直接匹配; 其余未知名报错."""
+    from .exceptions import UsageError
+    names, raw = set(), set()
+    cats = {norm_type(c) for c in CATEGORY_ORDER}
+    for t in types:
+        if norm_type(t) == "rna_seq":
+            raise UsageError("--type RNA-Seq 有歧义 (含单细胞/空间转录组); 全部转录组用 RNA, 常规转录组用 bulk_RNA")
+        try:
+            names.update(norm_type(x) for x in expand_types(t))
+        except ValueError as e:
+            if norm_type(t) not in cats:
+                raise UsageError(str(e)) from e
+            raw.add(norm_type(t))
+    return lambda r: norm_type(dist_type(r)) in names or norm_type(r.get("category_derived", "")) in raw
+
+
 def _unit_rows(runs, cols, per):
     """run 表 -> 挑选单元: 类型改用 dist_type 细分类; per=sample 时按 样本 x 细类型 汇总 (列同 samples.tsv)."""
     ok, _ = split_empty(runs)
