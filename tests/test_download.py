@@ -116,9 +116,9 @@ def test_dry_run_and_options(project, tmp_path):
     project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     kf = fake_kf(tmp_path)
     assert download.main(["--name", TAXON, "-r", "SRR1", "--kingfisher-bin", kf, "--dry-run", "-m", "ena-ftp",
-                          "--no-md5", "--download-threads", "40", "-f", "fastq", "fastq.gz"]) == 0
+                          "--no-md5", "--threads", "40", "-f", "fastq", "fastq.gz"]) == 0
     cmd = status(project)["SRR1"]["note"]
-    assert "-m ena-ftp" in cmd and "--check-md5sums" not in cmd and "--download-threads 16" in cmd
+    assert "-m ena-ftp" in cmd and "--check-md5sums" not in cmd and "--download-threads 16" in cmd and "-t 40" in cmd
     assert "-f fastq fastq.gz" in cmd and not (project / "calls.txt").exists()
 
 

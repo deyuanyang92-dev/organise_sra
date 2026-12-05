@@ -181,7 +181,7 @@ def test_ena_backend_downloads_and_verifies(project, fake, name, exe, capsys):
     assert len(calls) == 2 and all(c.startswith(exe + " ") for c in calls)
     assert "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR100_1.fastq.gz" in calls[0]
     if name == "aria2":
-        assert all(f in calls[0] for f in ("-c", "-x 8", "-s 8", "--auto-file-renaming=false"))
+        assert all(f in calls[0] for f in ("-c", "-x 4", "-s 4", "--auto-file-renaming=false"))
     else:
         assert " -c " in " " + calls[0] + " "
     assert f"下载后端: {name}" in capsys.readouterr().out
@@ -276,3 +276,117 @@ def test_force_clears_leftovers(project, fake):
     (fq(project) / f"{RUN}_1.fastq.gz.aria2").write_bytes(b"c")
     assert go(project, ["--backend", "aria2", "--force"]) == 0
     assert (fq(project) / f"{RUN}_1.fastq.gz").read_bytes() == GZ1
+
+
+# ---- 并行 / 可调参数 (2026-12-05) -----------------------------------------------------------------------
+
+def multi(fake, tmp_path, monkeypatch, runs, broken=()):
+    """让 fake ENA 按查询里的 run 返回各自的文件; broken 里的 run 在 ENA 有记录但假下载器找不到源文件 (下载失败)."""
+    import re as _re
+    from urllib.parse import unquote
+    src_dir = tmp_path / "fakedir" / "src"
+    for r in runs:
+        for i in (1, 2):
+            if r not in broken:
+                (src_dir / f"{r}_{i}.fastq.gz").write_bytes(GZ1 if i == 1 else GZ2)
+    def http(url, timeout=60):
+        fake.queries.append(url)
+        want = _re.findall(r'run_accession="?([A-Z0-9]+)', unquote(url)) or [_re.search(r"accession=(\w+)", url).group(1)]
+        out = ["run_accession\tfastq_ftp\tfastq_md5\tfastq_bytes"]
+        for r in want:
+            n = {f"{r}_1.fastq.gz": GZ1, f"{r}_2.fastq.gz": GZ2}
+            out.append(ena_tsv(r, n).splitlines()[1])
+        return "\n".join(out) + "\n"
+    monkeypatch.setattr(backends, "http_text", http)
+
+
+RUNS8 = [f"SRR1{i:02d}" for i in range(1, 9)]
+
+
+def test_jobs4_parallel_no_race_one_batch_query(project, fake, tmp_path, monkeypatch):
+    multi(fake, tmp_path, monkeypatch, RUNS8)
+    fake.queries.clear()
+    rc = download.main(["--name", TAXON, "-r", *RUNS8, "--min-free-gb", "0", "--backend", "aria2", "-j", "4"])
+    assert rc == 0
+    assert len(fake.queries) == 1 and "search" in fake.queries[0]            # 8 个 run 只打一次 ENA, worker 里不再查
+    d = fq(project)
+    assert len(list(d.glob("*.fastq.gz"))) == 16
+    for r in RUNS8:                                                          # 每个 .done 都是完整 JSON, 没有残留临时文件
+        assert json.loads((d / ".done" / f"{r}.json").read_text())["run"] == r
+    assert not list((d / ".done").glob("*.tmp")) and not (d / ".tmp").exists()
+    hist = [x.split("\t") for x in (Path.cwd() / "state" / "download_history.tsv").read_text().splitlines()[1:]]
+    assert len(hist) == 8 and all(len(h) == 6 and h[2] == "done" for h in hist)   # 加锁后行不交错
+    st = (Path.cwd() / "download_status.tsv").read_text().splitlines()
+    assert len(st) == 9 and all("\tdone\t" in x for x in st[1:])
+
+
+def test_one_failure_does_not_sink_the_rest(project, fake, tmp_path, monkeypatch):
+    multi(fake, tmp_path, monkeypatch, RUNS8, broken={"SRR103"})
+    rc = download.main(["--name", TAXON, "-r", *RUNS8, "--min-free-gb", "0", "--backend", "aria2", "-j", "4",
+                        "--retries", "0"])
+    assert rc == 1
+    assert (Path.cwd() / "runs_failed.txt").read_text() == "SRR103\n"
+    assert len(list(fq(project).glob("*.fastq.gz"))) == 14
+    assert not (fq(project) / ".done" / "SRR103.json").exists()
+
+
+def test_run_pool_exception_isolated_and_interrupt():
+    def work(r):
+        if r == "B":
+            raise RuntimeError("boom")
+        return {"Run": r, "status": "done"}
+    rows, intr = download.run_pool(["A", "B", "C"], work, 3)
+    assert [r["status"] for r in rows] == ["done", "failed", "done"] and not intr and "boom" in rows[1]["note"]
+
+    def fake_as_completed(futs):
+        it = iter(list(futs))
+        yield next(it)
+        raise KeyboardInterrupt
+    import time as _t
+    orig = download.as_completed
+    download.as_completed = fake_as_completed
+    try:
+        rows, intr = download.run_pool(["A", "B", "C"], lambda r: (_t.sleep(0.05), {"Run": r, "status": "done"})[1], 1)
+    finally:
+        download.as_completed = orig
+    assert intr and len(rows) == 3 and {r["status"] for r in rows} <= {"done", "interrupted"}
+
+
+def test_split_args_shlex_safe():
+    assert backends.split_args(["--a 'b c' d", '--e="f g"', "x"]) == ["--a", "b c", "d", "--e=f g", "x"]
+    # 不经 shell 执行: 命令替换、分号、重定向都只是普通字符
+    assert backends.split_args(["--x=$(touch /tmp/pwn); y > z"]) == ["--x=$(touch", "/tmp/pwn);", "y", ">", "z"]
+    with pytest.raises(UsageError):
+        backends.split_args(["--a 'unclosed"])
+    assert backends.split_args(None) == [] and backends.split_args([]) == []
+
+
+def test_threads_connections_backend_args_in_commands(project, fake):
+    assert go(project, ["--backend", "aria2", "--connections", "6", "--backend-args=--max-overall-download-limit=1M",
+                        "--backend-args=--header='X-A: a b'"]) == 0
+    c = fake.lines()[0]
+    assert "-x 6 -s 6" in c and "--max-overall-download-limit=1M" in c and "--header=X-A: a b" in c
+    cmd = backends.ena_cmd("aria2", "https://h/x_1.fastq.gz", Path("/q"), 99, ["--header=X-A: a b"])
+    assert cmd[cmd.index("-x") + 1] == "16" and "--header=X-A: a b" in cmd and cmd[-1].endswith("x_1.fastq.gz")
+    assert backends.ena_cmd("wget", "https://h/x", Path("/q"), 4, ["--limit-rate=1m"])[:4] == ["wget", "-c", "-nv", "--limit-rate=1m"]
+
+
+def test_sratools_threads_and_fasterq_args(project, fake):
+    assert go(project, ["--backend", "sra-tools", "-t", "3", "--fasterq-args=--mem 1G", "--backend-args=--verify yes"]) == 0
+    pre, fqd = [c for c in fake.lines() if c.startswith(("prefetch", "fasterq-dump"))]
+    assert "--verify yes" in pre and "--max-size u" in pre
+    assert "-e 3" in fqd and "--mem 1G" in fqd and f".sra/{RUN}/.tmp" in fqd       # 每个 run 独立的 -t 目录
+    assert not (fq(project) / ".sra").exists()
+
+
+def test_kingfisher_cmd_threads_and_extra():
+    a = argparse.Namespace(methods=["ena-ftp"], formats=["fastq.gz"], threads=40, no_md5=False, ascp_key=None)
+    cmd = backends.kingfisher_cmd("/kf", "SRR1", a, Path("/q"), False, ["--allow-paid"])
+    assert cmd[cmd.index("--download-threads") + 1] == "16" and cmd[cmd.index("-t") + 1] == "40"
+    assert cmd[-1] == "--allow-paid" and "--check-md5sums" in cmd and "--hide-download-progress" in cmd
+
+
+def test_old_option_names_removed():
+    for old in ("--extraction-threads", "--download-threads", "--kingfisher-args"):
+        with pytest.raises(UsageError):
+            download.main(["--name", TAXON, "-r", "SRR1", old, "1"])

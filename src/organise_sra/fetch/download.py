@@ -23,12 +23,14 @@
 import datetime
 import gzip
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from .. import layout, source, typedict
@@ -54,6 +56,8 @@ FORMATS = ["sra", "fastq", "fastq.gz", "fasta", "fasta.gz"]
 DEFAULT_MAX_GB = 20
 DEFAULT_CONFIRM_GB = 200
 STATUS_COLS = ["Run", "status", "method", "seconds", "size_Gb", "files", "note"]
+BAD_STATUS = ("failed", "missing", "incomplete", "skipped", "interrupted")
+LOCK = threading.Lock()          # 进度输出、下载历史、统计
 
 
 def run_files(d, run, formats):
@@ -108,16 +112,7 @@ def bioproject_runs(eu, accs, max_runs=source.DEFAULT_MAX_RUNS):
 
 
 def build_cmd(kf, run, a, fq, force):
-    cmd = [kf, "get", "-r", run, "-m", *a.methods, "-f", *a.formats, "--output-directory", str(fq),
-           "--download-threads", str(min(a.download_threads, 16)), "-t", str(a.extraction_threads),
-           "--hide-download-progress"]
-    if not a.no_md5:
-        cmd.append("--check-md5sums")
-    if force:
-        cmd.append("--force")
-    if "ena-ascp" in a.methods and a.ascp_key and "--ascp-ssh-key" not in a.kingfisher_args:
-        cmd += ["--ascp-ssh-key", a.ascp_key]
-    return cmd + a.kingfisher_args.split()
+    return backends.kingfisher_cmd(kf, run, a, fq, force, a.backend_args_list)
 
 
 def gb(files):
@@ -168,7 +163,9 @@ def download_one(run, a, kf, env, fq, history):
         with open(log, "a", encoding="utf-8") as fh:
             fh.write(f"\n# {datetime.datetime.now():%F %T} attempt {attempt}: {' '.join(cmd)}\n")
             fh.flush()
-            rc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env).returncode
+            with backends.run_tmp(fq, run) as tmp:         # 每个 run 独占 TMPDIR, 并发互不踩
+                rc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env={**(env or os.environ), "TMPDIR": str(tmp)}
+                                    ).returncode
         sec = round(time.time() - t0)
         text = log.read_bytes()[start:].decode("utf-8", errors="replace")   # 只看本次尝试写入的部分
         used = re.findall(r"Method (\S+) worked", text)
@@ -217,18 +214,20 @@ def download_backend(run, a, fq, history, row, files, done):
         return row
     log = fq / "logs" / f"{run}.log"
     name, out, sec, fell = a.backend_name, None, 0, False
+    extra = a.backend_args_list
     for attempt in range(1, a.retries + 2):
         t0 = time.time()
         with open(log, "a", encoding="utf-8") as fh:
             fh.write(f"\n# {datetime.datetime.now():%F %T} attempt {attempt}: backend {name}\n")
             fh.flush()
             if name == "sra-tools":
-                out = backends.run_sratools(run, a, tools, fq, fh, dry=a.dry_run)
+                out = backends.run_sratools(run, a, tools, fq, fh, dry=a.dry_run, extra=extra)
             else:
-                out = backends.run_ena(name, run, a, tools, fq, fh, gz_ok, dry=a.dry_run)
+                out = backends.run_ena(name, run, a, tools, fq, fh, gz_ok, dry=a.dry_run, extra=extra)
                 if out.missing and a.backend == "auto" and backends.available("sra-tools", tools, None):
                     history(run, "fallback", name, 0, out.why + "; 改用 sra-tools")
-                    print(f"[06_download] {run}: {out.why}; 回退 sra-tools")
+                    with LOCK:
+                        print(f"[06_download] {run}: {out.why}; 回退 sra-tools (--backend-args 是给 {a.backend_name} 的, 不传给 prefetch)")
                     name, fell = "sra-tools", True
                     out = backends.run_sratools(run, a, tools, fq, fh, dry=a.dry_run)
         sec = round(time.time() - t0)
@@ -258,8 +257,11 @@ def download_backend(run, a, fq, history, row, files, done):
 
 
 def write_done(path, run, method, files, sec):
-    path.write_text(json.dumps({"run": run, "method": method, "seconds": sec, "date": datetime.date.today().isoformat(),
-                                "files": {p.name: p.stat().st_size for p in files}}, ensure_ascii=False))
+    """先写同目录临时文件再 os.replace: 中途被杀或并发读不会看到半截 JSON."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps({"run": run, "method": method, "seconds": sec, "date": datetime.date.today().isoformat(),
+                               "files": {p.name: p.stat().st_size for p in files}}, ensure_ascii=False))
+    os.replace(tmp, path)
 
 
 def add_arguments(p):
@@ -307,18 +309,26 @@ def add_arguments(p):
                           f"旧脚本默认: {' '.join(OLD_METHODS)}")
     kfo.add_argument("-f", "--formats", nargs="+", default=["fastq.gz"], choices=FORMATS,
                      help="可接受的输出格式, 给多个时尽量少转换 [fastq.gz]")
-    kfo.add_argument("-j", "--jobs", type=int, default=4, help="同时下载的 run 数 [4]")
-    kfo.add_argument("--download-threads", type=int, default=8, help="每个 run 的下载连接数, 上限 16 [8]")
-    kfo.add_argument("-t", "--extraction-threads", type=int, default=8, help="fasterq-dump/pigz 线程 [8]")
+    dft = backends.DEFAULTS
+    kfo.add_argument("-j", "--jobs", type=int, default=dft["jobs"], help=f"同时下载的 run 数 [{dft['jobs']}]")
+    kfo.add_argument("-t", "--threads", type=int, default=dft["threads"],
+                     help="每个 run 的 CPU 线程: fasterq-dump -e、pigz -p、kingfisher -t 与 --download-threads (上限 16) "
+                          f"[{dft['threads']}]")
+    kfo.add_argument("--connections", type=int, default=dft["connections"],
+                     help=f"aria2c 单文件连接数 (-x 与 -s, 上限 16); 总连接数约 -j x 本值 [{dft['connections']}]")
+    kfo.add_argument("--backend-args", action="append", default=[], metavar="ARGS",
+                     help="原样追加给当前后端 (aria2c / wget / kingfisher get / prefetch) 的参数, 按 shell 引号规则拆分, "
+                          "可多次给; 值以 - 开头时须写成 --backend-args='--max-overall-download-limit=50M'. 后端自动回退到 sra-tools 时不传")
     kfo.add_argument("--no-md5", action="store_true", help="不校验 md5 (默认校验; 同旧脚本 --disable-md5)")
     kfo.add_argument("--conda-env", "--conda_env", help="kingfisher 所在 conda 环境名或目录 (自动激活) [自动找 kingfisher]")
     kfo.add_argument("--kingfisher-bin", help="kingfisher 可执行文件或其环境目录 [自动: $KINGFISHER, PATH, <conda>/envs/kingfisher]")
     kfo.add_argument("--ascp-key", help="ascp 私钥 [自动: ~/.aspera/sdk/aspera_bypass_rsa.pem]")
     kfo.add_argument("--no-check", action="store_true", help="不检查软件/网络, 直接用 -m 或默认方法")
-    kfo.add_argument("--kingfisher-args", default="", help="原样追加给 kingfisher get 的参数, 如 '--allow-paid'")
+    kfo.add_argument("--fasterq-args", action="append", default=[], metavar="ARGS",
+                     help="原样追加给 fasterq-dump 的参数 (仅 sra-tools 后端), 可多次给, 写成 --fasterq-args='--mem 4G'")
     run = p.add_argument_group("运行")
     run.add_argument("--fastq-dir", help="下载目录 [<outdir>/fastq]")
-    run.add_argument("--retries", type=int, default=1, help="失败后重试次数 [1]")
+    run.add_argument("--retries", type=int, default=dft["retries"], help=f"失败后重试次数 [{dft['retries']}]")
     run.add_argument("--min-free-gb", type=float, default=50, help="磁盘剩余低于此值不再开始新下载 [50]")
     run.add_argument("--force", action="store_true", help="忽略完成标记与已有文件, 全部重下")
     run.add_argument("--no-verify", action="store_true", help="已有文件不做 gzip 完整性检查, 直接视为完成 (旧脚本行为)")
@@ -471,6 +481,37 @@ def run_long_read(a, eutils):
     return sel, d, src
 
 
+def run_pool(todo, work, jobs):
+    """ThreadPoolExecutor 并发跑 work(run) -> (按 todo 顺序的 rows, 是否被中断).
+    单条抛异常只记为 failed, 不影响其余; KeyboardInterrupt 时取消尚未开始的任务, 不等运行中的 (终端 Ctrl-C 同时
+    杀掉子进程, 残留文件保留供续传)."""
+    def safe(r):
+        try:
+            return work(r)
+        except Exception as e:        # noqa: BLE001  某个 run 的意外错误不拖垮整批
+            return {"Run": r, "status": "failed", "method": "", "seconds": "", "size_Gb": "", "files": "",
+                    "note": f"异常 {type(e).__name__}: {e}"[:300]}
+    got = {}
+    ex = ThreadPoolExecutor(max_workers=max(1, jobs))
+    futs = {ex.submit(safe, r): r for r in todo}
+    try:
+        for f in as_completed(futs):
+            row = f.result()
+            got[futs[f]] = row
+            with LOCK:
+                print(f"[06_download] [{len(got)}/{len(todo)}] {row['Run']} {row['status']}")
+        ex.shutdown()
+        interrupted = False
+    except KeyboardInterrupt:
+        for f in futs:
+            f.cancel()
+        ex.shutdown(wait=False)
+        interrupted = True
+    rows = [got.get(r) or {"Run": r, "status": "interrupted", "method": "", "seconds": "", "size_Gb": "", "files": "",
+                           "note": "被 Ctrl-C 中断, 重跑续传"} for r in todo]
+    return rows, interrupted
+
+
 def run(a, eutils=None):
     if a.list_types:
         rows = typedict.list_types(typedict.load(a.type_dict))
@@ -479,6 +520,9 @@ def run(a, eutils=None):
             print(f"{n:<{w}}  {desc}\n{'':<{w}}    {cond}")
         return 0
     check_long_read(a)
+    a.backend_args_list = backends.split_args(a.backend_args)       # 引号不匹配在这里就报 UsageError (退出码 2)
+    a.fasterq_args_list = backends.split_args(a.fasterq_args)
+    a.ena_cache = {}
     # 输入先解析: 非法条目 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
     ids = None
     if planned(a):
@@ -580,18 +624,24 @@ def run(a, eutils=None):
         hist.write_text("time\tRun\tevent\tmethod\tseconds\tnote\n")
 
     def history(run, event, method, sec, note):
-        with open(hist, "a", encoding="utf-8") as fh:
+        with LOCK, open(hist, "a", encoding="utf-8") as fh:
             fh.write(f"{datetime.datetime.now():%F %T}\t{run}\t{event}\t{method}\t{sec}\t{note}\n")
 
-    with ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
-        rows = list(ex.map(lambda r: download_one(r, a, kf, env, fq, history), todo))
+    if a.backend_name in ("aria2", "wget") and not a.check_only:     # ENA 文件信息在并发池之前批量查好
+        need = [r for r in todo if a.force or not (fq / ".done" / f"{r}.json").exists()]
+        try:
+            a.ena_cache = backends.ena_batch(need) if need else {}
+            print(f"[06_download] ENA 批量查询 {len(need)} 个 run (每批 {backends.ENA_CHUNK})")
+        except OSError as e:
+            print(f"[06_download] ENA 批量查询失败 ({e}); 改为每个 run 单独查询", file=sys.stderr)
+    rows, interrupted = run_pool(todo, lambda r: download_one(r, a, kf, env, fq, history), a.jobs)
     rows += [{"Run": r, "status": "excluded", "note": f"在 {a.exclude} 中"} for r in runs if r in excl]
 
     write_tsv(d / "download_status.tsv", STATUS_COLS, rows)
-    bad_runs = [r["Run"] for r in rows if r["status"] in ("failed", "missing", "incomplete", "skipped")]
+    bad_runs = [r["Run"] for r in rows if r["status"] in BAD_STATUS]
     write_list(d / "runs_failed.txt", bad_runs)
     n = {s: sum(r["status"] == s for r in rows) for s in ("done", "failed", "missing", "incomplete", "skipped",
-                                                          "dry_run", "excluded")}
+                                                          "dry_run", "excluded", "interrupted")}
     lines = [f"{src_desc}: {len(runs)} run -> {fq}",
              ", ".join(f"{k} {v}" for k, v in n.items() if v),
              f"状态 -> {d / 'download_status.tsv'}"]
@@ -600,4 +650,7 @@ def run(a, eutils=None):
     if bad_runs:
         lines.append(f"未完成 {len(bad_runs)} 个 -> {d / 'runs_failed.txt'}; 重跑同一命令即可续传")
     summary("06_download", lines)
+    if interrupted:
+        print("[06_download] 被中断: 已停止派发新任务, .aria2 / .sra 残留保留; 重跑同一命令即可续传")
+        return 130
     return 1 if n["failed"] or n["skipped"] else 0

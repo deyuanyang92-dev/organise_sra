@@ -37,7 +37,7 @@ organise-sra download --runs list.txt --conda-env kingfisher
 - `annotate` 对 CRR 号自动查 NGDC
 - 错误信息不再打印 Python 堆栈（`--debug` 才显示）
 - ascp 自动在 `~/.aspera` 下找（`ascli config ascp install` 装到 `~/.aspera/sdk/ascp`）
-- `--download-threads` 对 aria2c 上限 16
+- kingfisher 自身的 `--download-threads` 对 aria2c 上限 16（organise-sra 中对应的是 `--connections`，见 §3）
 - 0.4.0 起有 `--output-directory`（再早的版本没有，旧脚本 V2 因此用 `cwd=` 切目录）
 
 ## 2. 下载方法（`-m`，按顺序尝试，前一个失败才用下一个）
@@ -80,8 +80,9 @@ organise-sra download -p PRJNA621514 SRP260223                   # 先经 NCBI �
 
 # C. 常用选项
   -j 4                    同时下载 4 个 run (默认 4)
-  --download-threads 8    每个 run 的连接数 (≤16)
-  -t 8                    fasterq-dump / pigz 线程
+  --connections 4         aria2c 单文件连接数 -x 与 -s (默认 4, 上限 16); 总连接数约 -j × --connections
+  -t 8                    单 run CPU 线程 (默认 8): fasterq-dump -e、pigz -p、kingfisher -t 与 --download-threads (上限 16)
+  --backend {auto,aria2,wget,sra-tools,kingfisher}  下载后端 (默认 auto)
   -m aws-http ena-ftp     下载方法顺序
   -f fastq.gz             输出格式
   --fastq-dir DIR         下载目录 (默认 <outdir>/fastq)
@@ -94,10 +95,16 @@ organise-sra download -p PRJNA621514 SRP260223                   # 先经 NCBI �
   --conda-env kingfisher  kingfisher 所在 conda 环境 (自动激活)
   --kingfisher-bin PATH   kingfisher 可执行文件或环境目录 (0.6 的 --kingfisher 已改名)
   --no-check              不检查软件, 直接用 -m 或默认方法
-  --kingfisher-args '--allow-paid'   其余参数原样传给 kingfisher get
+  --backend-args ARGS     原样追加给当前后端 (aria2c / wget / kingfisher get / prefetch), shlex 拆分, 可多次给; 值以 - 开头须写 --backend-args='--max-overall-download-limit=50M'; 自动回退到 sra-tools 时不传
+  --fasterq-args ARGS     追加给 fasterq-dump (仅 sra-tools 后端), 写成 --fasterq-args='--mem 4G'
 ```
 
 **断点续跑**：中断后重跑同一条命令即可。
+
+- 每个 run 的临时目录互相独立：kingfisher 用 `fastq/.tmp/<run>`（TMPDIR），sra-tools 用 `fastq/.sra/<run>/`（含 fasterq-dump -t）。
+- 完成标记 `.done/<run>.json` 用临时文件 + `os.replace` 原子写入，不会留下半截 JSON。
+- Ctrl-C：停止派发新任务，保留 `.aria2` / `.sra` 残留，退出码 130，重跑即续传。
+- 每次执行的完整命令行写入 `fastq/logs/<run>.log` 首行（以 `# ` 开头）。
 
 - 每个 run 成功后写 `fastq/.done/<run>.json`（方法、用时、文件名与字节数），有标记即跳过。
 - 已有文件但无标记（旧脚本下载的、被 Ctrl-C/断电中断的）：检查 gzip 完整性、`_1`/`_2` 是否成对、是否为空。通过 → 补标记跳过；不通过 → `kingfisher --force` 删除后重下，删除的文件名记入 `state/download_history.tsv`。`--no-verify` 恢复旧脚本「有文件就算下完」的行为。
@@ -191,6 +198,6 @@ rule kingfisher:
 | `~/mybiosofts/Kingfisher/kingfisher_batchv1.py`（= `~/temple_scripts/kingfisher_batchv1.py`；`~/mybiosofts/kingfisher_batch.py` 为 2025-02 前一版） | 2025-03-15 | `-p` BioProject；`--SRA_lists` 线程池并行；`--run-identifiers-list`；`--compared-files` 跳过已下载并写 `undownload_sra.txt`；md5 默认开、`--disable-md5`；`-f` 默认 fastq.gz；`--output-directory` | `-p`；`--runs` + `-j`；`--exclude`（未完成写 `runs_failed.txt`）；`--no-md5`；`-f`；`-o/--fastq-dir` |
 | `~/mybiosofts/Kingfisher/batch_download_using_kingfisherV2.py` | 2024-02-18 | 只下缺失的；`--only-check`；`--only-annotate`（`kingfisher annotate --all-columns`）；日志 `Kingfisher.log.txt` | 完成标记 + 完整性检查；`--check-only`；annotate 由 `organise-sra annotate` 负责；`logs/` + `state/download_history.tsv` |
 | `~/temple_scripts/batch_download_using_kingfisherV1.py` | 2024-02-18 | 检查结果写 `kingfisher.check.txt` | `download_status.tsv` / `runs_failed.txt` |
-| `~/mybiosofts/scripts/batch_download_using_kingfisher.py` 等 | 2023-10 | `Pool(16)` × `--download-threads 40` 并行；`-p` 单项目 | `-j`、`--download-threads`（40 超过 aria2c 上限，现截到 16） |
+| `~/mybiosofts/scripts/batch_download_using_kingfisher.py` 等 | 2023-10 | `Pool(16)` × `--download-threads 40` 并行；`-p` 单项目 | `-j`；连接数见 `--connections`（旧脚本的 `--download-threads 40` 超过 aria2c 上限，现截到 16） |
 
 共同默认：`-m aws-http aws-cp gcp-cp ena-ascp ena-ftp prefetch`（见 §2，现改为实测可用的三种）。原脚本未改动。

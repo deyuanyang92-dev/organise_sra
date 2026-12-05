@@ -118,6 +118,9 @@ organise-sra download --runs sra_list.txt --check-only       # 只检查哪些�
 organise-sra download --runs list.txt --dry-run              # 只打印 kingfisher 命令
 organise-sra download --runs list.txt --conda-env kingfisher       # 指定 kingfisher 所在 conda 环境 (自动激活)
 organise-sra download --runs list.txt --kingfisher-bin /path/to/env  # 或给环境目录 / 可执行文件
+organise-sra download --runs list.txt -j 4 -t 8 --connections 4   # 4 个 run 并行; 每 run 8 线程; aria2 每文件 4 连接 (总约 16)
+organise-sra download --runs list.txt --backend-args='--max-overall-download-limit=50M'   # 限速, 原样传给当前后端
+organise-sra download -p PRJEB64071 --fasterq-args='--mem 4G'   # 仅 sra-tools 后端: 追加给 fasterq-dump
 organise-sra tools                                           # 检查 kingfisher 与 fasterq-dump/aria2c/ascp 等, 列出可用方法
 ```
 
