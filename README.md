@@ -79,7 +79,8 @@ organise-sra inventory --name 我的项目 --runinfo-file SraRunInfo.csv      # 
 organise-sra inventory --name 我的项目 -p PRJNA621514         # 项目号展开成全部 run
 
 # 单独步骤 / 换条件重新筛选 (不必重跑前几步); --name 或 -o 指定项目, 都不给时自动识别 (见下)
-organise-sra select --name Polynoidae --type RNA-Seq --top 1 --tag rna
+organise-sra select --name Polynoidae --type RNA --top 1 --tag rna                       # RNA = bulk_RNA,scRNA,spatial_RNA,long_RNA
+organise-sra select --name Polynoidae --type bulk_RNA --min-gb 1 --max-gb 10 --order newest --group-by species --max-per-project 2 --tag rna2
 organise-sra annotate --name Polynoidae --annotations kf.tsv   # 元数据改用已有的 kingfisher annotate -a 结果 (自动修复其乱码)
 
 # fetch: 只取 RunInfo, 不建项目目录
@@ -228,7 +229,7 @@ Polynoidae_sra/
 | `annotate` | → `annotate.tsv` | efetch db=sra 完整 XML（含 `bioproject`、`sample_description`、`original_files`、`library_protocol`）；样本属性列名 = XML 原 TAG；不取联系人姓名/邮箱；`--annotations` 改读 kingfisher 结果 |
 | `taxonomy` | → `taxonomy.tsv` | phylum/class/order/family/genus/species，含已合并的旧 TaxID |
 | `table` | → `table.tsv`、`samples.tsv`、`species_summary.tsv`、`reports/<Taxon>_SRA_<date>.xlsx` | 按 Run/TaxID 合并（行数不变）；派生数据类型与 `BioProject_derived`；Excel：Summary / Samples / 各类型 / Runs / QC / Query |
-| `select` | → `lists/selected_<tag>.tsv`、`lists/run_list_<tag>.txt` | 每 TaxID×BioProject×类型取数据量最大的 `--top` 个样本；`--type`、`--platform`、`--layout PAIRED|SINGLE|ALL`、`--per sample|run` |
+| `select` | → `lists/selected_<tag>.tsv`、`lists/run_list_<tag>.txt` | 读 `table.tsv`（不再读 samples.tsv）。`--type` 用 dist 细分类：`bulk_RNA` `scRNA` `spatial_RNA` `long_RNA` `HiFi` `CLR` `ONT` `PacBio_unknown` `RAD-seq` `methylation` `shallow_WGS` `deep_WGS` `Hi-C` 等；别名 `RNA`=bulk_RNA,scRNA,spatial_RNA,long_RNA，`WGS`=shallow_WGS,deep_WGS；默认 `shallow_WGS,deep_WGS,bulk_RNA`；旧值 `RNA-Seq` 已删，未知类型退出并列出可用类型。`--min-gb/--max-gb` 闭区间，先过滤再分组（`--per sample` 看样本 total_Gb，`--per run` 看 bases/1e9）。`--group-by {species-project,species,project}` 默认 `species-project`（TaxID×BioProject×类型；`species`=TaxID×类型；`project`=BioProject×类型）。`--max-per-project N` 仅配 `--group-by species`，否则退出码 2。`--order {largest,smallest,random,newest,first}` 默认 `largest`（`newest` 按 ReleaseDate 新到旧）；`--seed` 配 `random`，不给则自动生成，并在 summary 和 run.log 打印。`--platform`、`--layout PAIRED|SINGLE|ALL`、`--per sample|run`。summary 打印全部生效条件 |
 | `lineage` | SRR 清单或 TSV/CSV/xlsx 的一列 → `<文件名>_lineage.tsv/.xlsx` | = runinfo + taxonomy 两步，结果按行写回原表；`--column`、`--sheet`、`--with-metadata` |
 | `genome` | 输入源 → `genome/` | 复用已有 `table.tsv`（没有则先跑 runinfo / annotate / taxonomy / table，`--refresh` 强制重跑）；角色判定与评级规则见 `organise-sra genome -h` |
 | `tools` | — | 检查 kingfisher 环境与各下载方法所需程序，ascp 真实试下载 |

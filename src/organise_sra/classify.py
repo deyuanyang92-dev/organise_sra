@@ -1,11 +1,13 @@
 """数据类型派生 (NCBI 无"浅层"字段, 按样本数据量推断) + 样本/物种汇总 + 下载清单筛选. 纯函数, 无网络."""
 import json
 import math
+import random
 import re
 from pathlib import Path
 
 from . import typedict
 from .io.tsv import num
+from .ncbi.parse import norm_taxid
 
 HERE = Path(__file__).resolve().parent
 CATEGORY_ORDER = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "long_read_RNA", "Hi-C",
@@ -410,20 +412,100 @@ def _keep(rows, types, platforms, layout):
     return out
 
 
-def _top(rows, gb, top):
-    n, out = {}, []
-    for r in sorted(rows, key=lambda r: -gb(r)):          # sorted 稳定: 同量保持原顺序
-        k = (r.get("TaxID"), r.get("BioProject_derived") or r.get("BioProject"), r.get("category_derived"))
-        if n.get(k, 0) < top:
-            n[k] = n.get(k, 0) + 1
-            out.append(r)
+LONG_GENOMIC = ("HiFi", "CLR", "ONT", "PacBio_unknown")
+DIST_ORDER = ["shallow_WGS", "deep_WGS", "HiFi", "CLR", "PacBio_unknown", "ONT", "bulk_RNA", "scRNA", "spatial_RNA", "long_RNA", "Hi-C",
+              "methylation", "RAD-seq", "RAD-Seq", "AMPLICON", "WGS_metagenomic"]
+
+
+def dist_type(r):
+    """一行 run 的分布数据类型: 长读长基因组 -> long_type_derived (HiFi/CLR/ONT/PacBio_unknown), 长读长转录组 -> long_RNA."""
+    at = r.get("assay_type_derived", "")
+    if at:       # methylation / RAD-seq (字典 methylation / rad_seq 判定) 优先于策略名
+        return at
+    lt = r.get("long_type_derived", "")
+    if lt in LONG_GENOMIC:
+        return lt
+    cat = r.get("category_derived", "")
+    if cat == "RNA-Seq":     # 短读长转录组按 rna_type_derived 拆 (字典 single_cell 判定)
+        rt = r.get("rna_type_derived")
+        return rt if rt in ("scRNA", "spatial_RNA") else "bulk_RNA"
+    return "long_RNA" if cat == "long_read_RNA" else cat
+
+
+
+TYPE_ALIASES = {"RNA": ["bulk_RNA", "scRNA", "spatial_RNA", "long_RNA"], "WGS": ["shallow_WGS", "deep_WGS"]}
+ORDERS = ("largest", "smallest", "random", "newest", "first")
+GROUP_BYS = ("species-project", "species", "project")
+
+
+def expand_types(spec):
+    """'RNA,deep_WGS' -> (['bulk_RNA','scRNA','spatial_RNA','long_RNA','deep_WGS']); 别名展开, 未知类型 (含旧 RNA-Seq) 抛 ValueError."""
+    known = [t for t in DIST_ORDER]
+    out = []
+    for t in (x.strip() for x in spec.split(",")):
+        if not t:
+            continue
+        if t in TYPE_ALIASES:
+            out += TYPE_ALIASES[t]
+        elif t in known:
+            out.append(t)
+        else:
+            al = "; ".join(f"{k}={','.join(v)}" for k, v in TYPE_ALIASES.items())
+            raise ValueError(f"未知数据类型 {t!r}. 可用类型: {', '.join(known)}. 别名: {al}")
+    return list(dict.fromkeys(out))
+
+
+def _unit_rows(runs, cols, per):
+    """run 表 -> 挑选单元: 类型改用 dist_type 细分类; per=sample 时按 样本 x 细类型 汇总 (列同 samples.tsv)."""
+    ok, _ = split_empty(runs)
+    rows = [dict(r, category_derived=dist_type(r)) for r in ok]
+    if per == "run":
+        return cols + [c for c in ("total_Gb", "runs") if c not in cols], \
+            [dict(x, total_Gb=round(num(x.get("bases")) / 1e9, 3), runs=x.get("Run", ""), _rel=x.get("ReleaseDate", ""))
+             for x in rows]
+    s_cols, out = summarize_samples(rows, cols)
+    rel = {}
+    for x in rows:
+        k = (x["sample_key_derived"], x["category_derived"])
+        rel[k] = max(rel.get(k, ""), x.get("ReleaseDate", "") or "")
+    for s in out:
+        s["_rel"] = rel[(s["sample_key_derived"], s["category_derived"])]
+    return s_cols, out
+
+
+def _unit_id(x):
+    return x.get("runs", "") if "sample_key_derived" not in x else x["sample_key_derived"] + "|" + x["category_derived"]
+
+
+def _pick(rows, order, seed, group_by, top, max_per_project):
+    rows = sorted(rows, key=_unit_id) if order != "first" else list(rows)   # 先按 id 定序: 同输入同结果
+    if order == "random":
+        random.Random(seed).shuffle(rows)
+    elif order in ("largest", "smallest"):
+        rows.sort(key=lambda r: num(r.get("total_Gb")), reverse=order == "largest")
+    elif order == "newest":
+        rows.sort(key=lambda r: r.get("_rel", ""), reverse=True)
+    n, nb, out = {}, {}, []
+    for r in rows:
+        bp = r.get("BioProject_derived") or r.get("BioProject")
+        tid, cat = norm_taxid(r.get("TaxID")), r.get("category_derived")
+        k = {"species-project": (tid, bp, cat), "species": (tid, cat), "project": (bp, cat)}[group_by]
+        if n.get(k, 0) >= top:
+            continue
+        if max_per_project and nb.get((k, bp), 0) >= max_per_project:
+            continue
+        n[k] = n.get(k, 0) + 1
+        nb[(k, bp)] = nb.get((k, bp), 0) + 1
+        out.append(r)
     return out
 
 
-def select_samples(samples, types, platforms, layout, top, per="sample", runs=None):
-    """每 TaxID×BioProject×类型 取数据量最大的 top 个样本 (per="run" 时按 run, 需传 runs 表 = 旧脚本行为)."""
-    if per == "run":
-        r = [dict(x, total_Gb=round(num(x.get("bases")) / 1e9, 3), runs=x.get("Run", ""))
-             for x in _keep(runs or [], types, platforms, layout)]
-        return _top(r, lambda x: x["total_Gb"], top)
-    return _top(_keep(samples, types, platforms, layout), lambda x: num(x.get("total_Gb")), top)
+def select_samples(runs, cols, types, platforms, layout, top, per="sample", order="largest", seed=None,
+                   group_by="species-project", max_per_project=None, min_gb=None, max_gb=None):
+    """从 table.tsv 的 run 行挑选. 先按细类型/平台/布局/Gb 区间过滤, 再按 group_by 分组, 组内按 order 取前 top 个.
+    per=sample: 单元 = 样本 x 细类型 (Gb = total_Gb); per=run: 单元 = run (Gb = bases/1e9). -> (cols, rows)"""
+    cols, units = _unit_rows(runs, cols, per)
+    units = _keep(units, types, platforms, layout)
+    units = [u for u in units if (min_gb is None or num(u.get("total_Gb")) >= min_gb)
+             and (max_gb is None or num(u.get("total_Gb")) <= max_gb)]
+    return cols, _pick(units, order, seed, group_by, top, max_per_project)

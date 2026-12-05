@@ -60,7 +60,7 @@
 | `table.tsv` | 一个 run | 以上合并 + 派生列（数据类型、样本总量 Gb 等），行数 = runinfo |
 | `samples.tsv` | 一个样本×数据类型 | 挑数据用的视图：总 Gb、run 数、run 列表、采集地、凭证号 |
 | `species_summary.tsv` | 一个 TaxID | 各数据类型的样本数与 Gb |
-| `lists/selected_<tag>.tsv` / `lists/run_list_<tag>.txt` | 一个样本 / 一个 run | 筛选结果；run 清单一行一个，直接给 `kingfisher get --run-identifiers-list` |
+| `lists/selected_<tag>.tsv` / `lists/run_list_<tag>.txt` | 一个样本 / 一个 run | 筛选结果（select 读 `table.tsv`；`category_derived` 为 dist 细分类，如 bulk_RNA、HiFi）；run 清单一行一个，直接给 `kingfisher get --run-identifiers-list` |
 | `reports/*.xlsx` | — | Summary / Samples / shallow_WGS / deep_WGS / long_read_WGS / RNA-Seq / Hi-C / Other / Runs / QC / Query |
 
 ### 3.1 分类阶元解析（`taxa/`）

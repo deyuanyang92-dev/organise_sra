@@ -9,7 +9,7 @@
   organise-sra result --name Nereididae -o temp/Nereididae --report-dir result --worms   # one deliverable table
   organise-sra clean --name Polynoidae                      # 删可再生的中间文件 (inventory --clean 跑完自动清)
   organise-sra worms --name Polynoidae                      # 按学名核对 WoRMS 科/属/种, 标出与 NCBI 不一致
-  organise-sra select --name Polynoidae --type RNA-Seq --top 1 --tag rna   # 只换筛选条件
+  organise-sra select --name Polynoidae --type RNA --top 1 --tag rna   # 只换筛选条件
   organise-sra download --name Polynoidae                   # 用 kingfisher 下载 run_list_default.txt, 可断点续跑
   organise-sra download --runs list.txt      # 任意 run 列表 (也可 -r SRR.. / -p PRJNA..)
   organise-sra lineage samples.xlsx --column Run     # 给表/清单补物种名与门–种阶元
