@@ -117,8 +117,22 @@ class Reporter:
         short = progress.clean_line(why, 80)
         self.line(f"{self._tag(run)} | {src} 无资源 -> 回退 {nxt} ({short})")
         with self.lock:
-            if run in self.active:
-                self.active[run]["source"] = nxt
+            st = self.active.get(run)
+            if st:
+                st["source"] = nxt
+                self._reset_rate(run, st)
+
+    def _reset_rate(self, run, st):
+        """换源 / 换后端: 旧速率与窗口作废, 日志读取位置跳到当前末尾 (新后端的进度行才算数)."""
+        log = self.fq / "logs" / f"{run}.log"
+        try:
+            st["pos"] = log.stat().st_size
+        except OSError:
+            st["pos"] = 0
+        st["speed"] = None
+        st["pct"] = None
+        st["lsz"] = None
+        st["hist"] = deque([(self.now(), self._run_bytes(run))])
 
     def finish(self, run, row):
         st = row.get("status", "")
@@ -183,6 +197,12 @@ class Reporter:
             pass
         return n
 
+    def _log_size(self, run):
+        try:
+            return (self.fq / "logs" / f"{run}.log").stat().st_size
+        except OSError:
+            return None
+
     def _log_tail(self, run, pos):
         p = self.fq / "logs" / f"{run}.log"
         try:
@@ -199,7 +219,10 @@ class Reporter:
         """刷新各活动 run 的 已下字节 / 速度."""
         t = self.now()
         for run, st in list(self.active.items()):
-            prog = progress.parse_progress(self._log_tail(run, st["pos"]))
+            lsz = self._log_size(run)
+            fresh = lsz != st.get("lsz")            # 日志没长 -> 其中的旧进度行 / 速度作废
+            st["lsz"] = lsz
+            prog = progress.parse_progress(self._log_tail(run, st["pos"])) if fresh else None
             cur = self._run_bytes(run)
             if prog:
                 if prog["done"]:
@@ -212,8 +235,8 @@ class Reporter:
             t0, b0 = hist[0]
             if prog and prog["speed"] is not None:
                 st["speed"] = prog["speed"]
-            elif t > t0 and cur >= b0:
-                st["speed"] = (cur - b0) / (t - t0)
+            elif t > t0:
+                st["speed"] = (cur - b0) / (t - t0) if cur >= b0 else 0.0
             st["bytes"] = cur
 
     # ---------- 文本

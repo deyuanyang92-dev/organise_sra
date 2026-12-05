@@ -279,6 +279,36 @@ def test_eta_is_dashes_when_size_or_speed_unknown(tmp_path):
     assert "ETA --" in r.live_text().splitlines()[2]
 
 
+def test_fallback_and_stalled_log_do_not_keep_stale_speed(tmp_path):
+    clock = [1000.0]
+    (tmp_path / "logs").mkdir()
+    log = tmp_path / "logs" / "A1.log"
+    log.write_text("[#a1 1.0MiB/10MiB(10%) CN:1 DL:5.0MiB]\n")
+    r = Reporter(["A1"], 2, tmp_path, sizes={"A1": 10 * 1024 ** 2}, out=Out(False), tty=False, quiet=False,
+                 now=lambda: clock[0])
+    r.active["A1"] = {"t0": clock[0], "source": "ena", "dl": "aria2", "pos": 0, "speed": None, "bytes": 0,
+                      "pct": None, "total": None, "hist": __import__("collections").deque([(clock[0], 0)])}
+    r.sample()
+    assert r.active["A1"]["speed"] == 5 * 1024 ** 2
+    # 1) 日志不再增长且无字节增量: 旧的 DL:5MiB 不能留着
+    clock[0] += 10
+    r.sample()
+    assert r.active["A1"]["speed"] == 0
+    assert r.eta(5 * 1024 ** 2, r.active["A1"]["speed"]) == "--"
+    assert "合计 0" in r.status_text() or "0B/s" in r.status_text() or "0.0" in r.status_text()
+    assert r.overall_eta() == "--"
+    # 2) 回退到 kingfisher: 速率归零 (None), 旧日志里的速度不再被读到, ETA 为 --
+    r.active["A1"]["speed"] = 5 * 1024 ** 2
+    r.fallback("A1", "ena", "无资源", "kingfisher")
+    st = r.active["A1"]
+    assert st["speed"] is None and st["source"] == "kingfisher"
+    clock[0] += 1
+    r.sample()
+    assert not st["speed"]
+    assert r.eta(5 * 1024 ** 2, st["speed"]) == "--"
+    assert r.overall_eta() == "--"
+
+
 def test_rate_uses_sliding_window_when_log_has_no_speed(tmp_path):
     clock = [0.0]
     (tmp_path / "logs").mkdir()
