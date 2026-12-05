@@ -99,7 +99,9 @@ def run_tmp(fq, run):
 def find_tool(name, hint=None):
     """config.json 的 tools.<名> -> PATH -> hint 环境目录 (--conda-env / --kingfisher-bin) -> 名为 srabench / kingfisher / iseq
     的 conda 环境 -> 其余环境."""
-    p = config.tool_path(name) or shutil.which(name)
+    p = (os.environ.get("KINGFISHER") if name == "kingfisher" else None) or config.tool_path(name) or shutil.which(name)
+    if p and not (Path(p).is_file() and os.access(p, os.X_OK)):
+        p = None
     if p:
         return p
     dirs = []

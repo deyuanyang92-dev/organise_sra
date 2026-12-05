@@ -11,12 +11,11 @@ import os
 import shutil
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 from ..cli.parser import parse_strict
 from ..exceptions import UsageError
-from . import config
+from . import config, envprobe
 
 CONDA_BASES = ("~/miniforge3", "~/mambaforge", "~/miniconda3", "~/anaconda3", "/opt/conda")
 ASCP_HOST = ("fasp.sra.ebi.ac.uk", 33001)          # ENA 官方 Aspera 端点
@@ -73,12 +72,9 @@ def find_kingfisher(path=None, conda_env=None):
         if c.is_file() and os.access(c, os.X_OK):
             return str(c.absolute())
         raise UsageError(f"{c} 不存在或不可执行")
-    cands += [os.environ.get("KINGFISHER"), config.tool_path("kingfisher"), shutil.which("kingfisher")]
-    cands += [b / "envs" / "kingfisher" / "bin" / "kingfisher" for b in conda_bases()]
-    for c in cands:
-        if c and Path(c).is_file() and os.access(c, os.X_OK):
-            return str(Path(c).absolute())
-    return None
+    from .backends import find_tool  # 延迟导入 (backends 导入本模块); 与 doctor / envprobe 共用同一套查找顺序
+    p = find_tool("kingfisher")
+    return str(Path(p).absolute()) if p else None
 
 
 def child_env(kf):
@@ -111,23 +107,15 @@ PROBE_FILE = ("/vol1/fastq/SRR121/066/SRR12118866/SRR12118866_1.fastq.gz", 41174
 PROBE_HOURS = 6
 
 
-def _probe_cache():
-    return Path(os.environ.get("ORGANISE_SRA_CACHE") or Path.home() / ".cache" / "organise_sra") / "ascp_probe.json"
-
-
 def probe_ascp(ascp, key, tries=2, timeout=90, refresh=False):
     """真实下载一个 4 MB 文件, tries 次都成功才算可用; 结果缓存 PROBE_HOURS 小时.
     为什么不只测端口: 2026-10-28 本机 TCP 33001 每次都通、SSH 横幅也正常, 但 ascp 的 SSH 密钥交换
     约 3/4 次被中途丢包 (45 s 后 'Unable to connect via SSH'); 经代理时 SSH 稳定, 但 EBI 把 UDP 数据发往
     代理出口 IP 而失败. 只有直连稳定 (或代理软件开 TUN 模式) 时 ascp 才值得用, 否则每个 run 白等 ~50 s."""
-    cache = _probe_cache()
-    if not refresh and cache.exists():
-        try:
-            c = json.loads(cache.read_text())
-            if time.time() - c["time"] < PROBE_HOURS * 3600 and c.get("key") == key:
-                return c["ok"]
-        except (ValueError, KeyError):
-            pass
+    if not refresh:
+        cached = envprobe.read_ascp_probe(key, PROBE_HOURS)
+        if cached is not None:
+            return cached
     ok = True
     for _ in range(tries):
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,11 +129,7 @@ def probe_ascp(ascp, key, tries=2, timeout=90, refresh=False):
             if not (f.exists() and f.stat().st_size == PROBE_FILE[1]):
                 ok = False
                 break
-    try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"time": time.time(), "ok": ok, "key": key}))
-    except OSError:
-        pass
+    envprobe.write_ascp_probe(ok, key)
     return ok
 
 

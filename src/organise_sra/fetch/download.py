@@ -40,7 +40,8 @@ from .. import layout, progress, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
-from ..fetch import backends, config, downloaders, longread, merge, partial
+from ..fetch import backends, config, doctor, downloaders, longread, merge, partial
+from ..fetch import summary as summary_mod
 from ..fetch.kingfisher import auto_methods, check, child_env, report
 from ..fetch.reporter import Reporter
 from ..io.intable import classify, split_cell
@@ -480,6 +481,7 @@ def add_arguments(p):
     run.add_argument("--force", action="store_true", help="忽略完成标记与已有文件, 全部重下")
     run.add_argument("--no-verify", action="store_true", help="已有文件不做 gzip 完整性检查, 直接视为完成 (旧脚本行为)")
     run.add_argument("--check-only", action="store_true", help="只检查已下载情况, 不下载 (同旧脚本 --only-check)")
+    run.add_argument("--check-env", action="store_true", help="只做环境体检 (等同 organise-sra doctor) 后退出")
     run.add_argument("--dry-run", action="store_true", help="只打印将执行的下载命令")
     p.set_defaults(**{k: v for k, v in config.load_download().items() if k not in config.LIST_KEYS})
 
@@ -770,6 +772,9 @@ def run(a, eutils=None):
         rows = typedict.list_types(typedict.load(a.type_dict))
         print_types(rows, bool(getattr(a, "verbose", False)))
         return 0
+    if a.check_env:
+        print("\n".join(doctor.report(a.conda_env or a.kingfisher_bin)))
+        return 0
     apply_target(a)
     if a.methods and "auto" in a.methods:                            # -m auto = 内置回退链 (不指定 kingfisher 方法)
         if len(a.methods) > 1:
@@ -856,6 +861,9 @@ def run(a, eutils=None):
             if mib / 1024 > a.confirm_gb:
                 confirm_long_read(a, mib)
 
+    fq = Path(a.fastq_dir) if a.fastq_dir else d / "fastq"
+    if not a.check_only:
+        summary_mod.preflight(a, runs, todo, len(runs) - len(todo), fq)
     merge_key = merge_meta = None
     if a.merge != "none":      # 缺 BioSample / BioProject 时在下载前就报错
         merge_key, merge_meta = merge.collect_meta(
@@ -896,7 +904,6 @@ def run(a, eutils=None):
         if not info["methods_ok"]:
             print("[06_download] 警告: 没有检查到可用下载方法所需的程序 (fasterq-dump/curl/aria2c)")
     a.methods = a.methods or DEFAULT_METHODS
-    fq = Path(a.fastq_dir) if a.fastq_dir else d / "fastq"
     for sub in ("", ".done", "logs"):
         (fq / sub).mkdir(parents=True, exist_ok=True)
     hist = layout.out(d, "download_history.tsv")
