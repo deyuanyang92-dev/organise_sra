@@ -47,6 +47,9 @@ def fake_eutils(rules):
 import organise_sra.fetch.kingfisher as _tools  # noqa: E402
 
 REAL_PROBE_ASCP = _tools.probe_ascp
+import organise_sra.fetch.summary as _summary  # noqa: E402
+
+REAL_PREFLIGHT = _summary.preflight
 
 
 @pytest.fixture(autouse=True)
@@ -57,6 +60,7 @@ def _isolated_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("ORGANISE_SRA_CONFIG", str(tmp_path / "_no_config.json"))   # 测试不读用户的 ~/.config/organise_sra
     monkeypatch.delenv("TAXONKIT_DB", raising=False)
     monkeypatch.setattr(_tools, "probe_ascp", lambda *a, **k: False)
+    monkeypatch.setattr(_summary, "preflight", lambda *a, **k: None)     # 体检 / 配置摘要有专门测试 (test_envprobe.py), 其余测试不跑
     import organise_sra.fetch.backends as _bk
     monkeypatch.setattr(_bk, "conda_bases", lambda: [])        # 不去用户真实 conda 环境里找 aria2c / prefetch
 

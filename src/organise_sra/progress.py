@@ -1,12 +1,13 @@
 """终端进度与报错摘要的公共件 (零依赖, 不碰 download_status.tsv / run.log / .done 的格式).
 
-- StepProgress: 元数据查询阶段的 "[i/N] 查询 RunInfo: PRJ..." 进度 (TTY 原地刷新, 非 TTY 按步长换行)
+- StepProgress: 元数据查询阶段的 "[i/N] 查询 RunInfo: PRJ...  已用 mm:ss" 进度 (TTY 原地刷新, 非 TTY 按步长换行)
 - summarize_error: 从子进程日志尾部取最后一条有效报错行 (aria2 / curl / wget / kingfisher / Python 异常)
 - parse_progress: 从 aria2c / curl / wget / ascp 的进度行取 已下 / 总量 / 速度
 - fmt_size / fmt_speed / fmt_time: 统一的人类可读格式
 """
 import re
 import sys
+import time
 
 from . import paths
 
@@ -100,6 +101,28 @@ def summarize_error(text, width=120):
     return clean_line(rows[-1], width)
 
 
+_FAIL_KINDS = (
+    ("disk", re.compile(r"No space left|Disk quota|disk full|磁盘剩余|ENOSPC", re.I)),
+    ("checksum", re.compile(r"md5 不符|checksum|md5sum|gzip 校验|CRC|unexpected end of file|not in gzip", re.I)),
+    ("notfound", re.compile(r"\b404\b|Not Found|ENA 没有|not found|does not exist|无资源|cannot be found", re.I)),
+    ("network", re.compile(r"timed? ?out|Connection (?:refused|reset|closed)|Could not resolve|Name or service|"
+                           r"TLS|SSL|curl: \((?:6|7|18|28|35|52|56)\)|errorCode=(?:1|2|6|7|8|19|22)\b|"
+                           r"Network|unreachable|proxy|HTTP Error 5\d\d|\b50[0-4]\b", re.I)),
+)
+
+
+def classify_failure(returncode, text=""):
+    """失败 -> 类别: interrupted | disk | checksum | notfound | network | other.
+    returncode 为信号 (负数) 或 130/143 -> interrupted; 否则按日志文字匹配, 都不像 -> other."""
+    if returncode in (130, 143) or (isinstance(returncode, int) and returncode < 0):
+        return "interrupted"
+    t = text or ""
+    for kind, pat in _FAIL_KINDS:
+        if pat.search(t):
+            return kind
+    return "other"
+
+
 # ---------------------------------------------------------------- 进度解析
 
 _ARIA = re.compile(r"\[#\w+\s+" + _SZ + r"/" + _SZ + r"\((\d+)%\)(?:.*?DL:" + _SZ + r")?")
@@ -139,8 +162,9 @@ class StepProgress:
     """查询阶段的 "[i/N] 动作: 对象..." 进度. TTY 原地刷新 (\\r); 非 TTY 只在第 1 条、最后 1 条和每 stride 条换行打印.
     -q 时不输出. out / tty / quiet 可注入 (测试用)."""
 
-    def __init__(self, action, total, out=None, tty=None, quiet=None, stride=None):
+    def __init__(self, action, total, out=None, tty=None, quiet=None, stride=None, now=time.time):
         self.action, self.total = action, total
+        self.now, self.t0 = now, now()
         self.out = out or sys.stdout
         self.tty = bool(self.out.isatty()) if tty is None else tty
         self.quiet = paths._QUIET if quiet is None else quiet
@@ -151,6 +175,7 @@ class StepProgress:
         if self.quiet:
             return
         msg = f"[{i}/{self.total}] {self.action}: {item}..." if item else f"[{i}/{self.total}] {self.action}..."
+        msg += f"  已用 {fmt_time(self.now() - self.t0)}"
         if self.tty:
             self.out.write("\r\x1b[K" + msg)
             self._open = True

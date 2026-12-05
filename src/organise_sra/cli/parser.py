@@ -15,7 +15,7 @@ COMMANDS = [
     ("runinfo", "steps.runinfo"), ("annotate", "steps.annotate"), ("taxonomy", "steps.taxonomy"),
     ("table", "steps.table"), ("select", "steps.select"), ("brief", "reports.brief"), ("dist", "reports.dist"),
     ("result", "reports.result"), ("worms", "reports.worms"), ("download", "fetch.download"),
-    ("tools", "fetch.kingfisher"), ("config", "fetch.configcmd"), ("clean", "clean"), ("taxa", "taxa.command"),
+    ("tools", "fetch.kingfisher"), ("doctor", "fetch.doctor"), ("config", "fetch.configcmd"), ("clean", "clean"), ("taxa", "taxa.command"),
 ]
 INVENTORY_STEPS = ["runinfo", "annotate", "taxonomy", "table", "select", "brief", "dist"]
 HELPS = {
@@ -28,6 +28,7 @@ HELPS = {
     "brief": "精简表: 科 属 种 数据类型 登录号", "dist": "科×属×种×数据类型 分布",
     "result": "一张交付表: family genus species category_derived Run Gb", "worms": "按学名核对 WoRMS",
     "download": "下载 SRA 数据 (run / 项目 / 样本 / 清单), 零配置, 可断点续跑", "tools": "检查下载软件与可用方法",
+    "doctor": "环境体检: 下载用到的外部工具 (路径 / 版本 / 可用性) 与配置回显",
     "config": "查看 / 修改用户级配置 config.json (默认参数与外部工具路径): path show init set unset reset",
     "clean": "删可再生的中间文件",
     "taxa": "Run / BioProject / TaxID -> TaxID -> 完整分类阶元 (本地 taxdump -> 缓存 -> NCBI)",
