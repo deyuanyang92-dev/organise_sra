@@ -91,7 +91,7 @@
 - **iseq 后端 `--backend iseq`**：命令 `iseq -i <run> -o <fastq 目录> -t <线程> -g [--backend-args ...]`。`-g` 默认加上以输出 fastq.gz；`-f fastq`（只要未压缩 fastq）时不加；`-f sra` 不支持，返回「缺资源」。日志、gzip 校验、完成标记与其它后端共用。**注意：`-g` 与参数组装按 iseq 文档编写，只用假 iseq 脚本测试，未对照真实 iseq 验证。**
 - **auto 失败回退**：`--backend` / `--source` / `--downloader` 都未指定时，原生下载（一次 run 的全部 `--retries` 用尽）失败后，依次回退到已可用的 kingfisher、iseq、sra-tools（`backends.fallbacks`；`download.download_one` 对共享的参数对象做副本，线程安全）。回退写入 `download_history.tsv`（事件 `fallback_backend`）和状态表 note。`--dry-run` / `--check-only` / 部分下载不回退。
 
-**配置优先级**：命令行 > `~/.config/organise_sra/config.json` > 代码内置 `DEFAULTS`。环境变量 `ORGANISE_SRA_CONFIG` 可指定路径。格式 `{"download": {...}, "tools": {...}}`，两段都可省略。`download` 的键为 `source downloader backend conda_env kingfisher_bin methods jobs threads connections retries max_rate min_free_gb backend_args fasterq_args outdir formats`。`tools` 的键为 `kingfisher iseq aria2c prefetch fasterq_dump ascp ascp_key`：值为空或没写 = 运行时从 PATH / conda 环境自动找；写了路径则必须存在且可执行（`ascp_key` 是文件），否则退出码 2。找工具顺序：显式参数 > `$KINGFISHER`（仅 kingfisher）> config `tools` > PATH > conda 环境；已配置工具所在目录会前置到子进程 PATH，`tools.ascp_key` 填 `--ascp-key`。用 `organise-sra config path|show|init [--detect-tools] [--force]|set|unset|reset [--yes]` 读写（`fetch/configcmd.py`，`set` 写前校验、原子写入；别名 `download_threads`→`connections`、`download_methods`→`methods`、`output_format`→`formats`、`output_directory`→`outdir`）。`config show` 另只读显示 NCBI API key 是否已设（不打印值）。已知冲突：`ncbi/eutils.py` 的 `load_identity` 也把 `ORGANISE_SRA_CONFIG` 当作 `ncbi.json` 的路径，设了该变量时两者会读同一个文件（本次按要求未改 ncbi 逻辑）。文件不存在时静默忽略；语法错误、未知段、未知键或取值非法时报错，退出码 2。`--backend-args` / `--fasterq-args` 在命令行给出时整体替换配置里的值，不做合并。
+**配置优先级**：命令行 > `~/.config/organise_sra/config.json` > 代码内置 `DEFAULTS`。环境变量 `ORGANISE_SRA_CONFIG` 可指定 config.json 的路径（只指它，不再兼作 ncbi.json）。格式 `{"ncbi": {...}, "download": {...}, "tools": {...}}`，三段都可省略；`ncbi` 键为 `email api_key`（`config set ncbi.*` 写入，含 key 时 chmod 0600，drvfs 上无效；顶层 `email`/`api_key` 旧写法读入时并入 `ncbi`）。`download` 的键为 `source downloader backend conda_env kingfisher_bin methods jobs threads connections retries max_rate min_free_gb backend_args fasterq_args outdir formats`。`tools` 的键为 `kingfisher iseq aria2c prefetch fasterq_dump ascp ascp_key`：值为空或没写 = 运行时从 PATH / conda 环境自动找；写了路径则必须存在且可执行（`ascp_key` 是文件），否则退出码 2。找工具顺序：显式参数 > `$KINGFISHER`（仅 kingfisher）> config `tools` > PATH > conda 环境；已配置工具所在目录会前置到子进程 PATH，`tools.ascp_key` 填 `--ascp-key`。用 `organise-sra config path|show|init [--detect-tools] [--force]|set|unset|reset [--yes]` 读写（`fetch/configcmd.py`，`set` 写前校验、原子写入；别名 `download_threads`→`connections`、`download_methods`→`methods`、`output_format`→`formats`、`output_directory`→`outdir`）。`config get <键> [--reveal]` 读生效值；`config show` / `doctor` 显示邮箱、脱敏 key 与来源。原先 `load_identity` 把 `ORGANISE_SRA_CONFIG` 也当 `ncbi.json` 路径、致使指向 config.json 时身份丢失的冲突已消除（`tests/test_identity.py`）。文件不存在时静默忽略；语法错误、未知段、未知键或取值非法时报错，退出码 2。`--backend-args` / `--fasterq-args` 在命令行给出时整体替换配置里的值，不做合并。
 
 **设计取舍**
 - 数据源决定「下什么、校验值是多少」，引擎只决定「怎么把一个 URL 下到文件」。同一 URL 可由任一引擎下，md5 只来自数据源。
@@ -154,7 +154,7 @@ organise-sra tools | clean
 
 输入源三类互斥：{`--taxon/--taxid/--query`}、{`--runinfo-file`}、{`--runs/-r/-p`，可叠加}；单独给 `--query` 退出码 2。同名异义已改名：`annotate --annotations`（原 `--kingfisher`）、`download/tools --kingfisher-bin`、`runinfo --runinfo-file`（原 `--runinfo`）、`lineage --with-metadata`（原 `--full`）。`all` 已删除（`organise-sra all Foo` 退出码 2，不建目录）。
 
-身份优先级：命令行 > 环境变量 `NCBI_EMAIL`/`NCBI_API_KEY` > `~/.config/organise_sra/ncbi.json`（或 `$ORGANISE_SRA_CONFIG`）。key 不打印、不写入输出。
+身份优先级（邮箱与 key 各自判定，`ncbi/eutils.py:identity_sources`）：命令行 > 环境变量 `NCBI_EMAIL`/`NCBI_API_KEY` > `config.json` 的 `ncbi` 段（含旧顶层键）> 旧 `~/.config/organise_sra/ncbi.json`（固定路径兜底）。key 不打印、不写入输出；show / get / doctor 脱敏（≥20 位留前后各 4 位，否则 `****`）。
 
 ### 6.1 长读长限量下载：`download --long-read`
 
@@ -207,7 +207,7 @@ organise-sra tools | clean
 | F06 | `io/intable.py` 识别项目号 |
 | F10 | 布局按 run 精确比较（`classify._keep`） |
 | F11 | result 补 `norm_taxid`，dist 与 result 共用 `ncbi.parse.norm_taxid` |
-| F12 | worms 跨门回退时写 `phylum_mismatch` |
+| F12 | worms 跨门回退时写 `phylum_mismatch`；下游 `--worms` 视其为未匹配，保留 NCBI 分类（`name_source=ncbi_phylum_mismatch`，`tests/test_wormsmap.py`） |
 | F13 | `runs_changed` 累积，annotate 成功后才清空 |
 | F14 | download 记录日志起始 offset，只解析本次尝试新增的部分 |
 | 其他 | table 指纹补全；annotate 补取失败写日志；空清单不写；非 run 号条目非零退出；lineage 补公共参数；`--dry-run` 不要求 kingfisher；`lineage` 的 `--ncbi-proxy`；genome 不再用 argparse 旧入口 |
