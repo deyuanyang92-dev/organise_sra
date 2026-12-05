@@ -26,6 +26,7 @@ import urllib.request
 from pathlib import Path
 from time import sleep
 
+from .. import progress as progress_mod
 from ..exceptions import UsageError
 from . import downloaders, sources
 from .downloaders import ENGINES
@@ -222,7 +223,7 @@ def ena_sra_files(run, fetch=http_text):
     return sources.row_sra_files(rows[0]) if rows else []
 
 
-def ena_batch(runs, fetch=None, chunk=ENA_CHUNK, sra=None):
+def ena_batch(runs, fetch=None, chunk=ENA_CHUNK, sra=None, progress=None):
     """一批 run 的 ENA 文件信息, 每 chunk 个 run 一次查询 (放在并发池之前, worker 里不再逐条打 API).
     -> {run: [(url, md5, bytes)]} (fastq); 查询成功但没返回的 run 记为 [] (ENA 没有). 给 sra (dict) 时同时填入
     {run: [(url, md5, bytes)]} 的 sra_ftp 结果. 网络错误抛 OSError, 调用方回退逐条查."""
@@ -231,6 +232,8 @@ def ena_batch(runs, fetch=None, chunk=ENA_CHUNK, sra=None):
     runs = list(dict.fromkeys(runs))
     for i in range(0, len(runs), chunk):
         part = runs[i:i + chunk]
+        if progress:
+            progress(i // chunk + 1, -(-len(runs) // chunk), f"{len(part)} 个 run")
         q = urllib.parse.quote(" OR ".join(f'run_accession="{r}"' for r in part), safe="")
         for row in parse_rows(fetch(ENA_SEARCH.format(query=q))):
             acc = row.get("run_accession", "")
@@ -297,6 +300,24 @@ class Outcome:
         self.hops = hops or []              # 回退链上被跳过的源及原因 [(源, 原因)]
 
 
+def _log_pos(log):
+    try:
+        log.flush()
+        return os.path.getsize(log.name)
+    except (OSError, AttributeError, TypeError, ValueError):
+        return 0
+
+
+def _log_since(log, pos):
+    try:
+        log.flush()
+        with open(log.name, "rb") as fh:
+            fh.seek(pos)
+            return fh.read()[-8192:].decode("utf-8", errors="replace")
+    except (OSError, AttributeError, TypeError, ValueError):
+        return ""
+
+
 def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, gz_check=None):
     """用引擎 name 把 url 下到 dest, 带原地快速重试 (代理下 TLS 握手会偶发失败, 续传无损) 与大小 / md5 校验.
     -> (是否成功, 失败原因, 命令串); 通过校验后文件已就位. md5 校验失败当场删文件."""
@@ -309,6 +330,7 @@ def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, g
     log.write(f"# {state}: {' '.join(cmd)}\n")
     log.flush()
     rc = 1
+    pos = _log_pos(log)
     for k in range(FILE_TRIES):
         rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
         if rc == 0:
@@ -317,7 +339,8 @@ def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, g
         log.flush()
         sleep(RETRY_WAIT)
     if rc != 0:
-        return False, f"{name} 退出码 {rc}: {dest.name}", " ".join(cmd)
+        tail = progress_mod.summarize_error(_log_since(log, pos))
+        return False, f"{name} 退出码 {rc}: {dest.name}" + (f" ({tail})" if tail else ""), " ".join(cmd)
     got = dest.stat().st_size if dest.exists() else -1
     if size and got != size:
         return False, f"{dest.name} 大小 {got} != 预期 {size}", " ".join(cmd)
@@ -468,6 +491,8 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
                 out = run_sratools(run, a, tools, fq, log, runner, dry, extra=[])    # --backend-args 是给 HTTPS 引擎的
         if not out.missing:
             out.hops = hops
+            if not out.ok and out.why:
+                out.why = f"{src}/{name} ({out.why})"
             return out
         hops.append((src, out.why))
     out.hops = hops[:-1]

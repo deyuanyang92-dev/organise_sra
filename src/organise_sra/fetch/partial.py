@@ -370,6 +370,9 @@ def download_partial(run, a, fq, history, row, done, write_done, run_files, gb):
         return row
     for p in run_files(fq, run, ["fastq.gz"]):             # 要覆盖的旧文件 (redo / --force)
         p.unlink()
+    rep = getattr(a, "reporter", None)
+    if rep:
+        rep.start(run, mode, "python" if mode == "ena-stream" else "fastq-dump")
     log = fq / "logs" / f"{run}.log"
     why, sec = "", 0
     for attempt in range(1, a.retries + 2):
@@ -387,7 +390,7 @@ def download_partial(run, a, fq, history, row, done, write_done, run_files, gb):
             continue
         sec = round(time.time() - t0)
         write_done(done, run, f"partial:{mode}", outs, sec, done_extra(spec, mode, spots, bases, exh))
-        row.update(status="done", method=f"partial:{mode}", seconds=sec, size_Gb=gb(outs),
+        row.update(status="done", method=f"partial:{mode}", seconds=sec, size_Gb=gb(outs), verify="gzip ok",
                    files=";".join(p.name for p in outs),
                    note=f"部分下载 {spots} spots / {bases / 1e9:.3f} Gb" + ("; 已含整个 run" if exh else ""))
         history(run, "done", f"partial:{mode}", sec, f"{spec.label}; {spots} spots {bases} bases")

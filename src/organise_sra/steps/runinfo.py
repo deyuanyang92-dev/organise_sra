@@ -28,6 +28,7 @@ from ..io.tsv import columns, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError, resolve_taxid
 from ..ncbi.parse import parse_runinfo
 from ..paths import add_common, data_dir, identity, name_of, summary, today
+from ..progress import query_progress
 from ..source import add_source_arguments
 
 BATCH = 200
@@ -137,8 +138,13 @@ def run(a, eutils=None):
             m["mode"] = "runs"
             ids = source.read_inputs(a)
             m["key"] = "runs"
-            expanded, by_proj, empty = source.expand_projects(eu, ids.projects, a.max_runs) if ids.projects \
-                else ([], {}, [])
+            expanded, by_proj, empty = [], {}, []
+            if ids.projects:
+                cb, close = query_progress("查询 RunInfo", len(ids.projects))
+                try:
+                    expanded, by_proj, empty = source.expand_projects(eu, ids.projects, a.max_runs, progress=cb)
+                finally:
+                    close()
             if by_proj:
                 m["projects"] = {k: len(v) for k, v in by_proj.items()}
             want = list(dict.fromkeys(ids.runs + [r["Run"] for r in expanded]))

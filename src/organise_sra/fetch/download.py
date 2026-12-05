@@ -34,12 +34,13 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from .. import layout, source, typedict
+from .. import layout, progress, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
-from ..fetch import backends, config, downloaders, longread, partial
+from ..fetch import backends, config, downloaders, longread, merge, partial
 from ..fetch.kingfisher import auto_methods, check, report
+from ..fetch.reporter import Reporter
 from ..io.intable import PROJ
 from ..io.tsv import columns, num, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
@@ -105,15 +106,25 @@ def read_exclude(path):
     return {ln.split()[0] for ln in Path(path).read_text(encoding="utf-8-sig").splitlines() if ln.strip()}
 
 
-def bioproject_runs(eu, accs, max_runs=source.DEFAULT_MAX_RUNS):
+def bioproject_runs(eu, accs, max_runs=source.DEFAULT_MAX_RUNS, progress=None):
     """-> (RunInfo 行 [带 input_bioproject], {项目号: [run, ...]}): NCBI SRA 先查, 0 条再用 ENA 兜底.
     不按类型/大小/策略过滤; 唯一的上限是 --max-runs (超限报错, 不静默截断)."""
-    rows, by, _ = source.expand_projects(eu, accs, max_runs)
+    rows, by, _ = source.expand_projects(eu, accs, max_runs, progress=progress)
     return rows, by
 
 
 def build_cmd(kf, run, a, fq, force):
     return backends.kingfisher_cmd(kf, run, a, fq, force, a.backend_args_list)
+
+
+def _rep(a):
+    return getattr(a, "reporter", None)
+
+
+def _start(a, run, src, dl):
+    r = _rep(a)
+    if r:
+        r.start(run, src, dl)
 
 
 def gb(files):
@@ -177,6 +188,7 @@ def download_one(run, a, kf, env, fq, history):
         row.update(status="dry_run", note=" ".join(cmd))
         return row
     text, sec, why = "", 0, ""
+    _start(a, run, ",".join(a.methods[:3]) if a.methods else "auto", "kingfisher")
     for attempt in range(1, a.retries + 2):
         t0 = time.time()
         start = log.stat().st_size if log.exists() else 0      # 本次尝试之前的日志长度
@@ -191,17 +203,17 @@ def download_one(run, a, kf, env, fq, history):
         used = re.findall(r"Method (\S+) worked", text)
         method = used[-1] if used else ""
         files = run_files(fq, run, a.formats)
-        ok, why = check_files(files) if rc == 0 else (False, f"kingfisher 退出码 {rc}")
+        tail = progress.summarize_error(text)
+        ok, why = check_files(files) if rc == 0 else (False, f"kingfisher 退出码 {rc}" + (f": {tail}" if tail else ""))
         if ok:
             write_done(done, run, method, files, sec)
-            row.update(status="done", method=method, seconds=sec, size_Gb=gb(files),
+            row.update(status="done", method=method, seconds=sec, size_Gb=gb(files), verify="gzip ok",
                        files=";".join(p.name for p in files), note=f"第 {attempt} 次成功" if attempt > 1 else "")
             history(run, "done", method, sec, row["files"])
             return row
         history(run, "failed", method, sec, why)
         cmd = build_cmd(kf, run, a, fq, True)          # 重试时清掉残留文件
-    errs = [x for x in text.splitlines() if re.search(r"ERROR|Exception|failed", x)]
-    row.update(status="failed", seconds=sec, note=(errs[-1] if errs else why)[:300] + f" (见 logs/{run}.log)")
+    row.update(status="failed", seconds=sec, note=why[:300] + f" (见 logs/{run}.log)")
     return row
 
 
@@ -235,6 +247,8 @@ def download_backend(run, a, fq, history, row, files, done):
     log = fq / "logs" / f"{run}.log"
     name, out, sec = a.backend_name, None, 0
     extra = a.backend_args_list
+    whys = []                                       # 各次尝试的失败原因 (去重), 终端失败行与 note 都用
+    _start(a, run, a.source, name)
     for attempt in range(1, a.retries + 2):
         t0 = time.time()
         with open(log, "a", encoding="utf-8") as fh:
@@ -247,14 +261,17 @@ def download_backend(run, a, fq, history, row, files, done):
                 for k, (_src, why) in enumerate(out.hops):
                     nxt = out.hops[k + 1][0] if k + 1 < len(out.hops) else (out.method or "下一个源")
                     history(run, "fallback", name, 0, f"{why}; 改用 {nxt}")
-                    with LOCK:
-                        print(f"[06_download] {run}: {why}; 回退 {nxt}")
+                    if _rep(a):
+                        _rep(a).fallback(run, _src, why, nxt)
+                    else:
+                        with LOCK:
+                            print(f"[06_download] {run}: {_src} 无资源 -> 回退 {nxt} ({why})")
         sec = round(time.time() - t0)
         if a.dry_run:
             row.update(status="dry_run", note=out.why)
             return row
         if out.missing:
-            row.update(status="failed", note=out.why[:300])
+            row.update(status="failed", note=f"{name}: {out.why}"[:300])
             return row
         files = run_files(fq, run, a.formats)
         ok, why = (True, "") if out.ok else (False, out.why)
@@ -266,11 +283,14 @@ def download_backend(run, a, fq, history, row, files, done):
             write_done(done, run, out.method, files, sec)
             note = (f"第 {attempt} 次成功" if attempt > 1 else "") + (f"; 回退: {'; '.join(w for _, w in out.hops)}" if out.hops else "")
             row.update(status="done", method=out.method, seconds=sec, size_Gb=gb(files),
-                       files=";".join(p.name for p in files), note=note.strip("; "))
+                       files=";".join(p.name for p in files), note=note.strip("; "),
+                       verify=("md5 ok" if out.verified else "未校验" if a.no_md5 or a.no_verify else "gzip ok"))
             history(run, "done", out.method, sec, row["files"])
             return row
         history(run, "failed", out.method, sec, why)
-    row.update(status="failed", seconds=sec, note=f"{why} (见 logs/{run}.log)"[:300])
+        if why not in whys:
+            whys.append(why)
+    row.update(status="failed", seconds=sec, note=f"{'; '.join(whys) or why} (见 logs/{run}.log)"[:300])
     return row
 
 
@@ -367,6 +387,12 @@ def add_arguments(p):
     kfo.add_argument("--no-check", action="store_true", help="不检查软件/网络, 直接用 -m 或默认方法")
     kfo.add_argument("--fasterq-args", action="append", default=None, metavar="ARGS",
                      help="原样追加给 fasterq-dump 的参数 (仅 sra-tools 后端), 可多次给, 写成 --fasterq-args='--mem 4G'")
+    mg = p.add_argument_group("下载后合并 fastq.gz (同一 BioSample / BioProject 的多个 run 拼成一个文件, 供下游组装)")
+    mg.add_argument("--merge", choices=merge.MODES, default="none",
+                    help="none 不合并 [默认]; sample 按 RunInfo 的 BioSample 分组; project 按 BioProject 分组 "
+                         "(优先 RunInfo 的 BioProject, 缺失才用 input_bioproject). 双端 <组>_1/_2.fastq.gz, 单端 <组>.fastq.gz; "
+                         "组内有 run 失败则整组跳过; 清单 <merged-dir>/merge_manifest.tsv")
+    mg.add_argument("--merged-dir", metavar="DIR", help="合并结果目录 [<outdir>/merged]")
     pt = p.add_argument_group("单 run 部分下载 (只取前 N Gb 或前 N 个 spot, 用于快速组装线粒体 / 抽样测试; 不校验官方 MD5)")
     pt.add_argument("--head-gb", type=float, metavar="GB",
                     help="每个 run 取的碱基量 (Gb, 1e9 碱基; 双端两端合计), 停在完整 read (对) 处, 实际量略多于目标; 与 --max-spots 互斥")
@@ -452,7 +478,11 @@ def long_read_rows(a, eu):
         raise UsageError("按类型/限量下载只接受项目号 (PRJ*/SRP/ERP/DRP); 清单里有 run 号: " + " ".join(ids.runs[:10]))
     if not ids.projects:
         raise UsageError("须给项目号")
-    rows, _, _ = source.expand_projects(eu, ids.projects, a.max_runs)
+    cb, close = progress.query_progress("查询 RunInfo", len(ids.projects))
+    try:
+        rows, _, _ = source.expand_projects(eu, ids.projects, a.max_runs, progress=cb)
+    finally:
+        close()
     return rows, ids.projects, "项目 " + " ".join(ids.projects)
 
 
@@ -475,6 +505,7 @@ def plan_long_read(a, eu):
     """联网取 RunInfo 与注释, 算计划 (不写文件) -> (plan_rows, summary_rows, 来源说明)."""
     td = typedict.load(a.type_dict)
     rows, projects, src = long_read_rows(a, eu)
+    a.plan_meta = rows
     rows, zero = split_empty(rows)
     for line in empty_notice(zero, "下载候选"):
         print("[06_download] " + line)
@@ -533,7 +564,7 @@ def run_long_read(a, eutils):
     return sel, d, src
 
 
-def run_pool(todo, work, jobs):
+def run_pool(todo, work, jobs, rep=None):
     """ThreadPoolExecutor 并发跑 work(run) -> (按 todo 顺序的 rows, 是否被中断).
     单条抛异常只记为 failed, 不影响其余; KeyboardInterrupt 时取消尚未开始的任务, 不等运行中的 (终端 Ctrl-C 同时
     杀掉子进程, 残留文件保留供续传)."""
@@ -550,8 +581,11 @@ def run_pool(todo, work, jobs):
         for f in as_completed(futs):
             row = f.result()
             got[futs[f]] = row
-            with LOCK:
-                print(f"[06_download] [{len(got)}/{len(todo)}] {row['Run']} {row['status']}")
+            if rep:
+                rep.finish(futs[f], row)
+            else:
+                with LOCK:
+                    print(f"[06_download] [{len(got)}/{len(todo)}] {row['Run']} {row['status']}")
         ex.shutdown()
         interrupted = False
     except KeyboardInterrupt:
@@ -602,12 +636,37 @@ def print_types(rows, verbose=False):
         print(f"{n}  {desc}\n    {cond}")
 
 
+def run_merge(a, d, fq, runs, key, meta, bad):
+    """下载后合并 -> 摘要行. dry-run 只打印分组、run 与目标路径."""
+    mdir = Path(a.merged_dir) if a.merged_dir else d / "merged"
+    parts = {r for r in runs if read_done(fq / ".done" / f"{r}.json").get("partial")}
+    plans = merge.plan(runs, key, fq, bad, parts, dry=a.dry_run)
+    msgs = [w for p in plans for w in p["warn"]]
+    if a.merge == "project":
+        msgs += merge.project_notes(plans, meta)
+    msgs += [f"{p['gid']}: 含部分下载的 run ({' '.join(r for r in p['runs'] if r in parts)}), 合并结果不是完整数据"
+             for p in plans if p["has_partial"]]
+    for m in msgs:
+        print(f"[06_download] 合并提醒: {m}", file=sys.stderr)
+    if a.dry_run:
+        print(f"[06_download] --dry-run: 合并计划 ({a.merge}, {len(plans)} 组) -> {mdir}")
+        for p in plans:
+            print("  " + merge.describe(p, mdir))
+        return []
+    new = merge.merge_all(plans, mdir, a.force)
+    skipped = [r for r in new if r["status"] == "skipped_incomplete"]
+    lines = [f"合并 ({a.merge}): {merge.summary_line(new)} -> {mdir / merge.MANIFEST}"]
+    lines += [f"skipped_incomplete {r['group_id']}: {r['note']}" for r in skipped[:5]]
+    return lines
+
+
 def run(a, eutils=None):
     if a.list_types:
         rows = typedict.list_types(typedict.load(a.type_dict))
         print_types(rows, bool(getattr(a, "verbose", False)))
         return 0
     check_long_read(a)
+    merge.check_args(a)
     a.partial = partial.spec_from_args(a)
     cfg = config.load_download()                                     # 配置文件错误在这里报 UsageError (退出码 2)
     for k in config.LIST_KEYS:                                       # 命令行给了就整体替换配置里的值
@@ -653,7 +712,11 @@ def run(a, eutils=None):
     proj_rows = []
     if projects:
         try:
-            proj_rows, by_proj = bioproject_runs(eutils or Eutils(*identity(a)), projects, a.max_runs)
+            cb, close = progress.query_progress("查询 RunInfo", len(projects))
+            try:
+                proj_rows, by_proj = bioproject_runs(eutils or Eutils(*identity(a)), projects, a.max_runs, cb)
+            finally:
+                close()
         except (EutilsError, OSError) as e:
             print(f"[06_download] 查询项目 {' '.join(projects)} 失败: {e}")
             return 1
@@ -683,6 +746,10 @@ def run(a, eutils=None):
             if mib / 1024 > a.confirm_gb:
                 confirm_long_read(a, mib)
 
+    merge_key = merge_meta = None
+    if a.merge != "none":      # 缺 BioSample / BioProject 时在下载前就报错
+        merge_key, merge_meta = merge.collect_meta(
+            runs, a.merge, [proj_rows, getattr(a, "plan_meta", []), *merge.read_runinfo_files(d)])
     kf, env = None, None
 
     a.backend_name, a.tools = "kingfisher", {}
@@ -731,16 +798,30 @@ def run(a, eutils=None):
         # ENA 文件信息在并发池之前批量查好
         need = [r for r in todo if a.force or not (fq / ".done" / f"{r}.json").exists()]
         try:
-            a.ena_cache = backends.ena_batch(need, sra=a.ena_sra_cache) if need else {}
+            nchunk = -(-len(need) // backends.ENA_CHUNK)
+            cb, close = progress.query_progress("ENA 批量查询", nchunk)
+            try:
+                a.ena_cache = backends.ena_batch(need, sra=a.ena_sra_cache, progress=cb) if need else {}
+            finally:
+                close()
             print(f"[06_download] ENA 批量查询 {len(need)} 个 run (每批 {backends.ENA_CHUNK})")
         except OSError as e:
             print(f"[06_download] ENA 批量查询失败 ({e}); 改为每个 run 单独查询", file=sys.stderr)
-    rows, interrupted = run_pool(todo, lambda r: download_one(r, a, kf, env, fq, history), a.jobs)
+    sizes = {r["Run"]: num(r.get("size_MB")) * 1024 ** 2 for r in proj_rows if r.get("size_MB")}
+    for r in todo:
+        if not sizes.get(r) and a.ena_cache.get(r):
+            sizes[r] = sum(int(x[2] or 0) for x in a.ena_cache[r])
+    a.reporter = Reporter(todo, a.jobs, fq, sizes, backend=a.backend_name, source=a.source)
+    with a.reporter:
+        rows, interrupted = run_pool(todo, lambda r: download_one(r, a, kf, env, fq, history), a.jobs, a.reporter)
     rows += [{"Run": r, "status": "excluded", "note": f"在 {a.exclude} 中"} for r in runs if r in excl]
 
     write_tsv(d / "download_status.tsv", STATUS_COLS, rows)
     bad_runs = [r["Run"] for r in rows if r["status"] in BAD_STATUS]
     write_list(d / "runs_failed.txt", bad_runs)
+    merge_lines = []
+    if merge_key is not None and not (a.check_only or interrupted):
+        merge_lines = run_merge(a, d, fq, runs, merge_key, merge_meta, set(bad_runs))
     n = {s: sum(r["status"] == s for r in rows) for s in ("done", "failed", "missing", "incomplete", "skipped",
                                                           "dry_run", "excluded", "interrupted")}
     lines = [f"{src_desc}: {len(runs)} run -> {fq}",
@@ -748,6 +829,7 @@ def run(a, eutils=None):
              f"状态 -> {d / 'download_status.tsv'}"]
     if a.dry_run:
         lines += [r["note"] for r in rows if r["status"] == "dry_run"][:2]
+    lines += merge_lines
     if bad_runs:
         lines.append(f"未完成 {len(bad_runs)} 个 -> {d / 'runs_failed.txt'}; 重跑同一命令即可续传")
     summary("06_download", lines)

@@ -1,0 +1,259 @@
+"""download 的终端输出: 每个 run 的 开始 / 完成 / 失败 行, 回退提示, 实时进度, 并发汇总行, 连续失败预警.
+
+规则:
+- 输出不是 TTY (重定向 / 管道) -> 纯换行日志, 不写 \\r 与 ANSI.
+- -j 1 且 TTY -> 下载中原地刷新一行 (进度 / 已下/总量 / 速度 / 用时).
+- -j > 1 -> 只打每个 run 的开始 / 完成 / 失败各一行, 另有一行汇总状态 (TTY 原地刷新; 非 TTY 每 STATUS_SEC 秒在有变化时换行打印).
+- 速度优先取 aria2c / curl / wget / ascp 自己的进度行, 取不到就用文件大小差估算.
+- -q: 只留失败行与预警.
+不改 download_status.tsv / run.log / .done 的格式 (这里只写终端).
+"""
+import os
+import re
+import sys
+import threading
+import time
+from collections import Counter
+from pathlib import Path
+
+from .. import paths, progress
+
+STATUS_SEC = 10          # 非 TTY 汇总行间隔
+TTY_SEC = 1.0            # TTY 刷新间隔
+STREAK = 5               # 连续失败预警阈值
+TAIL = 8192
+LOGREF = re.compile(r"\s*\(见 [^)]*\)\s*$")
+RUNID = re.compile(r"\b[SDE]RR\d+\b")
+ENGINES = ("aria2", "axel", "curl", "wget")
+
+
+def split_method(method):
+    """'ena-aria2' -> ('ena-fastq', 'aria2'); 'aws-http-aria2' -> ('aws-http', 'aria2'); 'partial:ena-stream' ->
+    ('ena-stream', '-'); kingfisher 的 'ena-ascp' -> ('ena-ascp', 'kingfisher'); '' -> ('', '')."""
+    m = method or ""
+    if m.startswith("partial:"):
+        return m[8:], "python" if m.endswith("stream") else "fastq-dump"
+    for e in ENGINES:
+        if m.endswith("-" + e):
+            src = m[:-len(e) - 1]
+            return ("ena-fastq" if src == "ena" else src), e
+    return m, ("kingfisher" if m and m != "existing" else "")
+
+
+class Reporter:
+    def __init__(self, todo, jobs, fq, sizes=None, backend="", source="auto", out=None, tty=None, quiet=None,
+                 now=time.time):
+        self.todo = list(todo)
+        self.idx = {r: i + 1 for i, r in enumerate(self.todo)}
+        self.total = len(self.todo)
+        self.jobs, self.fq = max(1, jobs), Path(fq)
+        self.sizes = sizes or {}                 # {run: 字节}
+        self.backend, self.source = backend, source
+        self.out = out or sys.stdout
+        self.tty = bool(self.out.isatty()) if tty is None else tty
+        self.quiet = paths._QUIET if quiet is None else quiet
+        self.now = now
+        self.lock = threading.Lock()
+        self.active = {}                         # run -> {t0, source, dl, pos, last_b, last_t, speed, bytes}
+        self.n_done = self.n_bad = 0
+        self.streak = []                         # 当前连续失败的原因
+        self.warned = 0
+        self.live = False                        # 终端上当前有一行未换行的刷新行
+        self._stop = threading.Event()
+        self._thread = None
+        self._last_status = ("", 0.0)
+
+    # ---------- 输出底层
+    def _write(self, text):
+        self.out.write(text)
+        self.out.flush()
+
+    def line(self, msg, force=False):
+        """打印一整行; TTY 下先擦掉刷新行再画回."""
+        if self.quiet and not force:
+            return
+        with self.lock:
+            if self.live:
+                self._write("\r\x1b[K")
+                self.live = False
+            self._write(msg + "\n")
+            self._redraw()
+
+    def _redraw(self):
+        if self.tty and self.active and not self.quiet:
+            txt = self.live_text()
+            if txt:
+                self._write("\r\x1b[K" + txt)
+                self.live = True
+
+    def _tag(self, run):
+        return f"[{self.idx.get(run, 0)}/{self.total}] {run}"
+
+    # ---------- 事件
+    def start(self, run, source=None, dl=None):
+        src, dn = source or self.source, dl or self.backend
+        log = self.fq / "logs" / f"{run}.log"
+        pos = log.stat().st_size if log.exists() else 0
+        with self.lock:
+            self.active[run] = {"t0": self.now(), "source": src, "dl": dn, "pos": pos, "last_b": 0,
+                                "last_t": self.now(), "speed": None, "bytes": 0, "pct": None, "total": None}
+        self.line(f"{self._tag(run)} | {progress.fmt_size(self.sizes.get(run))} | {src} / {dn} | 开始")
+
+    def fallback(self, run, src, why, nxt):
+        short = progress.clean_line(why, 80)
+        self.line(f"{self._tag(run)} | {src} 无资源 -> 回退 {nxt} ({short})")
+        with self.lock:
+            if run in self.active:
+                self.active[run]["source"] = nxt
+
+    def finish(self, run, row):
+        st = row.get("status", "")
+        with self.lock:
+            info = self.active.pop(run, None)
+        sec = float(row.get("seconds") or 0) or (self.now() - info["t0"] if info else 0)
+        if st == "done":
+            self.n_done += 1
+            self.streak = []
+            src, dn = split_method(row.get("method", ""))
+            if not src and info:
+                src, dn = info["source"], info["dl"]
+            size = float(row.get("size_Gb") or 0) * 1e9
+            note = row.get("note", "")
+            if sec and size and not note.startswith("已有"):
+                spd = progress.fmt_speed(size / sec)
+            else:
+                spd = "-"
+            tgt = row.get("partial_target")
+            parts = [progress.fmt_size(size), f"{src or '-'} / {dn or '-'}"]
+            if tgt:
+                parts.insert(1, f"目标 {tgt}")
+            parts += [spd, progress.fmt_time(sec), row.get("verify") or "ok"]
+            if tgt and note:
+                parts.append(note)
+            self.line(f"{self._tag(run)} | " + " | ".join(parts), force=False)
+        elif st == "failed":
+            self.n_bad += 1
+            why = LOGREF.sub("", row.get("note", "")).strip() or "未知原因"
+            self.streak.append(RUNID.sub("<run>", why))
+            log = os.path.relpath(self.fq / "logs" / f"{run}.log")
+            self.line(f"{self._tag(run)} failed | {why} | log: {log}", force=True)
+            self._warn_streak()
+        else:
+            self.line(f"{self._tag(run)} {st}" + (f" | {row['note']}" if row.get("note") else ""))
+        self._status_now()
+
+    def _warn_streak(self):
+        n = len(self.streak)
+        if n >= STREAK and n // STREAK > self.warned:
+            self.warned = n // STREAK
+            top = Counter(self.streak).most_common(3)
+            why = "; ".join(f"{w} (x{c})" for w, c in top)
+            self.line(f"!! 连续 {n} 个 run 失败。最常见原因: {why}\n"
+                      f"!! 请检查网络 / 代理 / 磁盘空间, 或换 --downloader / --source 重试; 未中止, 可继续等待或 Ctrl+C。",
+                      force=True)
+        elif not self.streak:
+            self.warned = 0
+
+    # ---------- 进度采样
+    def _run_bytes(self, run):
+        n = 0
+        try:
+            for p in self.fq.glob(f"{run}*"):
+                if p.is_file():
+                    n += p.stat().st_size
+            for p in (self.fq / ".sra" / run).glob("*") if (self.fq / ".sra" / run).is_dir() else ():
+                n += p.stat().st_size
+        except OSError:
+            pass
+        return n
+
+    def _log_tail(self, run, pos):
+        p = self.fq / "logs" / f"{run}.log"
+        try:
+            size = p.stat().st_size
+            if size <= pos:
+                return ""
+            with open(p, "rb") as fh:
+                fh.seek(max(pos, size - TAIL))
+                return fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    def sample(self):
+        """刷新各活动 run 的 已下字节 / 速度."""
+        t = self.now()
+        for run, st in list(self.active.items()):
+            prog = progress.parse_progress(self._log_tail(run, st["pos"]))
+            cur = self._run_bytes(run)
+            if prog:
+                if prog["done"]:
+                    cur = max(cur, prog["done"]) if prog["total"] is None else prog["done"]
+                st["pct"], st["total"] = prog["pct"], prog["total"] or st["total"]
+            dt = t - st["last_t"]
+            if prog and prog["speed"] is not None:
+                st["speed"] = prog["speed"]
+            elif dt > 0 and cur >= st["last_b"]:
+                est = (cur - st["last_b"]) / dt
+                st["speed"] = est if st["speed"] is None else 0.5 * st["speed"] + 0.5 * est
+            st["bytes"], st["last_b"], st["last_t"] = cur, cur, t
+
+    # ---------- 文本
+    def live_text(self):
+        """-j 1: 单 run 实时行; -j >1: 汇总行."""
+        if self.jobs == 1 and len(self.active) == 1:
+            run, st = next(iter(self.active.items()))
+            total = st["total"] or self.sizes.get(run)
+            done = st["bytes"]
+            pct = st["pct"] if st["pct"] is not None else (int(100 * done / total) if total else None)
+            parts = [run, f"{pct}%" if pct is not None else "--%",
+                     f"{progress.fmt_size(done)}/{progress.fmt_size(total)}",
+                     progress.fmt_speed(st["speed"]) if st["speed"] is not None else "? MB/s",
+                     progress.fmt_time(self.now() - st["t0"])]
+            return "  ".join(parts)
+        return self.status_text()
+
+    def status_text(self):
+        speed = sum(s["speed"] or 0 for s in self.active.values())
+        return (f"[状态] 运行 {len(self.active)} | 完成 {self.n_done}/{self.total} | 失败 {self.n_bad} | "
+                f"总速度 {progress.fmt_speed(speed)}")
+
+    def _status_now(self):
+        pass
+
+    # ---------- 后台刷新
+    def tick(self):
+        """一次刷新 (后台线程每 TTY_SEC 调用一次; 测试可直接调用)."""
+        if self.quiet or not self.active:
+            return
+        self.sample()
+        with self.lock:
+            if self.tty:
+                self._write("\r\x1b[K" + self.live_text())
+                self.live = True
+            elif self.jobs > 1:
+                txt, t = self._last_status
+                new = self.status_text()
+                if self.now() - t >= STATUS_SEC and new != txt:
+                    self._write(new + "\n")
+                    self.out.flush()
+                    self._last_status = (new, self.now())
+
+    def __enter__(self):
+        if not self.quiet and (self.tty or self.jobs > 1):
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+        return self
+
+    def _loop(self):
+        while not self._stop.wait(TTY_SEC if self.tty else 1.0):
+            self.tick()
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=2)
+        with self.lock:
+            if self.live:
+                self._write("\r\x1b[K")
+                self.live = False
+        return False

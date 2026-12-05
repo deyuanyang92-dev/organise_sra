@@ -123,11 +123,13 @@ def _ncbi_rows(eu, acc, max_runs):
     return rows
 
 
-def expand_projects(eu, projects, max_runs=DEFAULT_MAX_RUNS):
+def expand_projects(eu, projects, max_runs=DEFAULT_MAX_RUNS, progress=None):
     """项目号 -> (RunInfo 行 [带 input_bioproject], {项目号: [run]}, 查不到 run 的项目号).
     先 NCBI, 0 条再 ENA filereport 兜底; 某项目 run 数超过 max_runs 抛 DataError."""
     rows, by, empty, seen = [], {}, [], set()
-    for acc in projects:
+    for i, acc in enumerate(projects, 1):
+        if progress:
+            progress(i, len(projects), acc)
         got = _ncbi_rows(eu, acc, max_runs)
         if not got:
             runs = eu.ena_runs(acc)
