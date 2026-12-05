@@ -26,6 +26,7 @@ lineage = 只跑 runinfo+taxonomy, 把阶元写回用户自己的表.
 选项一律不接受缩写; --no-log -q -v 放在命令前后都行.
 """
 import argparse
+import contextlib
 import sys
 
 from .. import __version__, paths, runlog, source
@@ -62,6 +63,14 @@ def _main(argv):
         print(__doc__)
         return 0
     ns = build_parser().parse_args(argv)
+    if getattr(ns, "export_runs", None) == "-":                     # 纯清单走 stdout, 其余输出全部转 stderr
+        ns.stdout_real = sys.stdout
+        with contextlib.redirect_stdout(sys.stderr):
+            return _run_ns(ns, argv)
+    return _run_ns(ns, argv)
+
+
+def _run_ns(ns, argv):
     if getattr(ns, "version", False):
         print(f"organise-sra {__version__}")
         return 0

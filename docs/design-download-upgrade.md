@@ -265,7 +265,7 @@
 
 - 参数 `--max-consecutive-failures N`，默认 10，0 关闭，负数报 `UsageError`（与 `--confirm-gb` 的校验风格一致，download.py:549）。
 - 计数在 `run_pool` 的**完成顺序**上做：`failed`、`incomplete` 计 +1；`done`、`skipped` 清零；`missing`（run 本身没有数据，如已撤回）既不计数也不清零，因为它是单 run 问题，不代表共性故障。
-- 触发时：停止派发（取消尚未开始的 future）；已在运行的至多 `jobs-1` 个 run **跑完**，其结果照常记录，但不再触发二次熔断；未开始的 run 记为 `not_started`，进 `runs_failed.txt`，便于直接重跑。
+- 触发时：停止派发（取消尚未开始的 future）；已在运行的至多 `jobs-1` 个 run **跑完**，其结果照常记录，但不再触发二次熔断；未开始的 run 记为 `not_started`，进 `failed_runs.txt`，便于直接重跑。
 - 汇总（stderr，3–6 行）：
 
 ```text
@@ -288,7 +288,7 @@
 2. **子进程收口（`fetch/procs.py`）**：所有下载相关子进程经 `procs.spawn()` 启动，使用 `start_new_session=True`（自成进程组）并登记 `pid/pgid`。这样终端的 SIGINT 不再直接打到子进程，由我们统一决定怎么停。需把 `backends.py` 与 `partial.py:90`（`Popen([pigz …])`）等所有 `subprocess` 入口收口，实施时 `grep subprocess` 逐个核对。`spawn` 在登记后检查 `STOP`，已停止则立即杀掉新进程，堵住「扫描后才启动」的竞态。
 3. **第一次 SIGINT（或 SIGTERM）**：自装 `signal` 处理器（只在主线程且仅在池运行期间安装，结束后还原）。处理器只做：置位 `STOP`；取消未开始任务；`killpg(SIGTERM)` 所有登记的进程组；向 stderr 打一行 `[!] 收到 Ctrl+C: 已停止派发, 正在终止 N 个活跃下载 (再按一次强退)`。主循环用 `wait(timeout=0.5)` 轮询，最多宽限 5 秒让 aria2c 落盘 `.aria2` 控制文件【aria2 收到 SIGTERM 会优雅停止并保存控制文件，官方文档说明；未实测】，超时后对仍存活的进程组 `SIGKILL`。worker 的重试/换源循环（`FILE_TRIES`、`fallbacks`）每轮先检查 `STOP`，已停止则不再重试，直接返回 `interrupted`。
 4. **残留保留**：`.aria2`、`.sra`、`*.part` 等断点文件一律不删；`.done/<run>.json` 只在成功后写（原子写），所以中断不会产生「假完成」。
-5. **有序收尾**：先 `Reporter` 收起面板并恢复终端（光标、ANSI 状态），再写 `download_status.tsv`、`runs_failed.txt`、history，最后打印汇总并以退出码 130 正常返回，不抛异常、不打印 traceback。
+5. **有序收尾**：先 `Reporter` 收起面板并恢复终端（光标、ANSI 状态），再写 `download_status.tsv`、`failed_runs.txt`、history，最后打印汇总并以退出码 130 正常返回，不抛异常、不打印 traceback。
 6. **第二次 SIGINT（`STOP` 已置位）= 强退**：处理器直接对所有登记进程组 `SIGKILL`（优先进程组，防止 `aria2c`、`fasterq-dump` 的孙进程变孤儿），向 stderr 打一行 `[!] 强退: 已 SIGKILL N 个进程组, 断点残留保留; 重跑同一命令即可续传`，然后 `os._exit(130)`。强退不写 status/history（已成功的 run 由 `.done` 标记保证，计划由快照保证）。
 7. **非 POSIX**：`os.killpg` 不可用时退化为逐进程 `terminate()`/`kill()`；本项目目标环境是 Linux/WSL，不额外投入。
 8. **非主线程**（测试里常见）不装信号处理器，仅靠 `STOP` 事件停止，避免 `signal.signal` 抛 `ValueError`。
@@ -300,11 +300,11 @@
     续传 (复制即可; 已完成项自动跳过, 并复用下载计划):
       organise-sra download PRJNA123456 -o /mnt/p/data/prj -j 4 --type wgs --max-gb 500
     只重跑失败项:
-      organise-sra download /mnt/p/data/prj/runs_failed.txt -o /mnt/p/data/prj -j 4
+      organise-sra download /mnt/p/data/prj/failed_runs.txt -o /mnt/p/data/prj -j 4
 ```
 
 - 续传命令由 `shlex.join` 对原始 argv 重建（`a.argv_raw`），自动去掉 `--refresh-plan`（否则续传又全量重查）、`--yes` 保持原样；路径含空格时正确加引号。程序名按实际调用方式给出（`organise-sra` 或 `python3 -m organise_sra`）。
-- 「只重跑失败项」沿用现有 `runs_failed.txt`（download.py:934，注释写明可直接作输入）；筛选类参数（`--type`、`--platform`、`--max-*`）不带，避免对已固化的 run 列表再套一遍筛选。`runs_failed.txt` 作输入时是否还会套筛选，实施时核对，【未确证】。
+- 「只重跑失败项」沿用现有 `failed_runs.txt`（download.py:934，注释写明可直接作输入）；筛选类参数（`--type`、`--platform`、`--max-*`）不带，避免对已固化的 run 列表再套一遍筛选。`failed_runs.txt` 作输入时是否还会套筛选，实施时核对，【未确证】。
 - 因有 3.3b 的快照，「续传」命令即时开始，不再联网展开或询问。
 - 熔断退出（3.3c）打印同一组命令。
 
@@ -365,7 +365,7 @@
 | | 坏文件：截断 JSON、未知 `schema`、`runinfo_expanded.tsv` 缺失 → 重建并留 `.bak`；遗留 `.tmp` 不影响读取 |
 | 失败透传与熔断 | `classify_failure` 表驱动：每类至少 2 条真实日志样本（取自 150-run 失败日志，脱敏后放 `tests/fixtures/`） |
 | | 失败行含退出码、分类、日志路径；`-q` 下仍到 stderr；非 TTY 无 ANSI |
-| | 熔断：假 `work` 连续失败 10 次 → 停止派发，实际调用次数 ≤ 10 + jobs-1，未开始者为 `not_started` 且进 `runs_failed.txt`；第 9 个失败后来 1 个成功 → 不触发；`missing` 夹在中间不清零也不计数；`--max-consecutive-failures 0` 不熔断；负数 `UsageError`；汇总含原因分布 |
+| | 熔断：假 `work` 连续失败 10 次 → 停止派发，实际调用次数 ≤ 10 + jobs-1，未开始者为 `not_started` 且进 `failed_runs.txt`；第 9 个失败后来 1 个成功 → 不触发；`missing` 夹在中间不清零也不计数；`--max-consecutive-failures 0` 不熔断；负数 `UsageError`；汇总含原因分布 |
 | 优雅中断 | 池内跑 `sleep 30`，计时器线程 `os.kill(os.getpid(), SIGINT)`：`run_pool` 在 10 s 内返回 `interrupted=True`，子进程已不存在（`os.kill(pid, 0)` 抛 `ProcessLookupError`），预置的 `.aria2` 残留仍在 |
 | | 子进程级端到端：`python3 -I` 起小脚本调用 `run_pool`，发 SIGINT → 退出码 130，stderr 不含 `Traceback`、`_python_exit`，stdout 含续传命令 |
 | | 二次 SIGINT：worker 为 `sh -c 'trap "" TERM; sleep 60 & wait'`（忽略 SIGTERM 且有孙进程）；连发两次 SIGINT → 宽限期内强退，退出码 130，孙进程也被杀（验证按进程组 `SIGKILL`），stderr 有强退提示一行、无 traceback |
@@ -438,5 +438,5 @@
 2. aria2c 收到 SIGTERM 后是否落盘 `.aria2` 控制文件：实测。
 3. `classify_failure` 规则：按 150-run 失败日志校准。
 4. 熔断退出码取值：对照 `cli` 现有约定（现有 1、3）。
-5. `-q` 下失败行的现行行为；`runs_failed.txt` 作输入时是否再套筛选；`BAD_STATUS` 是否需加入 `not_started`。
+5. `-q` 下失败行的现行行为；`failed_runs.txt` 作输入时是否再套筛选；`BAD_STATUS` 是否需加入 `not_started`。
 6. bioconda 各包名称与可用性（Phase 2 建环境前）。

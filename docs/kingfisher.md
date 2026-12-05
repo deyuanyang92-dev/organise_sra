@@ -120,7 +120,7 @@ organise-sra download -p PRJNA621514 SRP260223                   # 先经 NCBI �
 | `fastq/` | `<run>_1.fastq.gz`、`<run>_2.fastq.gz`（单端为 `<run>.fastq.gz`） |
 | `fastq/logs/<run>.log` | 该 run 每次 kingfisher 的完整输出 |
 | `download_status.tsv` | 本次每个 run：status（done/failed/missing/incomplete/skipped/excluded）、method、seconds、size_Gb、files、note |
-| `runs_failed.txt` | 未完成的 run，可直接 `--runs runs_failed.txt` |
+| `failed_runs.txt` | 未完成的 run，可直接 `--runs failed_runs.txt` |
 | `state/download_history.tsv` | 历次尝试的追加记录 |
 
 退出码：有 failed / skipped 时为 1，便于脚本与 Snakemake 判断。
@@ -198,9 +198,9 @@ rule kingfisher:
 
 | 脚本（最新副本） | 日期 | 功能 | download 中对应 |
 |---|---|---|---|
-| `~/mybiosofts/Kingfisher/kingfisher_batchv1.py`（= `~/temple_scripts/kingfisher_batchv1.py`；`~/mybiosofts/kingfisher_batch.py` 为 2025-02 前一版） | 2025-03-15 | `-p` BioProject；`--SRA_lists` 线程池并行；`--run-identifiers-list`；`--compared-files` 跳过已下载并写 `undownload_sra.txt`；md5 默认开、`--disable-md5`；`-f` 默认 fastq.gz；`--output-directory` | `-p`；`--runs` + `-j`；`--exclude`（未完成写 `runs_failed.txt`）；`--no-md5`；`-f`；`-o/--fastq-dir` |
+| `~/mybiosofts/Kingfisher/kingfisher_batchv1.py`（= `~/temple_scripts/kingfisher_batchv1.py`；`~/mybiosofts/kingfisher_batch.py` 为 2025-02 前一版） | 2025-03-15 | `-p` BioProject；`--SRA_lists` 线程池并行；`--run-identifiers-list`；`--compared-files` 跳过已下载并写 `undownload_sra.txt`；md5 默认开、`--disable-md5`；`-f` 默认 fastq.gz；`--output-directory` | `-p`；`--runs` + `-j`；`--exclude`（未完成写 `failed_runs.txt`）；`--no-md5`；`-f`；`-o/--fastq-dir` |
 | `~/mybiosofts/Kingfisher/batch_download_using_kingfisherV2.py` | 2024-02-18 | 只下缺失的；`--only-check`；`--only-annotate`（`kingfisher annotate --all-columns`）；日志 `Kingfisher.log.txt` | 完成标记 + 完整性检查；`--check-only`；annotate 由 `organise-sra annotate` 负责；`logs/` + `state/download_history.tsv` |
-| `~/temple_scripts/batch_download_using_kingfisherV1.py` | 2024-02-18 | 检查结果写 `kingfisher.check.txt` | `download_status.tsv` / `runs_failed.txt` |
+| `~/temple_scripts/batch_download_using_kingfisherV1.py` | 2024-02-18 | 检查结果写 `kingfisher.check.txt` | `download_status.tsv` / `failed_runs.txt` |
 | `~/mybiosofts/scripts/batch_download_using_kingfisher.py` 等 | 2023-10 | `Pool(16)` × `--download-threads 40` 并行；`-p` 单项目 | `-j`；连接数见 `--connections`（旧脚本的 `--download-threads 40` 超过 aria2c 上限，现截到 16） |
 
 共同默认：`-m aws-http aws-cp gcp-cp ena-ascp ena-ftp prefetch`（见 §2，现改为实测可用的三种）。原脚本未改动。

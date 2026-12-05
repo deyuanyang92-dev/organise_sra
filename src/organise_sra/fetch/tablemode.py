@@ -20,6 +20,7 @@ def sel_ns(a):
     """download 的参数副本, max_gb 换成 --max-gb (单样本上限), 可直接交给 selection / select 步骤."""
     s = copy.copy(a)
     s.max_gb = a.max_gb_flag
+    s.export_runs = None                          # 导出由 download 自己做, 不让 select 步骤重复写
     return s
 
 
@@ -90,6 +91,18 @@ def _default_rows(table, runs):
              "runs": r.get("Run", ""), "total_Gb": num(r.get("bases")) / 1e9} for r in table if r.get("Run") in want]
 
 
+def _compressed_mib(d, runs, gb):
+    """待下载总量 (MiB) 与依据: 表里有 size_MB (压缩体积) 就按它, 否则按碱基估算 (--confirm-gb 按压缩 GiB 比较)."""
+    try:
+        cols, rows = read_tsv(d / "table.tsv")
+    except OSError:
+        cols, rows = [], []
+    if "size_MB" in cols:
+        want = set(runs)
+        return sum(num(r.get("size_MB")) for r in rows if r.get("Run") in want), "按 size_MB 压缩体积"
+    return gb * 1e9 / 2 ** 20, "按碱基估算"
+
+
 def run_selection(a):
     """download.run 调用: 筛选 (或取默认清单), 预览 / 确认. -> None = 继续下载 (a.tag 已指向 run 清单), 否则退出码."""
     from ..steps import select as select_step
@@ -117,14 +130,17 @@ def run_selection(a):
         sel = _default_rows(read_tsv(d / "table.tsv")[1], read_ids(path, None, None).runs)
         confirm = False
     gb = sum(num(x.get("total_Gb")) for x in sel)
+    run_list = [x for x in layout.at(d, f"run_list_{a.tag}.txt").read_text().split() if not x.startswith("#")]
+    mib, basis = _compressed_mib(d, run_list, gb)
     if a.dry_run:
+        download.export_plan(a, d, run_list)
         print("[3/3 下载] --dry-run: 只预览, 不下载数据")
         for line in selection.preview_lines(sel):
             print(line)
-        print(f"合计 {len(sel)} 行, 约 {gb:.1f} Gb")
+        print(f"合计 {len(sel)} 行, 约 {gb:.1f} Gb (碱基); 下载量 {mib / 1024:.1f} GiB ({basis})")
         return 0
     if confirm:
-        download.confirm_long_read(a, gb * 1e9 / 2 ** 20)
-    print(f"[3/3 下载] run_list_{a.tag}.txt, 约 {gb:.1f} Gb")
+        download.confirm_long_read(a, mib)
+    print(f"[3/3 下载] run_list_{a.tag}.txt, 约 {gb:.1f} Gb (碱基), 下载量 {mib / 1024:.1f} GiB ({basis})")
     a.type = a.platform = a.max_gb = None                 # 筛选已完成, 后面走普通清单下载
     return None

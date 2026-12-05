@@ -18,7 +18,7 @@
 已有文件但无标记 (旧脚本下的、中途被杀的): 先做完整性检查 (gzip -t, 双端须 _1 _2 成对),
 通过则补标记跳过, 不通过则用 kingfisher --force 重下 (删除前写入日志).
 输出 (--outdir, 默认 ./<name>_sra): fastq/ (--fastq-dir), fastq/logs/<run>.log,
-  download_status.tsv, runs_failed.txt (可直接作 --runs 重跑), state/download_history.tsv (每次尝试追加一行)
+  download_status.tsv, failed_runs.txt (可直接作 --runs 重跑), state/download_history.tsv (每次尝试追加一行)
 """
 import argparse
 import datetime
@@ -27,7 +27,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from .. import config, layout, progress, selection, source, typedict
+from .. import config, exportruns, layout, progress, selection, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
@@ -51,7 +51,7 @@ from ..fetch.runner import (  # noqa: F401  门面: 旧的 download.X 名字与 
 )
 from ..fetch.status import BAD_STATUS, EXIT_BREAKER, STATUS_COLS, run_merge  # noqa: F401
 from ..io.intable import classify, split_cell
-from ..io.tsv import columns, num, read_tsv, write_tsv
+from ..io.tsv import columns, num, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import parse_runinfo
 from ..paths import add_common, data_dir, identity, outdir_of
@@ -123,11 +123,12 @@ def add_arguments(p):
     p.conflict_handler = p._optionals.conflict_handler = "resolve"      # 自带 -h (精简帮助) 覆盖 argparse 默认的
     p.add_argument("target", nargs="?", metavar="TARGET",
                    help="要下载的对象, 自动识别: run 号 (SRR/ERR/DRR)、BioProject (PRJ*/SRP/ERP/DRP)、BioSample (SAM*)、"
-                        "SRA 样本 (SRS/ERS/DRS); 或清单文件 (一行一个, 可混合, 非空非 # 行); 或已有项目目录 (如 Annelida_sra)")
+                        "SRA 样本 (SRS/ERS/DRS); 或清单文件 (一行一个, 可混合, 非空非 # 行); 或已有项目目录 (如 Annelida_sra); - = 从标准输入读清单 (如 organise-sra select X --export-runs - | organise-sra download -)")
     p.add_argument("-h", "--help", action=HelpAction, help="显示这个精简帮助")
     p.add_argument("--full-help", action=HelpAction, full=True, help="显示全部参数")
     p.add_argument("--help-full", action=HelpAction, full=True, help=argparse.SUPPRESS)
     add_common(p)
+    exportruns.add_option(p)
     add_taxon_arguments(p)
     add_worms_argument(p)
     add_list_arguments(p)
@@ -257,6 +258,15 @@ def apply_target(a):
     a.target = None                                                  # 幂等: cli 与 run() 都会调用
     if a.runs or a.run_identifiers or a.bioprojects or a.runinfo_file:
         raise UsageError("TARGET 不能与 --runs / -r / -p / --runinfo-file 同时给")
+    if t == "-":                                                      # 标准输入 -> <outdir 或 .>/lists/run_list_stdin.txt, 之后同 --runs
+        text = sys.stdin.read()
+        if not any(x.strip() and not x.lstrip().startswith("#") for x in text.splitlines()):
+            raise UsageError("标准输入是空的: download - 需要管道给 run 号 (如 organise-sra select X --export-runs - | organise-sra download -)")
+        p = layout.out(Path(a.outdir or "."), "run_list_stdin.txt")
+        keep = [x.strip() for x in text.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+        p.write_text("".join(x + "\n" for x in keep), encoding="utf-8")
+        a.runs = str(p)
+        return
     path = Path(t)
     if path.is_dir():
         if a.outdir and Path(a.outdir) != path:
@@ -431,6 +441,16 @@ def plan_long_read(a, eu):
     return pl, sm, src
 
 
+def export_plan(a, d, runs, plain_file=True):
+    """--export-runs 导出; 没给但 --dry-run 时落一份纯 run 清单 lists/run_list_plan.txt 并打印路径."""
+    if getattr(a, "export_runs", None):
+        exportruns.emit(a, runs)
+    elif a.dry_run and plain_file:
+        path = layout.out(d, "run_list_plan.txt")
+        write_list(path, list(dict.fromkeys(runs)))
+        print(f"[06_download] --dry-run: 纯 run 清单 ({len(set(runs))} 个) -> {path}")
+
+
 def plan_stem(a):
     return "longread" if a.long_read else "typed"
 
@@ -441,6 +461,7 @@ def run_long_read(a, eutils):
     pl, sm, src = plan_long_read(a, eu)
     d = data_dir(a)
     sel = longread.write(d, pl, sm, plan_stem(a))["selected"]
+    export_plan(a, d, sel, plain_file=False)                 # 计划模式 dry-run 已写 lists/run_list_<stem>.txt (纯清单)
     where = layout.at(d, f"{plan_stem(a)}_plan.tsv")
     if a.dry_run:
         print(f"[06_download] --dry-run: 计划 -> {where}; 选 {len(sel)} run, 未下载")
@@ -614,6 +635,8 @@ def run(a, eutils=None):
         print("[06_download] 项目展开: " + "; ".join(f"{x} -> {len(by_proj[x])} run" for x in projects))
     src_desc = " + ".join(srcs) + (f" (含项目 {' '.join(projects)})" if projects else "")
     runs = list(dict.fromkeys(runs))
+    if not planned(a):
+        export_plan(a, d, runs)
     excl = read_exclude(a.exclude)
     todo = [r for r in runs if r not in excl]
     fq = Path(a.fastq_dir) if a.fastq_dir else d / "fastq"

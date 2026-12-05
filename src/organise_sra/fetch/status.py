@@ -52,8 +52,7 @@ def finalize(a, d, fq, rows, runs, excl, src_desc, merge_key, merge_meta, interr
 
     write_tsv(d / "download_status.tsv", STATUS_COLS, rows)
     bad_runs = [r["Run"] for r in rows if r["status"] in BAD_STATUS]
-    write_list(d / "runs_failed.txt", bad_runs)
-    write_list(d / "failed_runs.txt", bad_runs)      # 同内容; 可直接 organise-sra download failed_runs.txt 重跑
+    write_list(d / "failed_runs.txt", bad_runs)      # 可直接 organise-sra download failed_runs.txt 重跑
     merge_lines = []
     if merge_key is not None and not (a.check_only or interrupted):
         merge_lines = run_merge(a, d, fq, runs, merge_key, merge_meta, set(bad_runs))

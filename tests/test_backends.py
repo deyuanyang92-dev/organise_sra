@@ -326,7 +326,7 @@ def test_one_failure_does_not_sink_the_rest(project, fake, tmp_path, monkeypatch
     rc = download.main(["--name", TAXON, "-r", *RUNS8, "--min-free-gb", "0", "--backend", "aria2", "-j", "4",
                         "--retries", "0"])
     assert rc == 1
-    assert (Path.cwd() / "runs_failed.txt").read_text() == "SRR103\n"
+    assert (Path.cwd() / "failed_runs.txt").read_text() == "SRR103\n"
     assert len(list(fq(project).glob("*.fastq.gz"))) == 14
     assert not (fq(project) / ".done" / "SRR103.json").exists()
 

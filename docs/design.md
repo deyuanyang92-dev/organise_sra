@@ -46,7 +46,7 @@
         │
   brief, dist ► brief.tsv, dist.tsv, reports/<Taxon>_{brief,dist}_<date>.xlsx
                                          （以上七步 = inventory，一条命令串联；各步可单独重跑）
-  download ──► fastq/, download_status.tsv, runs_failed.txt   （数据源回退链与 HTTPS 引擎；kingfisher 后端调用 kingfisher get; 不在 inventory 中）
+  download ──► fastq/, download_status.tsv, failed_runs.txt   （数据源回退链与 HTTPS 引擎；kingfisher 后端调用 kingfisher get; 不在 inventory 中）
   fetch ─────► 一个 RunInfo 文件（不建项目目录）
   lineage (= taxa --table) / genome / result / worms / clean / tools (= doctor): 独立命令
 ```

@@ -94,7 +94,7 @@ def test_failed_run_listed_for_retry(project, tmp_path, monkeypatch):
     assert download.main(["--name", TAXON, "-r", "SRR9", "SRR8", "--kingfisher-bin", kf, "--retries", "1"]) == 1
     st = status(project)
     assert st["SRR9"]["status"] == "failed" and "No more specified" in st["SRR9"]["note"]
-    assert (project / "runs_failed.txt").read_text() == "SRR9\n"
+    assert (project / "failed_runs.txt").read_text() == "SRR9\n"
     assert sum("SRR9" in c for c in (project / "calls.txt").read_text().splitlines()) == 2
 
 
@@ -110,7 +110,7 @@ def test_check_only_and_exclude(project, tmp_path):
     assert download.main(["--name", TAXON, "--runs", str(lst), "--check-only", "--exclude", str(old)]) == 0
     st = status(project)
     assert [st[r]["status"] for r in ("SRR1", "SRR2", "SRR3")] == ["done", "missing", "excluded"]
-    assert (project / "runs_failed.txt").read_text() == "SRR2\n"
+    assert (project / "failed_runs.txt").read_text() == "SRR2\n"
 
 
 def test_dry_run_and_options(project, tmp_path):

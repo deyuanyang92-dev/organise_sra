@@ -14,9 +14,10 @@
 fill 由次优项目补齐并标 fill_from_other_project; each 每个项目各取 N (旧行为, 配 --group-by).
 项目得分 = (min(候选样本数, N), 入选样本总 Gb, 最新发布日期), 并列取 BioProject 号小者.
 区间 (--min-gb/--max-gb, 闭区间) 先过滤: --per sample 看样本 total_Gb, --per run 看 bases/1e9.
+纯 SRA 清单: --export-runs 清单.txt, 或 --export-runs - 输出到标准输出 (日志转标准错误), 可接 organise-sra download - / kingfisher / prefetch.
 输入: table.tsv. 输出: lists/selected_<tag>.tsv, lists/run_list_<tag>.txt (没有选中的 run 时清单不写)
 """
-from .. import layout
+from .. import exportruns, layout
 from ..cli.parser import parse_strict
 from ..contract import load_table
 from ..io.tsv import num, write_list, write_tsv
@@ -30,6 +31,7 @@ def add_arguments(p):
     add_project_dir(p)
     add_common(p)
     add_selection_options(p)
+    exportruns.add_option(p)
     add_worms_argument(p)
 
 
@@ -48,6 +50,7 @@ def run(a):
     write_tsv(layout.out(d, f"selected_{tag}.tsv"), cols, sel)
     out = layout.at(d, f"run_list_{tag}.txt")
     write_list(out, runs)
+    exportruns.emit(a, runs)
     gb = sum(num(x.get("total_Gb")) for x in sel)
     unit = "样本" if p["per"] == "sample" else "run"
     cond = condition_text(p)

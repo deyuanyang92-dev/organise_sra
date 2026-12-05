@@ -49,7 +49,7 @@ Polynoidae_sra/
 | `lineage` | SRR 清单或 TSV/CSV/xlsx 的一列 → `<文件名>_lineage.tsv/.xlsx` | = `taxa --table` 的别名（实现见 `taxa/table_mode.py`）；= runinfo + taxonomy 两步，结果按行写回原表；`--column`、`--sheet`、`--with-metadata` |
 | `genome` | 输入源 → `genome/` | 位置参数 TARGET 可为项目目录或裸 `table.tsv`；默认只读 `table.tsv`（必需列见 `contract.py`）；`--refresh`，或没有 `table.tsv` 但给了输入源时，才调用 runinfo / annotate / taxonomy / table 四步；既无表也无输入源则报错并提示先 `inventory`；`runinfo.tsv` 比 `table.tsv` 新时提示表可能过期；角色判定与评级规则见 `organise-sra genome -h` |
 | `tools` | — | `doctor` 的别名：检查 kingfisher 环境与各下载方法所需程序，ascp 真实试下载（`--no-probe` `--reprobe` `--json`）；无 kingfisher 或无可用下载方法时退出码 1 |
-| `download` | `lists/run_list_<tag>.txt` / `--runs` / `-r` / `-p` → `fastq/`、`download_status.tsv`、`runs_failed.txt`、`state/download_history.tsv` | 混合清单里的项目号展开为 run 后去重；项目查不到 run 则不开始下载；kingfisher 后端每个 run 一次 `kingfisher get`，其余后端按数据源回退链取文件；只解析本次尝试的日志 |
+| `download` | `lists/run_list_<tag>.txt` / `--runs` / `-r` / `-p` → `fastq/`、`download_status.tsv`、`failed_runs.txt`、`state/download_history.tsv` | 混合清单里的项目号展开为 run 后去重；项目查不到 run 则不开始下载；kingfisher 后端每个 run 一次 `kingfisher get`，其余后端按数据源回退链取文件；只解析本次尝试的日志 |
 
 ## 数据类型（`category_derived`，阈值在 `rules.json`，可用 `table --rules` 换）
 
