@@ -35,8 +35,8 @@ from .. import layout, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
-from ..fetch import longread
-from ..fetch.kingfisher import auto_methods, check, find_kingfisher, report
+from ..fetch import backends, longread
+from ..fetch.kingfisher import auto_methods, check, report
 from ..io.intable import PROJ
 from ..io.tsv import columns, num, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
@@ -135,6 +135,8 @@ def download_one(run, a, kf, env, fq, history):
             return row
     files = run_files(fq, run, a.formats)
     force = a.force
+    if a.backend_name != "kingfisher":
+        return download_backend(run, a, fq, history, row, files, done)
     if files and not a.force:
         ok, why = check_files(files) if not a.no_verify else (True, "")
         if ok:
@@ -186,6 +188,75 @@ def download_one(run, a, kf, env, fq, history):
     return row
 
 
+def download_backend(run, a, fq, history, row, files, done):
+    """aria2 / wget / sra-tools: 残留续传 (ENA 后端在 backends.prepare_file 里按 md5 决定保留还是删除)."""
+    tools = a.tools
+    if files and not a.force and not a.no_verify and not a.check_only:
+        ok, why = check_files(files)
+        if ok:
+            write_done(done, run, "existing", files, 0)
+            row.update(status="done", files=";".join(p.name for p in files), size_Gb=gb(files),
+                       note="已有文件, 完整性检查通过")
+            return row
+    elif files and not a.force and a.no_verify:
+        write_done(done, run, "existing", files, 0)
+        row.update(status="done", files=";".join(p.name for p in files), size_Gb=gb(files), note="已有文件 (--no-verify)")
+        return row
+    if a.check_only:
+        if files:
+            row.update(status="incomplete", files=";".join(p.name for p in files), note=check_files(files)[1])
+        else:
+            row.update(status="missing")
+        return row
+    if a.force:                                     # --force: 清掉本 run 的文件与残留再下
+        for p in [*files, *fq.glob(f"{run}*.aria2")]:
+            p.unlink()
+    free = shutil.disk_usage(fq).free / 1e9
+    if free < a.min_free_gb:
+        row.update(status="skipped", note=f"磁盘剩余 {free:.0f} GB < --min-free-gb {a.min_free_gb}")
+        return row
+    log = fq / "logs" / f"{run}.log"
+    name, out, sec, fell = a.backend_name, None, 0, False
+    for attempt in range(1, a.retries + 2):
+        t0 = time.time()
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(f"\n# {datetime.datetime.now():%F %T} attempt {attempt}: backend {name}\n")
+            fh.flush()
+            if name == "sra-tools":
+                out = backends.run_sratools(run, a, tools, fq, fh, dry=a.dry_run)
+            else:
+                out = backends.run_ena(name, run, a, tools, fq, fh, gz_ok, dry=a.dry_run)
+                if out.missing and a.backend == "auto" and backends.available("sra-tools", tools, None):
+                    history(run, "fallback", name, 0, out.why + "; 改用 sra-tools")
+                    print(f"[06_download] {run}: {out.why}; 回退 sra-tools")
+                    name, fell = "sra-tools", True
+                    out = backends.run_sratools(run, a, tools, fq, fh, dry=a.dry_run)
+        sec = round(time.time() - t0)
+        if a.dry_run:
+            row.update(status="dry_run", note=out.why)
+            return row
+        if out.missing:
+            row.update(status="failed", note=f"{out.why}; 未装 sra-tools (prefetch + fasterq-dump), 无法回退 "
+                       "(--backend sra-tools 或 --conda-env 指定所在环境)")
+            return row
+        files = run_files(fq, run, a.formats)
+        ok, why = (True, "") if out.ok else (False, out.why)
+        if ok and not out.verified:
+            ok, why = check_files(files)
+        elif ok and not files:
+            ok, why = False, "无输出文件"
+        if ok:
+            write_done(done, run, out.method, files, sec)
+            note = (f"第 {attempt} 次成功" if attempt > 1 else "") + ("; ENA 无此 run, 回退 sra-tools" if fell else "")
+            row.update(status="done", method=out.method, seconds=sec, size_Gb=gb(files),
+                       files=";".join(p.name for p in files), note=note.strip("; "))
+            history(run, "done", out.method, sec, row["files"])
+            return row
+        history(run, "failed", out.method, sec, why)
+    row.update(status="failed", seconds=sec, note=f"{why} (见 logs/{run}.log)"[:300])
+    return row
+
+
 def write_done(path, run, method, files, sec):
     path.write_text(json.dumps({"run": run, "method": method, "seconds": sec, "date": datetime.date.today().isoformat(),
                                 "files": {p.name: p.stat().st_size for p in files}}, ensure_ascii=False))
@@ -224,6 +295,12 @@ def add_arguments(p):
     src = p.add_argument_group("输入 (--runs/-r/-p 都不给则用 <outdir>/lists/run_list_<tag>.txt)")
     src.add_argument("--tag", default="default", help="select 步骤的 --tag [default]")
     src.add_argument("--exclude", help="已下载 run 列表 (每行第一列), 跳过 (同旧脚本 --compared-files)")
+    bk = p.add_argument_group("下载后端")
+    bk.add_argument("--backend", choices=["auto", *backends.BACKENDS], default="auto",
+                    help="下载后端 [auto: 按 aria2 > kingfisher > wget > sra-tools 取第一个装了的 (程序在 PATH 或 conda 环境里); "
+                         "给了 -m / --kingfisher-bin 时 kingfisher 优先]. aria2 / wget 从 ENA https 下 fastq.gz (md5 校验, "
+                         "断点续传, ENA 没有该 run 时 auto 回退 sra-tools); sra-tools = prefetch + fasterq-dump; "
+                         "-m 只对 kingfisher 生效")
     kfo = p.add_argument_group("kingfisher 选项")
     kfo.add_argument("-m", "--methods", nargs="+", choices=METHODS,
                      help="依次尝试的下载方法 [自动: 检查软件后按 ena-ascp aws-http prefetch ena-ftp 取可用的]; "
@@ -469,8 +546,19 @@ def run(a, eutils=None):
 
     kf, env = None, None
 
+    a.backend_name, a.tools = "kingfisher", {}
     if not a.check_only:
-        kf = find_kingfisher(a.kingfisher_bin, a.conda_env)
+        kf = backends.kingfisher_path(a)
+        a.tools = backends.discover(a.conda_env or a.kingfisher_bin)
+        try:
+            a.backend_name, how = backends.choose(a, a.tools, kf)
+        except UsageError as e:
+            print(f"[06_download] {e}")
+            return 1
+        print(f"[06_download] 下载后端: {a.backend_name} ({how})")
+        if a.methods and a.backend_name != "kingfisher":
+            print(f"[06_download] 后端 {a.backend_name} 忽略 -m {' '.join(a.methods)} (-m 只对 kingfisher 生效)", file=sys.stderr)
+    if not a.check_only and a.backend_name == "kingfisher":
         if not kf:
             print("[06_download] 找不到 kingfisher. 安装: bash scripts/install_kingfisher.sh, 或 mamba create -n "
                   "kingfisher -c conda-forge -c bioconda kingfisher; 已装在别处用 --conda-env / --kingfisher-bin")

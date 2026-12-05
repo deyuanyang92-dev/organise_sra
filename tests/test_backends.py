@@ -1,0 +1,278 @@
+"""download --backend: aria2 / wget / sra-tools 后端 (全部离线: 假 ENA 响应 + 假 aria2c/wget/prefetch/fasterq-dump)."""
+import argparse
+import gzip
+import hashlib
+import json
+import stat
+from pathlib import Path
+
+import pytest
+from conftest import TAXON
+
+from organise_sra.exceptions import UsageError
+from organise_sra.fetch import backends, download
+
+RUN = "SRR100"
+GZ1 = gzip.compress(b"@r\nACGT\n+\nIIII\n" * 50)
+GZ2 = gzip.compress(b"@r\nTTTT\n+\nIIII\n" * 50)
+FILES = {f"{RUN}_1.fastq.gz": GZ1, f"{RUN}_2.fastq.gz": GZ2}
+
+
+def ena_tsv(run=RUN, files=FILES):
+    if not files:
+        return "run_accession\tfastq_ftp\tfastq_md5\tfastq_bytes\n"
+    urls = ";".join(f"ftp.sra.ebi.ac.uk/vol1/fastq/{n}" for n in files)
+    md5 = ";".join(hashlib.md5(b).hexdigest() for b in files.values())
+    size = ";".join(str(len(b)) for b in files.values())
+    return f"run_accession\tfastq_ftp\tfastq_md5\tfastq_bytes\n{run}\t{urls}\t{md5}\t{size}\n"
+
+
+# 假下载器: 内容取自 $FAKE_DIR/<文件名>; FAKE_MODE=partial 时只写一半 (aria2 另写 .aria2) 并退出 1; corrupt 时写同长度坏内容
+FAKE_DL = """#!/usr/bin/env python3
+import os, sys
+a = sys.argv[1:]
+exe = os.path.basename(sys.argv[0])
+d = a[a.index("-d") + 1] if "-d" in a else a[a.index("-P") + 1]
+url = a[-1]
+name = a[a.index("-o") + 1] if "-o" in a else url.rsplit("/", 1)[1]
+open(os.path.join(os.environ["FAKE_DIR"], "calls.txt"), "a").write(exe + " " + " ".join(a) + "\\n")
+data = open(os.path.join(os.environ["FAKE_DIR"], "src", name), "rb").read()
+dst = os.path.join(d, name)
+have = os.path.getsize(dst) if os.path.exists(dst) else 0
+mode = os.environ.get("FAKE_MODE", "")
+if mode == "corrupt":
+    open(dst, "wb").write(b"x" * len(data)); sys.exit(0)
+if mode == "partial":
+    if have == 0:
+        open(dst, "wb").write(data[: len(data) // 2])
+        open(dst + ".aria2", "wb").write(b"ctl")
+    sys.exit(1)
+with open(dst, "ab" if have < len(data) else "wb") as f:      # -c: 从已有长度续写
+    f.write(data[have:] if have < len(data) else data)
+if os.path.exists(dst + ".aria2"):
+    os.remove(dst + ".aria2")
+"""
+FAKE_PREFETCH = """#!/usr/bin/env python3
+import os, sys
+a = sys.argv[1:]
+open(os.path.join(os.environ["FAKE_DIR"], "calls.txt"), "a").write("prefetch " + " ".join(a) + "\\n")
+out, run = a[a.index("-O") + 1], a[-1]
+os.makedirs(os.path.join(out, run), exist_ok=True)
+open(os.path.join(out, run, run + ".sra"), "wb").write(b"sra")
+"""
+FAKE_FQD = """#!/usr/bin/env python3
+import os, sys
+a = sys.argv[1:]
+open(os.path.join(os.environ["FAKE_DIR"], "calls.txt"), "a").write("fasterq-dump " + " ".join(a) + "\\n")
+out, run = a[a.index("-O") + 1], os.path.basename(a[-1])[:-4]
+for i in (1, 2):
+    open(os.path.join(out, f"{run}_{i}.fastq"), "w").write("@r\\nACGT\\n+\\nIIII\\n")
+"""
+
+
+@pytest.fixture
+def fake(tmp_path, monkeypatch):
+    """PATH 里放假 aria2c / wget / prefetch / fasterq-dump; ENA 响应由 fake.ena 设置."""
+    b = tmp_path / "fakebin"
+    (tmp_path / "fakedir" / "src").mkdir(parents=True)
+    b.mkdir()
+    for n, body in (("aria2c", FAKE_DL), ("wget", FAKE_DL), ("prefetch", FAKE_PREFETCH), ("fasterq-dump", FAKE_FQD)):
+        (b / n).write_text(body)
+        (b / n).chmod(0o755 | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{b}:/usr/bin:/bin")
+    monkeypatch.setenv("FAKE_DIR", str(tmp_path / "fakedir"))
+    monkeypatch.setattr(backends, "RETRY_WAIT", 0)
+    for n, data in FILES.items():
+        (tmp_path / "fakedir" / "src" / n).write_bytes(data)
+
+    class F:
+        calls = tmp_path / "fakedir" / "calls.txt"
+        ena = ena_tsv()
+        queries = []
+
+        def lines(self):
+            return self.calls.read_text().splitlines() if self.calls.exists() else []
+    f = F()
+    monkeypatch.setattr(backends, "http_text", lambda url, timeout=60: (f.queries.append(url), f.ena)[1])
+    return f
+
+
+def go(project, extra, run=RUN):
+    return download.main(["--name", TAXON, "-r", run, "--min-free-gb", "0", *extra])
+
+
+def fq(project):
+    return Path.cwd() / "fastq"      # -r 模式输出目录 = 当前目录 (project fixture 已 chdir 到临时目录)
+
+
+# ---- 单元: ENA 解析 / 选择 ----------------------------------------------------------------------------
+
+def test_ena_files_https_md5_bytes():
+    got = backends.ena_files(RUN, lambda url: ena_tsv())
+    assert [g[0] for g in got] == [f"https://ftp.sra.ebi.ac.uk/vol1/fastq/{n}" for n in FILES]
+    assert [g[2] for g in got] == [len(GZ1), len(GZ2)]
+    assert got[0][1] == hashlib.md5(GZ1).hexdigest()
+    assert backends.ena_files(RUN, lambda url: ena_tsv(files={})) == []
+    assert "accession=SRR100" in backends.ENA_API.format(run=RUN)
+
+
+def tools(**have):
+    t = dict.fromkeys(backends.TOOLS)
+    t.update({k.replace("_", "-"): "/x/" + k for k in have})
+    return t
+
+
+def ns(backend="auto", methods=None, kb=None):
+    return argparse.Namespace(backend=backend, methods=methods, kingfisher_bin=kb)
+
+
+def test_auto_order_aria2_kingfisher_wget_sratools():
+    allt = tools(aria2c=1, wget=1, prefetch=1, fasterq_dump=1)
+    assert backends.choose(ns(), allt, "/kf")[0] == "aria2"
+    assert backends.choose(ns(), tools(wget=1, prefetch=1, fasterq_dump=1), "/kf")[0] == "kingfisher"
+    assert backends.choose(ns(), tools(wget=1, prefetch=1, fasterq_dump=1), None)[0] == "wget"
+    assert backends.choose(ns(), tools(prefetch=1, fasterq_dump=1), None)[0] == "sra-tools"
+    assert backends.choose(ns(methods=["aws-http"]), allt, "/kf")[0] == "kingfisher"     # -m 让 kingfisher 优先
+    with pytest.raises(UsageError, match="一个都没找到"):
+        backends.choose(ns(), tools(), None)
+    with pytest.raises(UsageError, match="aria2c"):
+        backends.choose(ns("aria2"), tools(wget=1), None)
+
+
+def test_find_tool_looks_in_conda_env(tmp_path, monkeypatch):
+    b = tmp_path / "conda" / "envs" / "srabench" / "bin"
+    b.mkdir(parents=True)
+    (b / "aria2c").write_text("#!/bin/sh\n")
+    (b / "aria2c").chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(backends, "conda_bases", lambda: [tmp_path / "conda"])
+    assert backends.find_tool("aria2c") == str(b / "aria2c")
+    assert backends.find_tool("no-such-tool-xyz") is None
+
+
+def test_prepare_file_cases(tmp_path):
+    p = tmp_path / "a.fastq.gz"
+    md5 = hashlib.md5(GZ1).hexdigest()
+    ok = lambda f: True  # noqa: E731
+    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "fresh"
+    p.write_bytes(GZ1[:10])
+    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "resume" and p.exists()     # 未达 bytes: 保留
+    p.write_bytes(GZ1)
+    (tmp_path / "a.fastq.gz.aria2").write_bytes(b"c")
+    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "resume"                    # 有 .aria2: 保留
+    (tmp_path / "a.fastq.gz.aria2").unlink()
+    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "done"
+    p.write_bytes(b"x" * len(GZ1))
+    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "fresh" and not p.exists()  # 已满但 md5 坏: 删
+    p.write_bytes(GZ1 + b"extra")
+    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "fresh" and not p.exists()  # 超长: 删
+    p.write_bytes(b"y" * len(GZ1))
+    assert backends.prepare_file(p, md5, len(GZ1), True, lambda f: False) == "fresh"        # --no-md5 退回 gzip 检查
+
+
+# ---- 整条流程 -----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name,exe", [("aria2", "aria2c"), ("wget", "wget")])
+def test_ena_backend_downloads_and_verifies(project, fake, name, exe, capsys):
+    assert go(project, ["--backend", name]) == 0
+    assert {p.name for p in fq(project).glob("*.fastq.gz")} == set(FILES)
+    assert (fq(project) / f"{RUN}_1.fastq.gz").read_bytes() == GZ1
+    calls = fake.lines()
+    assert len(calls) == 2 and all(c.startswith(exe + " ") for c in calls)
+    assert "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR100_1.fastq.gz" in calls[0]
+    if name == "aria2":
+        assert all(f in calls[0] for f in ("-c", "-x 8", "-s 8", "--auto-file-renaming=false"))
+    else:
+        assert " -c " in " " + calls[0] + " "
+    assert f"下载后端: {name}" in capsys.readouterr().out
+    done = json.loads((fq(project) / ".done" / f"{RUN}.json").read_text())
+    assert done["method"] == f"ena-{name}"
+
+
+def test_interrupt_then_resume_keeps_leftovers(project, fake, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "partial")
+    assert go(project, ["--backend", "aria2", "--retries", "0"]) == 1
+    part = fq(project) / f"{RUN}_1.fastq.gz"
+    assert part.stat().st_size == len(GZ1) // 2 and (fq(project) / f"{RUN}_1.fastq.gz.aria2").exists()
+    monkeypatch.delenv("FAKE_MODE")
+    assert go(project, ["--backend", "aria2"]) == 0                  # 重跑: 残留保留, 在其上续传
+    assert part.read_bytes() == GZ1
+    assert not list(fq(project).glob("*.aria2"))
+    assert "resume" in (fq(project) / "logs" / f"{RUN}.log").read_text()
+
+
+def test_full_size_corrupt_file_deleted_then_redownloaded(project, fake):
+    fq(project).mkdir(parents=True)
+    bad = fq(project) / f"{RUN}_1.fastq.gz"
+    bad.write_bytes(b"x" * len(GZ1))                                  # 大小对但内容坏, -c 会直接跳过
+    (fq(project) / f"{RUN}_2.fastq.gz").write_bytes(GZ2)
+    assert go(project, ["--backend", "wget"]) == 0
+    assert bad.read_bytes() == GZ1
+    assert len(fake.lines()) == 1                                     # 只重下坏的那个, 好的不动
+
+
+def test_md5_mismatch_after_download_fails_and_removes(project, fake, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "corrupt")
+    assert go(project, ["--backend", "aria2", "--retries", "1"]) == 1
+    assert not list(fq(project).glob("*.fastq.gz"))                   # 坏文件已删
+    assert len(fake.lines()) == 2                                     # 试了 2 次 (首个文件每次都坏)
+    assert "md5 不符" in (Path("download_status.tsv")).read_text()
+
+
+def test_sra_tools_backend(project, fake):
+    assert go(project, ["--backend", "sra-tools"]) == 0
+    calls = fake.lines()
+    assert "prefetch --max-size u" in calls[0] and calls[0].endswith(RUN)
+    assert "fasterq-dump --split-3" in calls[1]
+    assert {p.name for p in fq(project).glob("*.fastq.gz")} == set(FILES)
+    assert not list(fq(project).glob("*.fastq"))
+    assert not (fq(project) / ".sra" / RUN).exists()                  # .sra 已清理
+
+
+def test_auto_falls_back_to_sra_tools_when_ena_lacks_run(project, fake, capsys):
+    fake.ena = ena_tsv(files={})
+    assert go(project, []) == 0                                       # auto -> aria2 -> ENA 无 -> sra-tools
+    out = capsys.readouterr().out
+    assert "下载后端: aria2" in out and "回退 sra-tools" in out
+    assert {p.name for p in fq(project).glob("*.fastq.gz")} == set(FILES)
+    assert "fallback" in (Path("state") / "download_history.tsv").read_text()
+
+
+def test_ena_lacks_run_without_sratools_reports_error(project, fake, monkeypatch, tmp_path):
+    fake.ena = ena_tsv(files={})
+    (tmp_path / "fakebin" / "prefetch").unlink()
+    assert go(project, []) == 1
+    assert "ENA 没有" in (Path("download_status.tsv")).read_text()
+    assert "无法回退" in (Path("download_status.tsv")).read_text()
+
+
+def test_explicit_ena_backend_never_falls_back(project, fake):
+    fake.ena = ena_tsv(files={})
+    assert go(project, ["--backend", "wget"]) == 1
+    assert not any(c.startswith("prefetch") for c in fake.lines())
+
+
+def test_methods_ignored_for_other_backends(project, fake, capsys):
+    assert go(project, ["--backend", "aria2", "-m", "aws-http"]) == 0
+    assert "忽略 -m aws-http" in capsys.readouterr().err
+
+
+def test_missing_tool_for_explicit_backend(project, fake, tmp_path, capsys):
+    (tmp_path / "fakebin" / "aria2c").unlink()
+    assert go(project, ["--backend", "aria2"]) == 1
+    assert "找不到 aria2c" in capsys.readouterr().out
+
+
+def test_dry_run_prints_ena_commands(project, fake):
+    assert go(project, ["--backend", "aria2", "--dry-run"]) == 0
+    assert not list(fq(project).glob("*.fastq.gz"))
+    note = (Path("download_status.tsv")).read_text()
+    assert "--auto-file-renaming=false" in note and "SRR100_2.fastq.gz" in note
+
+
+def test_force_clears_leftovers(project, fake):
+    fq(project).mkdir(parents=True)
+    (fq(project) / f"{RUN}_1.fastq.gz").write_bytes(GZ1[:7])
+    (fq(project) / f"{RUN}_1.fastq.gz.aria2").write_bytes(b"c")
+    assert go(project, ["--backend", "aria2", "--force"]) == 0
+    assert (fq(project) / f"{RUN}_1.fastq.gz").read_bytes() == GZ1
