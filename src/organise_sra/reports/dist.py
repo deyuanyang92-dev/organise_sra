@@ -18,7 +18,7 @@ from ..io.sheets import write_report
 from ..io.tsv import num, read_tsv, write_tsv
 from ..io.xlsx import MAX_CELL
 from ..ncbi.parse import norm_taxid
-from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
+from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, today
 from .wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms
 
 NO_GENUS = "(no genus)"
@@ -105,6 +105,7 @@ def summary_table(table):
 
 
 def add_arguments(p):
+    add_project_dir(p)
     add_common(p)
     add_format(p)
     add_worms_argument(p)

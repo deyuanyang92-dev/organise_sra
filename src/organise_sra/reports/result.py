@@ -7,11 +7,12 @@ species keeps the NCBI name for records that are only identified to genus (e.g. 
 family / genus / species of species-level records use the WoRMS accepted name, records WoRMS did not match keep NCBI names.
 """
 
+from ..classify import norm_type
 from ..cli.parser import parse_strict
 from ..io.sheets import write_report
 from ..io.tsv import read_tsv, write_tsv
 from ..ncbi.parse import norm_taxid
-from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
+from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, today
 from .wormsmap import EXTRA_COLS, apply_row, load_worms
 
 COLS = ["family", "genus", "species", "category_derived", "Run", "Gb"]
@@ -27,10 +28,11 @@ def _gb(r):
 
 def result_rows(table, types=None, worms=None):
     """worms: None = NCBI 分类 (6 列); 给了 dict (即使为空) = --worms: 用 WoRMS 有效名并追加 EXTRA_COLS (见 wormsmap)."""
+    types = {norm_type(x) for x in types} if types else None     # 不分大小写, - 与 _ 等价
     wmap = {norm_taxid(k): v for k, v in (worms or {}).items()}
     out = []
     for r in table:
-        if types and r.get("category_derived") not in types:
+        if types and norm_type(r.get("category_derived", "")) not in types:
             continue
         row = {"family": r.get("family", ""), "genus": r.get("genus", ""), "species": r.get("species", ""),
                "category_derived": r.get("category_derived", ""), "Run": r.get("Run", ""), "Gb": _gb(r)}
@@ -43,6 +45,7 @@ def result_rows(table, types=None, worms=None):
 
 
 def add_arguments(p):
+    add_project_dir(p)
     add_common(p)
     add_format(p)
     p.add_argument("--type", help="only these category_derived values (comma separated), default all")

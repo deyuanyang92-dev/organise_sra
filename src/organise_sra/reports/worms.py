@@ -25,7 +25,7 @@ from ..classify import id_level
 from ..cli.parser import parse_strict
 from ..exceptions import DataError
 from ..io.tsv import read_tsv, write_tsv
-from ..paths import add_common, data_dir, summary
+from ..paths import add_common, add_project_dir, data_dir, summary
 
 URL = "https://www.marinespecies.org/rest/AphiaRecordsByName"
 COLS = ["TaxID", "query_name", "query_level", "AphiaID", "worms_status", "worms_valid_name", "worms_valid_AphiaID",
@@ -126,6 +126,7 @@ def build(tax_rows, matches, valid_matches):
 
 
 def add_arguments(p):
+    add_project_dir(p)
     add_common(p)
     p.add_argument("--marine-only", action="store_true", help="只匹配海洋种 (默认不限, 淡水/半咸水也查)")
 

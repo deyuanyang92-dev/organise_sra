@@ -49,6 +49,8 @@ class StrictParser(argparse.ArgumentParser):
 
     def add_argument(self, *names, **kw):
         if self._skip_dupes:               # inventory 把各步骤的选项并起来: 同名只登记一次
+            if names == ("project_dir",):   # 项目目录位置参数只属于后续命令; inventory 的位置参数是类群名
+                return None
             if any(n in self._seen for n in names):
                 return None
             self._seen.update(names)
@@ -92,6 +94,7 @@ def command_module(name):
 
 
 def add_inventory_arguments(p):
+    p.add_argument("taxon_pos", nargs="?", metavar="TAXON", help="类群名, 如 Polynoidae (等同 --taxon)")
     for n in INVENTORY_STEPS:
         command_module(n).add_arguments(p)
     command_module("worms").add_arguments(p)      # --marine-only; --worms 由 brief / dist 登记 (worms 步骤仅在 --worms 时跑)

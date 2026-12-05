@@ -9,7 +9,7 @@
 
 from . import layout
 from .cli.parser import parse_strict
-from .paths import add_common, data_dir, summary
+from .paths import add_common, add_project_dir, data_dir, summary
 
 REMOVABLE = ["table.tsv", "samples.tsv", "species_summary.tsv", "table.stamp.json"]
 
@@ -23,6 +23,7 @@ def clean(d, dry=False):
 
 
 def add_arguments(p):
+    add_project_dir(p)
     add_common(p)
     p.add_argument("--dry-run", action="store_true", help="只列出要删的文件, 不删")
 

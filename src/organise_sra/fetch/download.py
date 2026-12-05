@@ -36,11 +36,11 @@ import time
 import unicodedata
 from pathlib import Path
 
-from .. import layout, progress, source, typedict
+from .. import layout, progress, selection, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
 from ..cli.parser import parse_strict
 from ..exceptions import DataError, NotConfirmed, UsageError
-from ..fetch import backends, config, doctor, downloaders, longread, merge, partial, procs
+from ..fetch import backends, config, doctor, downloaders, longread, merge, partial, procs, tablemode
 from ..fetch import plan as plan_mod
 from ..fetch import summary as summary_mod
 from ..fetch.kingfisher import auto_methods, check, child_env, report
@@ -50,7 +50,8 @@ from ..io.tsv import columns, num, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.parse import parse_runinfo
 from ..paths import add_common, data_dir, identity, outdir_of, summary
-from ..source import add_file_argument, add_list_arguments
+from ..reports.wormsmap import add_worms_argument
+from ..source import add_file_argument, add_list_arguments, add_taxon_arguments
 
 # 不给 -m 时自动: 检查各方法所需程序 (tools.py), 按 ena-ascp > aws-http > prefetch > ena-ftp 取可用的;
 # ena-ascp 只在 ascp + 可用密钥 + EBI 33001 可达时加入. 2026-10-28 本机实测 (SRR12118866, 经 http 代理):
@@ -59,7 +60,7 @@ DEFAULT_METHODS = ["aws-http", "prefetch", "ena-ftp"]      # 检查失败时的�
 OLD_METHODS = ["aws-http", "aws-cp", "gcp-cp", "ena-ascp", "ena-ftp", "prefetch"]   # 旧脚本默认
 METHODS = ["aws-http", "prefetch", "aws-cp", "gcp-cp", "ena-ascp", "ena-ftp", "ngdc-ascp", "ngdc-http"]
 FORMATS = ["sra", "fastq", "fastq.gz", "fasta", "fasta.gz"]
-CORE_DESTS = ("target", "outdir", "formats", "type", "merge", "head_gb", "dry_run", "force")   # -h 精简帮助里列出的参数
+CORE_DESTS = ("target", "taxon", "outdir", "formats", "type", "top", "worms", "merge", "head_gb", "dry_run", "force")   # -h 精简帮助里列出的参数
 SHORT_DESC = "下载 SRA 数据 (默认 fastq.gz). TARGET 自动识别: 单个 accession、run/项目/样本清单文件、已有项目目录."
 EXAMPLES = """示例:
   organise-sra download SRR12118866                         单个 run -> ./fastq/
@@ -401,6 +402,8 @@ def add_arguments(p):
     p.add_argument("--full-help", action=HelpAction, full=True, help="显示全部参数")
     p.add_argument("--help-full", action=HelpAction, full=True, help=argparse.SUPPRESS)
     add_common(p)
+    add_taxon_arguments(p)
+    add_worms_argument(p)
     add_list_arguments(p)
     add_file_argument(p)
     lr = p.add_argument_group("按类型 / 限量下载 (给了 --long-read、--type 或 --max-gb 才启用; "
@@ -413,9 +416,9 @@ def add_arguments(p):
     lr.add_argument("--platform", help="再按平台筛 (逗号分隔): short / long / other 类别, 或具体平台 ILLUMINA DNBSEQ "
                                        "PACBIO_SMRT OXFORD_NANOPORE ...; 与 --type 取交集, 单独给也可")
     lr.add_argument("--list-types", action="store_true", help="打印 --type 可用的全部预设 (名称 | 说明 | 筛选条件) 后退出")
-    lr.add_argument("--max-project-gb", "--max-gb", dest="max_gb", type=float,
+    lr.add_argument("--max-project-gb", dest="max_gb", type=float,
                     help=f"每个输入 BioProject 的总量上限 GiB, 可为小数; 与 --long-read 合用默认 {DEFAULT_MAX_GB:g}, "
-                         "与 --type 合用或单独使用时默认不限量; 超限按 0/1 背包挑 run (--max-gb 是别名)")
+                         "与 --type 合用或单独使用时默认不限量; 超限按 0/1 背包挑 run (仅 -p / --runs 的 BioProject 模式)")
     lr.add_argument("--max-run-gb", type=float,
                     help="单个 run 的上限 GiB (SRA 大小), 超过的 run 不下载 (plan 里 reason=over_run_cap); "
                          "先于项目上限生效; 默认不限")
@@ -429,8 +432,13 @@ def add_arguments(p):
     lr.add_argument("--confirm-gb", type=float, default=DEFAULT_CONFIRM_GB,
                     help="计划总量超过此值 (GiB) 时, 即使给了 --yes 也须在终端确认 [%(default)g]")
     lr.add_argument("--yes", action="store_true", help="--long-read / --type / --max-gb 模式: 不询问, 直接下载")
+    sg = p.add_argument_group("现场筛选 (已盘点的项目目录 / --taxon; 与 select 同一套引擎和参数, 不能与 -p / --runs / --long-read 合用)")
+    sg.add_argument("--max-gb", dest="max_gb_flag", type=float,
+                    help="单个样本数据量上限 Gb [不限] (在 -p / --runs 的 BioProject 模式下它是 --max-project-gb 的旧别名, 已弃用)")
+    selection.add_selection_options(sg, skip=("type", "platform", "max-gb", "tag"))
     src = p.add_argument_group("输入 (--runs/-r/-p 都不给则用 <outdir>/lists/run_list_<tag>.txt)")
-    src.add_argument("--tag", default="default", help="select 步骤的 --tag [default]")
+    src.add_argument("--tag", help="run 清单标签 (lists/run_list_<tag>.txt): 给了筛选条件时为输出名 [按条件自动生成, 如 hifi_top3]; "
+                                   "没给则读已有清单 [default]")
     src.add_argument("--exclude", help="已下载 run 列表 (每行第一列), 跳过 (同旧脚本 --compared-files)")
     bk = p.add_argument_group("下载后端")
     dft = backends.DEFAULTS
@@ -520,6 +528,7 @@ def apply_target(a):
     t = getattr(a, "target", None)
     if not t:
         return
+    a.target = None                                                  # 幂等: cli 与 run() 都会调用
     if a.runs or a.run_identifiers or a.bioprojects or a.runinfo_file:
         raise UsageError("TARGET 不能与 --runs / -r / -p / --runinfo-file 同时给")
     path = Path(t)
@@ -540,6 +549,16 @@ def apply_target(a):
             a.bioprojects = ids.projects
 
 
+def prepare(a):
+    """cli 与 run() 共用 (幂等): 展开 TARGET, 判定表模式并解释 --max-gb."""
+    apply_target(a)
+    tablemode.resolve(a)
+
+
+def ensure_inventory(a):
+    return tablemode.ensure_inventory(a)
+
+
 def planned(a):
     """是否走 "先算计划再下载" 的模式 (--long-read / --type / --max-gb / --max-run-gb 任一)."""
     return bool(a.long_read or a.type or a.platform or a.max_gb is not None or a.max_run_gb is not None)
@@ -547,7 +566,9 @@ def planned(a):
 
 def check_long_read(a):
     """只看参数 (不碰网络和文件): 专有选项必须配 --long-read / --type / --max-gb, --max-gb 须为正数,
-    且只接受项目号 / RunInfo 文件."""
+    且只接受项目号 / RunInfo 文件. 表模式 (已盘点目录现场筛选) 另行检查."""
+    if getattr(a, "table_mode", False):
+        return tablemode.check(a)
     if a.long_read and a.type:
         raise UsageError("--long-read 与 --type 不能同用 (--long-read 自己按 HiFi/ONT 选)")
     if a.platform and a.long_read:
@@ -880,7 +901,7 @@ def run(a, eutils=None):
     if a.check_env:
         print("\n".join(doctor.report(a.conda_env or a.kingfisher_bin)))
         return 0
-    apply_target(a)
+    prepare(a)
     if a.methods and "auto" in a.methods:                            # -m auto = 内置回退链 (不指定 kingfisher 方法)
         if len(a.methods) > 1:
             raise UsageError("-m auto 不能与具体方法同用")
@@ -898,6 +919,10 @@ def run(a, eutils=None):
     a.ena_sra_cache = {}
     a.ena_cache = {}
     a.confirmed_now = False
+    if a.table_mode:                                                 # 已盘点目录: 先筛选 (--dry-run 到此为止)
+        rc = tablemode.run_selection(a)
+        if rc is not None:
+            return rc
     # 输入先解析: 非法条目 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
     ids = None
     dec = plan_mod.Decision("none")
@@ -936,10 +961,12 @@ def run(a, eutils=None):
     if not planned(a) and not dec.reused:
         d = data_dir(a)
     if ids is None and not planned(a):
-        path = layout.at(d, f"run_list_{a.tag}.txt")
+        path = layout.at(d, f"run_list_{a.tag or 'default'}.txt")
         if not path.exists():
             print(f"[06_download] 找不到 run 清单 {path}: 先运行 organise-sra select, 或用 --runs / -r / -p")
             return 1
+        if not a.tag:
+            print(f"[06_download] 没有给 --runs / -r / -p 和筛选条件: 使用盘点时的默认清单 {path}")
         from ..io.intable import read_ids
         got = read_ids(path, a.column, a.sheet)
         if got.invalid:

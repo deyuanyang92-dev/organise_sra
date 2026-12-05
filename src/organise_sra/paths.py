@@ -18,6 +18,11 @@ def add_name(p):
                                   "清单文件名或第一个项目号")
 
 
+def add_project_dir(p):
+    """已有项目目录的命令: 目录作位置参数 (organise-sra select Annelida_sra); --name / -o 仍可用."""
+    p.add_argument("project_dir", nargs="?", help="项目目录, 如 Annelida_sra (缺省: 当前目录是项目目录时用它; 也可用 --name / -o)")
+
+
 def add_common(p):
     add_name(p)
     p.add_argument("-o", "--outdir", "--output-directory", dest="outdir", help="输出目录, 默认 ./<name>_sra (清单模式 --runs/-r/-p 为当前目录)")
@@ -55,9 +60,10 @@ def name_of(a):
         return g("bioprojects")[0].upper()
     if g("run_identifiers"):
         return "runs"
-    if g("outdir"):
-        n = Path(g("outdir")).name
-        return n[:-4] if n.endswith("_sra") else n
+    for k in ("outdir", "project_dir"):
+        if g(k):
+            n = Path(g(k)).resolve().name
+            return n[:-4] if n.endswith("_sra") else n
     found = project.detect()
     if found is not None:
         return project.name_of(found)
@@ -81,6 +87,8 @@ def outdir_of(a):
     """-o 缺省: 类群模式 ./<name>_sra; 清单模式 (--runs/-r/-p) 为当前目录."""
     if a.outdir:
         return Path(a.outdir)
+    if getattr(a, "project_dir", None):
+        return Path(a.project_dir)
     if list_mode(a):
         return Path(".")
     if not _has_name(a):

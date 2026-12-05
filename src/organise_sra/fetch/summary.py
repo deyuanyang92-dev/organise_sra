@@ -46,7 +46,7 @@ def config_lines(a, runs, todo, excluded, info, fq):
     """生效配置摘要 (3-6 行); API key 只显示是否配置, 绝不输出值."""
     nproj = len(getattr(a, "bioprojects", None) or [])
     out = [f"目标   : {(f'{nproj} BioProject / ' if nproj else '')}{len(runs)} run -> {fq}"]
-    flt = [f"{k} {v}" for k, v in (("--type", a.type), ("--platform", a.platform), ("--max-gb", a.max_gb),
+    flt = [f"{k} {v}" for k, v in (("--type", a.type), ("--platform", a.platform), ("--max-project-gb", a.max_gb),
                                    ("--max-run-gb", a.max_run_gb), ("--long-read", a.long_read)) if v]
     if flt:
         out.append(f"筛选   : {'  '.join(flt)}  (待下载 {len(todo)}, 已排除 {excluded})")

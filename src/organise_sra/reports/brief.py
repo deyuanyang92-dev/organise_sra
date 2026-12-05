@@ -6,11 +6,12 @@ species 列只在鉴定到种时填 (id_level_derived=species); 只到属/科的
 --add 的列名取自 table.tsv (Excel 总表 Runs 页的列).
 """
 
+from ..classify import norm_type
 from ..cli.parser import parse_strict
 from ..exceptions import UsageError
 from ..io.sheets import write_report
 from ..io.tsv import read_tsv, write_tsv
-from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
+from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, today
 from .wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms
 
 BASE = ["family", "genus", "species", "data_type", "accession"]
@@ -18,12 +19,13 @@ BASE = ["family", "genus", "species", "data_type", "accession"]
 
 def brief_rows(table, types=None, add=(), worms=None):
     """worms: {TaxID: worms.tsv 行} 时用 WoRMS 有效名并追加 EXTRA_COLS (见 wormsmap); None 时与旧版逐字相同."""
+    types = {norm_type(x) for x in types} if types else None     # 不分大小写, - 与 _ 等价
     if worms is not None:
         table = apply_table(table, worms)
     extra = EXTRA_COLS if worms is not None else []
     out = []
     for r in table:
-        if types and r.get("category_derived") not in types:
+        if types and norm_type(r.get("category_derived", "")) not in types:
             continue
         sp = r.get("species", "") if r.get("id_level_derived") == "species" else ""
         row = {"family": r.get("family", ""), "genus": r.get("genus", ""), "species": sp,
@@ -36,6 +38,7 @@ def brief_rows(table, types=None, add=(), worms=None):
 
 
 def add_arguments(p):
+    add_project_dir(p)
     add_common(p)
     add_format(p)
     p.add_argument("--type", help="只要这些数据类型 (逗号分隔), 默认全部")
