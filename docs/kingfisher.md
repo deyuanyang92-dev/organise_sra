@@ -23,9 +23,9 @@ kingfisher get -r SRR12118866 -m aws-http -f fastq.gz # 测试
 `organise-sra download` 寻找 kingfisher 的顺序：`--kingfisher-bin`（可执行文件或环境目录）→ `--conda-env 名字`（在 `$CONDA_EXE`、`~/miniforge3`、`~/mambaforge`、`~/miniconda3`、`~/anaconda3`、`/opt/conda` 下的 `envs/` 中找）→ `$KINGFISHER` → 当前 PATH → 各 conda 安装下名为 `kingfisher` 的环境。**不需要先 `conda activate`**：会把该环境的 bin 放到 PATH 最前并设 `CONDA_PREFIX`（相当于激活），保证 fasterq-dump、aria2c、pigz 用同一环境的版本；`~/.aspera/sdk`（ascp）也加入 PATH。
 
 ```bash
-organise-sra tools                          # 检查: kingfisher 版本、各程序、ascp 试下载、可用方法
-organise-sra tools --conda-env kingfisher   # 指定环境;  --kingfisher-bin /path/to/env 亦可
-organise-sra tools --reprobe                # 重新试 ascp (例如刚打开代理软件的 TUN 模式)
+organise-sra doctor                         # 检查: kingfisher 版本、各程序、ascp 试下载、可用方法
+organise-sra doctor --conda-env kingfisher   # 指定环境;  --kingfisher-bin /path/to/env 亦可
+organise-sra doctor --reprobe               # 重新试 ascp (例如刚打开代理软件的 TUN 模式)
 organise-sra download --runs list.txt --conda-env kingfisher
 ```
 
@@ -182,7 +182,7 @@ rule kingfisher:
    - **密钥**：kingfisher 自带的 `asperaweb_id_dsa.openssh`（DSA）被 EBI 拒绝（`ssh -v` 显示 `Permission denied (publickey,password)`；ascp 报 `failed to authenticate`）。Aspera Transfer SDK 的 **`~/.aspera/sdk/aspera_bypass_rsa.pem`** 认证成功（`ascli config ascp info` 列出其路径，首次运行该命令时生成）。→ download 自动传 `--ascp-ssh-key ~/.aspera/sdk/aspera_bypass_rsa.pem`。
    - **直连**：TCP 33001 每次都通、SSH 横幅正常，但 ascp 日志（`ascp -DD -L 目录`）显示约 3/4 次卡在 `Key Ex: Initiating curve25519`，45 s 后 `SSH connection startup failed` → `Unable to connect via SSH`。参数无关（`-QT`/`-T`/`-k 2` 都有成功和失败）。成功时数据走 UDP 正常（4 MB 20 s）。判断：跨境 SSH 握手被随机干扰。
    - **经代理**：系统 ssh 用 `ProxyCommand nc -X connect -x 127.0.0.1:7890` 每次都能认证；用 proxychains-ng 只把 ascp 的 TCP 送进 FlClash 后 SSH 也稳定，但随后 `Client unable to connect to server (check UDP port and firewall)`：EBI 把 UDP 数据发往 SSH 来源 IP（代理出口），所以 TCP 走代理、UDP 直连的混合方式不可行。
-   - **结论**：ascp 要稳定，只能 TCP 和 UDP 都走同一路径——直连质量好的网络，或代理软件开 **TUN（虚拟网卡）模式**（FlClash 设置里打开）后 `organise-sra tools --reprobe`。否则每个 run 会白等约 50 s 才退到 aws-http，所以检查不通过就不启用 ena-ascp。
+   - **结论**：ascp 要稳定，只能 TCP 和 UDP 都走同一路径——直连质量好的网络，或代理软件开 **TUN（虚拟网卡）模式**（FlClash 设置里打开）后 `organise-sra doctor --reprobe`。否则每个 run 会白等约 50 s 才退到 aws-http，所以检查不通过就不启用 ena-ascp。
    - 端口探测不可靠：只测 33001 横幅会误判为可用，因此 tools 改为真实试下载。
 5. **mamba 升级时 `libstdcxx ... files were already present`** 警告：conda-forge 包间文件重叠，升级后 kingfisher 0.5.0 正常运行，可忽略。
 6. **旧脚本问题（已在 download 中修正）**：`kingfisher_batchv1.py` 在线程里 `sys.exit()` 只结束该线程，失败不会被汇总；`--run-identifiers-list` 分支漏传 md5 选项；V1/V2 检查只认 `.fastq`，`fastq.gz` 下载后被当成缺失；V2 用 `cwd=` 而不能指定 `--output-directory`（0.4.0 前的限制）。

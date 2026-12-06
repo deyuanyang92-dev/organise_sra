@@ -102,7 +102,7 @@ def test_doctor_exits_0_without_kingfisher_and_tools_alias_is_gone(fakes, capsys
     from organise_sra.cli.main import main as cli_main
     assert doctor.main(["--no-probe"]) == 0
     out = capsys.readouterr().out
-    assert all(t in out for t in ("aria2c", "axel", "sracat-rs", "kingfisher")) and "\x1b" not in out
+    assert all(t in out for t in ("aria2c", "axel", "kingfisher")) and "\x1b" not in out
     assert doctor.main(["--no-probe", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["methods_ok"] is not None
     assert cli_main(["tools", "--no-probe", "--no-log"]) == 2

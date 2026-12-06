@@ -5,7 +5,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "organise_sra"
 PKG = "organise_sra"
-SHIMS = {  # 旧路径 -> 新路径 (P6 删除)
+REMOVED = {  # 旧路径 -> 新路径 (P6 已删除, 不得再出现)
     "steps.runinfo": "catalog.runinfo",
     "steps.annotate": "catalog.annotate",
     "steps.taxonomy": "catalog.taxonomy_step",
@@ -105,22 +105,19 @@ def test_no_dynamic_import():
     assert bad == []
 
 
-def test_src_does_not_import_shim_paths():
-    old = {f"{PKG}.{k}" for k in SHIMS}
+def test_src_does_not_import_removed_paths():
+    old = {f"{PKG}.{k}" for k in REMOVED}
     bad = []
     for p in py_files():
-        if p.relative_to(SRC).as_posix() in {f"{k.replace('.', '/')}.py" for k in SHIMS}:
-            continue                                         # 垫片文件自己
         bad += [f"{p.relative_to(SRC)}:{ln} -> {m}" for m, ln in imports(p) if m in old]
     assert bad == []
 
 
-def test_shims_are_same_module_object():
-    import importlib
-    for old, new in SHIMS.items():
-        a = importlib.import_module(f"{PKG}.{old}")
-        b = importlib.import_module(f"{PKG}.{new}")
-        assert a is b, old
+def test_removed_shim_files_do_not_exist():
+    left = [k for k in REMOVED if (SRC / f"{k.replace('.', '/')}.py").exists()]
+    left += [d for d in ("io", "reports", "steps", "taxa") if (SRC / d).exists()
+             and any(p.suffix == ".py" for p in (SRC / d).rglob("*.py"))]
+    assert left == []
 
 
 LAYER = {"core": 0, "ncbi": 1, "taxonomy": 2, "catalog": 3, "curate": 4, "acquire": 5, "cli": 6}
@@ -134,16 +131,10 @@ def layer_of(mod):
     return LAYER.get(parts[1], TOP_LEVEL_LAYER.get(parts[1]))
 
 
-def shim_files():
-    return {SRC / f"{k.replace('.', '/')}.py" for k in SHIMS}
-
-
 def test_layers_import_only_downward():
     """规则 1: 一层只 import 更低层 (同层允许; 同层环由下一条查). 强制 L0–L5; cli 在 P5 后加."""
     bad = []
     for p in py_files():
-        if p in shim_files():
-            continue
         me = layer_of(modname(p))
         if me is None or me > 5:
             continue
@@ -156,8 +147,6 @@ def test_layers_import_only_downward():
 
 def _lower_files():
     for p in py_files():
-        if p in shim_files():
-            continue
         me = layer_of(modname(p))
         if me is not None and me <= 5:
             yield p
@@ -218,7 +207,7 @@ def test_no_lazy_imports_in_l0_l4():
 
 def test_no_noqa_f401_reexports():
     """规则 4: 不靠 noqa F401 做再导出."""
-    bad = [f"{p.relative_to(SRC)}:{i}" for p in py_files() if p not in shim_files()
+    bad = [f"{p.relative_to(SRC)}:{i}" for p in py_files()
            for i, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if "noqa" in ln and "F401" in ln]
     assert bad == [], bad
 

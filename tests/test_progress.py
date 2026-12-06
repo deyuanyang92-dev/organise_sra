@@ -157,6 +157,18 @@ def test_failed_line_has_reason_and_log_path(tmp_path):
     assert t.rstrip().endswith("logs/ERR1.log") and "(见" not in t
 
 
+def test_quiet_failure_and_streak_lines_go_to_stderr(tmp_path, capsys):
+    runs = [f"ERR{i}" for i in range(1, 7)]
+    r, o = mk(tmp_path, False, runs=runs)
+    r.quiet = True
+    r.start("ERR1")
+    for x in runs[:STREAK]:
+        r.finish(x, {"Run": x, "status": "failed", "note": "aria2 退出码 3: a.gz (Resource not found)"})
+    cap = capsys.readouterr()
+    assert o.getvalue() == "" and cap.out == ""
+    assert "ERR1 failed |" in cap.err and "!! 连续 5 个 run 失败" in cap.err
+
+
 def test_streak_warning_after_five_failures_then_reset(tmp_path):
     runs = [f"ERR{i}" for i in range(1, 8)]
     r, o = mk(tmp_path, False, runs=runs)

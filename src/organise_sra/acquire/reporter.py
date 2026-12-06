@@ -94,6 +94,10 @@ class Reporter:
         """打印一整行; TTY 下先擦掉刷新区、打印、再画回."""
         if self.quiet and not force:
             return
+        if self.quiet:                                # -q: 失败行与连续失败预警仍要看到, 走 stderr
+            sys.stderr.write(msg + "\n")
+            sys.stderr.flush()
+            return
         with self.lock:
             self._erase()
             self._write(msg + "\n")

@@ -1,6 +1,7 @@
 import pytest
 from conftest import FIX, TAXON
 
+from organise_sra import __version__
 from organise_sra.cli import main as cli
 from organise_sra.core.exceptions import UsageError
 from organise_sra.curate import pipeline
@@ -44,4 +45,4 @@ def test_unknown_command(argv, capsys, tmp_path, monkeypatch):
 
 def test_help_and_version(capsys):
     assert cli.main([]) == 0 and "organise-sra inventory" in capsys.readouterr().out
-    assert cli.main(["--version"]) == 0 and "organise-sra 0." in capsys.readouterr().out
+    assert cli.main(["--version"]) == 0 and f"organise-sra {__version__}" in capsys.readouterr().out

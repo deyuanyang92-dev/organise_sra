@@ -19,11 +19,11 @@ from ..core.tool_env import TOOLS, ascp_key, find_tool, subprocess_env
 SCHEMA = 1
 TTL_HOURS = 6
 PROBE_TIMEOUT = 15      # kingfisher 冷启动 --version 实测约 6 秒 (5 秒会误判不可用)
-EXTRA_TOOLS = ("ascp", "sracat-rs", "kingfisher")
+EXTRA_TOOLS = ("ascp", "kingfisher")
 ENGINES = ("aria2c", "axel", "curl", "wget")
 HINTS = {
     "aria2c": "aria2", "axel": "axel", "prefetch": "sra-tools", "fasterq-dump": "sra-tools",
-    "sracat-rs": "sracat-rs", "kingfisher": "kingfisher", "iseq": "iseq", "pigz": "pigz",
+    "kingfisher": "kingfisher", "iseq": "iseq", "pigz": "pigz",
 }
 ASCP_HINT = "ascli config ascp install 或 mamba install -c hcc aspera-cli"
 
