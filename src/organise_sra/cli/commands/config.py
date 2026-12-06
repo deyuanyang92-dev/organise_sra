@@ -72,7 +72,10 @@ def split_key(key):
         return ("tools", flat) if flat == "iseq" else ("download", flat)
     if sec == "tools" and name == "kingfisher_env":          # tools.kingfisher_env = download.conda_env 的别名
         sec = "download"
-    if sec == "ncbi":
+    if sec == "network":
+        if name != "proxy":
+            raise UsageError("未知 network 键; 可用: proxy")
+    elif sec == "ncbi":
         if name not in config.NCBI_KEYS:
             raise UsageError(f"未知 ncbi 键 {name!r}; 可用: {', '.join(config.NCBI_KEYS)}")
     elif sec == "download":
@@ -180,6 +183,7 @@ def do_show(a):
     for k in config.TOOL_KEYS:
         path, src, status = resolve_tool(k)
         print(f"  {config.v2_path(k):<24} {path or '-':<40} [{src or '-'}{' 来自 v1 迁移' if migrated and src == 'config' else ''}] {status}")
+    print(f"[network] proxy = {data['network'].get('proxy', 'auto')} [config/default]")
     print("[ncbi]  (优先级: 命令行 > 环境变量 NCBI_EMAIL / NCBI_API_KEY > 本文件 ncbi 段 > 旧 ncbi.json)")
     for line in ncbi_lines():
         print(line)
@@ -210,7 +214,9 @@ def do_init(a):
 def do_set(a):
     sec, name = split_key(a.key)
     data = config.read()
-    if sec == "ncbi":
+    if sec == "network":
+        val = config.check_proxy(a.value)
+    elif sec == "ncbi":
         val = config.check_ncbi(name, a.value)
     elif sec == "tools":
         val = config.check_tool(shown := name, a.value)

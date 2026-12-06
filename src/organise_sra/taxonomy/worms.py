@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from ..core import runlog
+from ..core import network, runlog
 from ..core.args import parse_strict
 from ..core.exceptions import DataError
 from ..core.io.tsv import read_tsv, write_tsv
@@ -43,7 +43,7 @@ def environment(rec):
 def http_get(url, tries=3):
     for i in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"Accept": "application/json"}),
+            with network.opener().open(urllib.request.Request(url, headers={"Accept": "application/json"}),
                                         timeout=60) as r:
                 body = r.read().decode("utf-8")
                 return "[]" if r.status == 204 or not body.strip() else body

@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from time import sleep
 
-from ...core import procs
+from ...core import debug, procs
 from ...core import progress as progress_mod
 from ...core.tool_env import subprocess_env
 from ..formats import plain_fastq, sra_only
@@ -189,11 +189,13 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
             out.hops, out.failed = hops, failed
             return out
         if out.missing:
+            debug.trace(f"source fallback {run}: {src}: {out.why} (resource missing)")
             hops.append((src, out.why))
         else:
             # 找到了文件但下载 / md5 / 大小 / 转换失败: 记下原因, 继续换下一个源 (坏文件已由 fetch_file 删除或留作续传).
             # 磁盘满、Ctrl-C 换源没有意义, 直接结束; 外层 (download_backend) 仍会按 --retries 整条链重试.
             hops.append((src, f"{src}/{name} ({out.why})" if out.why else src))
+            debug.trace(f"source fallback {run}: {src}: {out.why} (attempt failed)")
             failed.add(src)
             if procs.STOP.is_set() or progress_mod.classify_failure(None, out.why) in ("disk", "interrupted"):
                 break

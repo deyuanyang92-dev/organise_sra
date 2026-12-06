@@ -10,7 +10,7 @@ from organise_sra.acquire.backends import kingfisher
 from organise_sra.cli import main as cli
 from organise_sra.cli.commands import config as configcmd
 from organise_sra.cli.commands import download
-from organise_sra.core import config, tool_env
+from organise_sra.core import config, network, tool_env
 from organise_sra.core.args import namespace_for
 from organise_sra.core.exceptions import UsageError
 from organise_sra.core.io.tsv import write_list, write_tsv
@@ -120,12 +120,12 @@ def test_conda_info_base_failure_is_safe(tmp_path, monkeypatch):
 
 def test_child_env_puts_env_bin_first_and_sets_conda_prefix(tmp_path, monkeypatch):
     exe = _fake_kf_env(tmp_path)
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    monkeypatch.setenv("all_proxy", "socks5://x:1")
+    monkeypatch.setattr(network, "_preflight", lambda: None)
+    proxy_env = network.child_env({"PATH": "/usr/bin:/bin", "all_proxy": "socks5://x:1"})
+    assert "all_proxy" not in proxy_env
     env = kingfisher.child_env(str(exe))
     assert env["PATH"].split(os.pathsep)[0] == str(exe.parent)
     assert env["CONDA_PREFIX"] == str(exe.parent.parent)
-    assert "all_proxy" not in env
 
 
 def _ns(**kw):

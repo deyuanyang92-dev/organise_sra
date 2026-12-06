@@ -9,7 +9,7 @@ from conftest import TAXON
 from organise_sra.acquire import engine
 from organise_sra.acquire.backends import kingfisher as tools
 from organise_sra.cli.commands import download
-from organise_sra.core import tool_env
+from organise_sra.core import network, tool_env
 from organise_sra.core.exceptions import DataError, UsageError
 
 # 假 kingfisher: 按 -r 写成对 fastq.gz; run 名含 FAIL 时退出 1; 记录每次调用的参数
@@ -134,10 +134,21 @@ def test_run_files_and_socks_proxy(tmp_path, monkeypatch):
         (tmp_path / n).write_text("x")
     assert [p.name for p in engine.run_files(tmp_path, "SRR1", ["fastq.gz"])] == ["SRR1_1.fastq.gz",
                                                                                     "SRR1_2.fastq.gz"]
-    monkeypatch.setenv("all_proxy", "socks://127.0.0.1:7890/")
-    monkeypatch.setenv("https_proxy", "http://127.0.0.1:7890/")
+    network.configure("auto")
+    monkeypatch.setattr(network.socket, "create_connection", lambda *a, **k: _SocketContext())
+    env = network.child_env({"all_proxy": "socks://127.0.0.1:7890/",
+                             "https_proxy": "http://127.0.0.1:7890/", "PATH": "/usr/bin"})
+    assert "all_proxy" not in env and env["https_proxy"]
     env = tools.child_env("/x/bin/kingfisher")
-    assert "all_proxy" not in env and env["https_proxy"] and env["PATH"].startswith("/x/bin")
+    assert env["PATH"].startswith("/x/bin")
+
+
+class _SocketContext:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
 
 
 def fake_env(tmp_path, progs):

@@ -8,7 +8,7 @@ from organise_sra.acquire import choose as ch
 from organise_sra.acquire import registry, request
 from organise_sra.acquire.backends.base import REGISTRY
 from organise_sra.cli.commands import download
-from organise_sra.core import config, tool_env
+from organise_sra.core import config, network, tool_env
 from organise_sra.core.args import namespace_for
 from organise_sra.core.exceptions import UsageError
 
@@ -95,10 +95,11 @@ def test_subprocess_env_path_and_proxy(tmp_path, monkeypatch):
     b.mkdir(parents=True)
     exe = b / "kingfisher"
     exe.write_text("")
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    monkeypatch.setenv("all_proxy", "socks5://x:1")
+    monkeypatch.setattr(network, "_preflight", lambda: None)
+    proxy_env = network.child_env({"PATH": "/usr/bin:/bin", "all_proxy": "socks5://x:1"})
+    assert "all_proxy" not in proxy_env
     env = tool_env.subprocess_env(str(exe))
-    assert env["PATH"].split(os.pathsep)[0] == str(b) and "all_proxy" not in env
+    assert env["PATH"].split(os.pathsep)[0] == str(b)
     assert "CONDA_PREFIX" not in env or env["CONDA_PREFIX"] != str(b.parent)
     env2 = tool_env.subprocess_env(str(exe), conda_prefix=True)
     assert env2["CONDA_PREFIX"] == str(b.parent) and env2["PATH"].split(os.pathsep)[0] == str(b)

@@ -15,7 +15,7 @@ from organise_sra.acquire.backends import base, native
 from organise_sra.acquire.backends import kingfisher as kf_mod
 from organise_sra.acquire.sources import ena
 from organise_sra.cli.commands import download
-from organise_sra.core import tool_env
+from organise_sra.core import network, tool_env
 from organise_sra.core.exceptions import UsageError
 
 RUN = "SRR100"
@@ -367,9 +367,11 @@ def test_threads_connections_backend_args_in_commands(project, fake):
                         "--backend-args=--header='X-A: a b'"]) == 0
     c = fake.lines()[0]
     assert "-x 6 -s 6" in c and "--max-overall-download-limit=1M" in c and "--header=X-A: a b" in c
+    network.configure("env")
     cmd = native.ena_cmd("aria2", "https://h/x_1.fastq.gz", Path("/q"), 99, ["--header=X-A: a b"])
     assert cmd[cmd.index("-x") + 1] == "16" and "--header=X-A: a b" in cmd and cmd[-1].endswith("x_1.fastq.gz")
     assert native.ena_cmd("wget", "https://h/x", Path("/q"), 4, ["--limit-rate=1m"])[:4] == ["wget", "-c", "-nv", "--limit-rate=1m"]
+    network.configure("auto")
 
 
 def test_sratools_threads_and_fasterq_args(project, fake):

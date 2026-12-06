@@ -30,7 +30,8 @@ import sys
 from .. import __version__
 from ..acquire import tablemode
 from ..catalog import source
-from ..core import paths, runlog
+from ..core import config as config_file
+from ..core import debug, network, paths, runlog
 from ..core.args import Config
 from ..core.exceptions import OrganiseSraError, UsageError
 from ..curate import pipeline
@@ -96,6 +97,20 @@ def _run_ns(ns, argv):
         ns.taxon = ns.taxon_pos
     paths.check_target(ns)                                          # TARGET 不存在 / 类型不对: 不建任何文件
     cfg = Config.from_namespace(ns)
+    previous_policy = network.current_policy()
+    stored_network = config_file.read().get("network", {})
+    explicit_proxy = getattr(ns, "proxy", None)
+    legacy_proxy = getattr(ns, "ncbi_proxy", None)
+    policy = explicit_proxy if explicit_proxy is not None else legacy_proxy or stored_network.get("proxy", "auto")
+    policy = config_file.check_proxy(policy)
+    network.configure(policy)
+    debug.enable(getattr(ns, "debug", False))
+    proxy_before = debug.proxy_snapshot() if getattr(ns, "debug", False) else None
+    if getattr(ns, "debug", False):
+        debug.emit(f"network snapshot: {proxy_before}")
+        source_name = "CLI" if explicit_proxy is not None or legacy_proxy else "config" if stored_network.get("proxy") else "default"
+        debug.emit(f"proxy source: {source_name}")
+        debug.emit(f"SRA Toolkit /http/proxy/enabled: {debug.sratoolkit_proxy_setting()}")
     if hasattr(ns, "run_identifiers") or hasattr(ns, "taxon"):      # 输入源参数先查, 出错时不建任何文件
         need = ns.cmd in ("fetch", "genome") or (ns.cmd == "inventory" and "runinfo" in pipeline.plan_steps(ns))
         source.preflight(ns, need=need)
@@ -118,6 +133,12 @@ def _run_ns(ns, argv):
         runlog.info(f"exit: {rc}: {e}")
         raise
     finally:
+        if getattr(ns, "debug", False):
+            proxy_after = debug.proxy_snapshot()
+            debug.emit(f"proxy environment after command: {proxy_after}")
+            debug.emit(f"proxy environment diff: {debug.proxy_diff(proxy_before, proxy_after)}")
+        network.configure(previous_policy)
+        debug.enable(False)
         paths.set_quiet(False)
         runlog.finish(rc)
 

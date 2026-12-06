@@ -3,7 +3,8 @@
 - 身份: --email/--api-key 参数 > 环境变量 NCBI_EMAIL / NCBI_API_KEY > ~/.config/organise_sra/ncbi.json; key 不打印.
 - 限速: 请求的发起间隔 有 key 0.11 s, 无 key 0.35 s (NCBI 上限 10/3 次每秒); 线程安全, 可并行取页
   (efetch_history / map_parallel: 无 key 3 路, 有 key 8 路; 大页面服务器生成要数秒, 并行收益大).
-- 连接: proxy="auto" (默认) 先试直连 NCBI, 不通再用环境代理. 2026-10-28 本机实测: 经 http 代理每次请求
+- 连接: 所有请求共用 core.network 进程代理策略; auto 使用可达的环境代理, 代理不可达时才在本进程降级直连.
+  2026-10-28 本机实测: 经 http 代理每次请求
   固定多 ~3.5 s (esearch 直连 0.5 s / 代理 4 s; 4.4 MB efetch 直连 7.5 s / 代理 11 s). 也可 ORGANISE_SRA_PROXY=direct|env.
 - 失败: HTTP 错误、HTML 错误页、JSON "error"、XML <ERROR> 都算失败, 指数退避重试, 仍失败抛 EutilsError.
 - transport 可注入 (测试用): callable(url) -> str.
@@ -22,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..core import config as cfgmod
-from ..core import runlog
+from ..core import network, runlog
 from ..ncbi.parse import xml_root
 
 BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
@@ -73,34 +74,16 @@ def mask_key(key):
     return f"{key[:4]}****{key[-4:]}" if len(key) >= 20 else "****"
 
 
-DIRECT_MAX = 1200      # 直连时请求 (URL 或 POST 体) 超过此字节数改走代理: 2026-10-28 实测本机直连 NCBI,
-                       # 1300 B 的 POST 正常, 1400 B 起卡 20 s 后 HTTP 408 (GET 长 URL 同样卡死), 疑为路径 MTU 黑洞
-_OPENERS = {"direct": urllib.request.build_opener(urllib.request.ProxyHandler({})),
-            "env": urllib.request.build_opener()}
-_MODE: dict = {}
+DIRECT_MAX = 1200      # 批量查询保持短请求; 该常量不再影响代理路径选择.
 
 
 def connection_mode(want=None):
-    """-> 'direct' 或 'env'. auto: 直连 einfo 5 s 内成功则直连 (每进程只测一次)."""
-    want = want or os.environ.get("ORGANISE_SRA_PROXY", "auto")
-    if want in _OPENERS:
-        return want
-    if "auto" not in _MODE:
-        try:
-            with _OPENERS["direct"].open(BASE + "einfo.fcgi?retmode=json&db=sra", timeout=5) as r:
-                r.read(100)
-            _MODE["auto"] = "direct"
-        except Exception:
-            _MODE["auto"] = "env"
-    return _MODE["auto"]
+    """Compatibility helper returning the configured process policy."""
+    return want or network.current_policy()
 
 
 def _urlopen(url, data=None, mode=None):
-    m = connection_mode(mode)
-    if m == "direct" and mode is None and os.environ.get("ORGANISE_SRA_PROXY", "auto") == "auto" \
-            and len(data or url) > DIRECT_MAX:
-        m = "env"
-    with _OPENERS[m].open(url, data=data, timeout=180) as r:
+    with network.opener().open(url, data=data, timeout=180) as r:
         return r.read().decode("utf-8", errors="replace")
 
 
@@ -180,8 +163,7 @@ class Eutils:
             self._wait()
             try:
                 if self.transport is _urlopen:
-                    # 直连连续失败 2 次后改走环境代理 (2026-10-28 Annelida taxonomy 直连遇 HTTP 408)
-                    body = _urlopen(url, data, mode="env" if i >= 2 else None)
+                    body = _urlopen(url, data)
                 else:
                     body = self.transport(url, data) if data else self.transport(url)
                 err = _error_in(body, expect)

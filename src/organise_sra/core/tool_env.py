@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import config, procs
+from . import config, network, procs
 
 CONDA_BASES = ("~/miniforge3", "~/mambaforge", "~/miniconda3", "~/anaconda3", "/opt/conda")
 NAMED_ENVS = ("srabench", "kingfisher", "iseq")        # 先查这几个名字的 conda 环境, 再扫全部环境
@@ -120,7 +120,7 @@ def discover(hint=None):
 def subprocess_env(exe, conda_prefix=False):
     """子进程环境: 把 exe 所在目录放到 PATH 最前 (等同 conda activate); socks 形式 all_proxy 去掉 (aria2c 不支持).
     conda_prefix=True (kingfisher): 另设 CONDA_PREFIX, 并把 ~/.aspera/sdk 等含 ascp 的目录加进 PATH."""
-    env = dict(os.environ)
+    env = network.child_env()
     bin_dir = str(Path(exe).parent)
     dirs = list(dict.fromkeys([bin_dir, *config.tool_dirs()]))     # 配置过的其它工具 (ascp / prefetch ...) 的目录一并放进去
     if conda_prefix:
@@ -128,7 +128,4 @@ def subprocess_env(exe, conda_prefix=False):
                  if (d / "ascp").exists() and str(d) not in dirs]
         env["CONDA_PREFIX"] = str(Path(bin_dir).parent)
     env["PATH"] = os.pathsep.join([*dirs, env.get("PATH", "")])
-    for k in ("all_proxy", "ALL_PROXY"):
-        if env.get(k, "").lower().startswith("socks"):
-            env.pop(k)
     return env

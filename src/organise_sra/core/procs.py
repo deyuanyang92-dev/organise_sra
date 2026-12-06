@@ -12,6 +12,9 @@ import signal
 import subprocess
 import sys
 import threading
+from pathlib import Path
+
+from . import debug
 
 STOP = threading.Event()
 _LOCK = threading.Lock()
@@ -64,6 +67,8 @@ def _forget(p):
 
 def run(cmd, **kw):
     """subprocess.run 的替身 (只支持 stdout/stderr/env/cwd 等 Popen 参数) -> CompletedProcess."""
+    debug.trace(f"child start path={cmd[0] if cmd else ''} argv={cmd}")
+    output_log = kw.get("stdout")
     p = spawn(cmd, **kw)
     try:
         p.wait()
@@ -73,12 +78,23 @@ def run(cmd, **kw):
         raise
     finally:
         _forget(p)
+    debug.trace(f"child exit path={cmd[0] if cmd else ''} code={p.returncode}")
+    if debug.ENABLED and kw.get("stderr") is subprocess.STDOUT and getattr(output_log, "name", None):
+        try:
+            path = Path(output_log.name)
+            with path.open("rb") as stream:
+                stream.seek(max(0, path.stat().st_size - 4096))
+                summary = stream.read().decode("utf-8", errors="replace")[-500:]
+            debug.trace(f"child stderr/log summary: {summary}")
+        except OSError as exc:
+            debug.trace(f"child stderr/log summary unavailable: {type(exc).__name__}: {exc}")
     return subprocess.CompletedProcess(cmd, p.returncode)
 
 
 def capture(cmd, text=True, timeout=None, **kw):
     """跑一个短命令并取输出 -> CompletedProcess(stdout, stderr). 超时抛 subprocess.TimeoutExpired (进程组已杀);
     退出码非 0 不抛; env / cwd 等 Popen 参数照传."""
+    debug.trace(f"child start path={cmd[0] if cmd else ''} argv={cmd}")
     kw["stdout"] = subprocess.PIPE
     kw["stderr"] = subprocess.PIPE
     kw["universal_newlines"] = bool(text)
@@ -91,6 +107,7 @@ def capture(cmd, text=True, timeout=None, **kw):
         raise
     finally:
         _forget(p)
+    debug.trace(f"child exit path={cmd[0] if cmd else ''} code={p.returncode} stderr={debug.sanitize((err or '')[-500:])}")
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 

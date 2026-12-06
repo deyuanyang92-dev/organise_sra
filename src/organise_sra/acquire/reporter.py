@@ -338,3 +338,15 @@ class Reporter:
             if self.tty and not self.quiet:
                 self._write("\x1b[?25h")      # 无论怎么退出都把光标还给终端
         return False
+
+
+def current(a):
+    """Return the reporter attached to a download namespace, if present."""
+    return getattr(a, "reporter", None)
+
+
+def start_run(a, run, source, downloader):
+    """Notify the active reporter that one run is starting."""
+    reporter = current(a)
+    if reporter:
+        reporter.start(run, source, downloader)

@@ -3,9 +3,10 @@ import re
 import urllib.parse
 import urllib.request
 
+from ...core import network
 from .ncbi_sdl import row_sra_files
 
-_ENA_FIELDS = "run_accession,fastq_ftp,fastq_md5,fastq_bytes,sra_ftp,sra_md5,sra_bytes"
+_ENA_FIELDS = "run_accession,fastq_ftp,fastq_md5,fastq_bytes,submitted_ftp,submitted_md5,sra_ftp,sra_md5,sra_bytes"
 
 
 ENA_API = ("https://www.ebi.ac.uk/ena/portal/api/filereport?accession={run}&result=read_run"
@@ -20,13 +21,20 @@ ENA_CHUNK = 50                                   # 一次 ENA 查询的 run 数 
 
 
 def http_text(url, timeout=60):
-    with urllib.request.urlopen(url, timeout=timeout) as r:     # 走环境里的 http(s)_proxy
+    with network.opener().open(url, timeout=timeout) as r:
         return r.read().decode("utf-8", errors="replace")
 
 
 def row_files(row):
-    """filereport 的一行 (dict) -> [(https 网址, md5, 字节数)]; 没有 fastq 返回 []."""
+    """filereport 的一行 (dict) -> [(https 网址, md5, 字节数)]; 没有 fastq 使用已提交的 FASTQ 直链."""
     urls, md5s, sizes = (row.get(k, "").split(";") for k in ("fastq_ftp", "fastq_md5", "fastq_bytes"))
+    if not urls or not urls[0]:
+        submitted = [u for u in row.get("submitted_ftp", "").split(";") if u and re.search(r"\.(?:fastq|fq)\.gz$", u, re.I)]
+        checksums = row.get("submitted_md5", "").split(";")
+        if not submitted:
+            return []
+        return [("https://" + re.sub(r"^(ftp|https?)://", "", u), checksums[i] if len(checksums) == len(row.get("submitted_ftp", "").split(";")) else "", 0)
+                for i, u in enumerate(row.get("submitted_ftp", "").split(";")) if u in submitted]
     if not urls or not urls[0] or not (len(urls) == len(md5s) == len(sizes)):
         return []
     return [("https://" + re.sub(r"^(ftp|https?)://", "", u), m, int(s)) for u, m, s in zip(urls, md5s, sizes)]

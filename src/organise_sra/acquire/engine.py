@@ -1,8 +1,4 @@
-"""download 引擎: run(a) 总流程 + 单个 run 的下载 (kingfisher / 原生后端 / 部分下载).
-
-可被测试替换的调用 (download_one / _download_one / download_backend / run_pool) 都经本模块全局名解析,
-monkeypatch 目标即 organise_sra.acquire.engine.X.
-"""
+"""下载流程与每个 run 的后端调度。"""
 import copy
 import datetime
 import shutil
@@ -12,7 +8,7 @@ from pathlib import Path
 
 from ..catalog import source, typedict
 from ..catalog.classify import empty_notice, split_empty
-from ..core import config, layout, procs, progress, tool_env
+from ..core import config, debug, layout, procs, progress, tool_env
 from ..core.exceptions import UsageError
 from ..core.io.intable import read_ids
 from ..core.io.tsv import columns, num, read_tsv, write_tsv
@@ -30,6 +26,8 @@ from .plan import print_types
 from .pool import LOCK, read_done, run_pool, target_text, write_done
 from .registry import REGISTRY
 from .reporter import Reporter
+from .reporter import current as current_reporter
+from .reporter import start_run as reporter_start
 from .request import DEFAULT_METHODS, bioproject_runs, planned, read_exclude
 from .sources.ena import ENA_CHUNK, ena_batch
 from .transports.base import SIDECARS, parse_rate
@@ -67,7 +65,6 @@ def run(a, eutils=None):
         rc = tablemode.run_selection(a)
         if rc is not None:
             return rc
-    # 输入先解析: 非法 Run / 项目号 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
     ids = None
     dec = plan_mod.Decision("none")
     inputs = {}
@@ -222,7 +219,6 @@ def run(a, eutils=None):
 
     ran_batch = False
     if a.backend_name in ENGINES and a.source in ("auto", "ena-fastq", "ena-sra") and not a.check_only:
-        # ENA 文件信息在并发池之前批量查好
         need = [r for r in todo if (a.force or not (fq / ".done" / f"{r}.json").exists()) and r not in a.ena_cache]
         ran_batch = bool(need)
         try:
@@ -260,16 +256,6 @@ def run(a, eutils=None):
                            pool_state.get("breaker"))
 
 
-def _rep(a):
-    return getattr(a, "reporter", None)
-
-
-def _start(a, run, src, dl):
-    r = _rep(a)
-    if r:
-        r.start(run, src, dl)
-
-
 def download_one(run, a, kf, env, fq, history):
     """下载一个 run; auto 模式下原生下载失败后, 依次回退到 a.fallbacks 里的 kingfisher / iseq / sra-tools."""
     row = _download_one(run, a, kf, env, fq, history)
@@ -279,6 +265,7 @@ def download_one(run, a, kf, env, fq, history):
     sf = [row["source_failures"]] if row.get("source_failures") else []     # 各后端的逐源失败原因
     for fb in getattr(a, "fallbacks", []):
         b = copy.copy(a)                               # a 在线程池里共享, 每次回退用副本
+        debug.trace(f"backend fallback {run}: {a.backend_name} failed ({row['note']}); trying {fb}")
         b.backend_name = fb
         history(run, "fallback_backend", fb, 0, f"{a.backend_name} 失败; 改用 {fb}")
         row = _download_one(run, b, kf, child_env(kf) if fb == "kingfisher" and kf else env, fq, history)
@@ -354,7 +341,7 @@ def _download_one(run, a, kf, env, fq, history):
                                                                            force=force, extra=extra)))
         return row
     sec, why = 0, ""
-    _start(a, run, ",".join(a.methods[:3]) if a.methods else "auto", "kingfisher")
+    reporter_start(a, run, ",".join(a.methods[:3]) if a.methods else "auto", "kingfisher")
     for attempt in range(1, a.retries + 2):
         t0 = time.time()
         with open(log, "a", encoding="utf-8") as fh:
@@ -411,7 +398,7 @@ def download_backend(run, a, fq, history, row, files, done):
     extra = a.backend_args_list
     whys = []                                       # 各次尝试的失败原因 (去重), 终端失败行与 note 都用
     src_fail = []                                   # 各源的失败原因 [(源, 原因)] (跨重试去重)
-    _start(a, run, a.source, name)
+    reporter_start(a, run, a.source, name)
     for attempt in range(1, a.retries + 2):
         t0 = time.time()
         with open(log, "a", encoding="utf-8") as fh:
@@ -423,8 +410,8 @@ def download_backend(run, a, fq, history, row, files, done):
                 for k, (_src, why) in enumerate(out.hops):
                     nxt = out.hops[k + 1][0] if k + 1 < len(out.hops) else (out.method or "下一个源")
                     history(run, "fallback", name, 0, f"{why}; 改用 {nxt}")
-                    if _rep(a):
-                        _rep(a).fallback(run, _src, why, nxt, failed=_src in out.failed)
+                    if current_reporter(a):
+                        current_reporter(a).fallback(run, _src, why, nxt, failed=_src in out.failed)
                     else:
                         with LOCK:
                             word = "失败" if _src in out.failed else "无资源"

@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from ..core import config, tool_env
+from ..core import config, debug, network, tool_env
 from ..core.args import parse_strict
 from ..core.tool_env import DOWNLOAD_DEFAULTS
 from ..ncbi.eutils import identity_sources, mask_key
@@ -111,6 +111,18 @@ def report(hint=None, all_config=False, refresh=True, conda_env=None, kingfisher
     miss = sorted({envprobe.HINTS[n] for n, v in info["tools"].items() if not v["ready"] and n in envprobe.HINTS})
     if miss:
         lines.append("安装缺失: mamba install -c bioconda -c conda-forge " + " ".join(miss))
+    mkfg = Path.home() / ".ncbi" / "user-settings.mkfg"
+    proxy_setting = debug.sratoolkit_proxy_setting()
+    try:
+        proxy_status = network.status()
+    except OSError as exc:
+        proxy_status = {"policy": config.read().get("network", {}).get("proxy", "auto"),
+                        "probe": f"unavailable: {type(exc).__name__}: {exc}"}
+    lines += [f"网络代理: {debug.sanitize(proxy_status)}", f"SRA Toolkit /http/proxy/enabled: {proxy_setting} ({mkfg})"]
+    configured_proxy = config.read().get("network", {}).get("proxy", "auto")
+    lines.append(f"network.proxy: {debug.sanitize(configured_proxy)} [config/default]")
+    if debug.ENABLED:
+        debug.emit(f"doctor network diagnostics: {debug.proxy_snapshot()}; NCBI toolkit proxy enabled={proxy_setting}")
     return lines + backend_lines(conda_env, kingfisher_bin) + resolution_lines(conda_env, kingfisher_bin) + config_lines(all_config)
 
 

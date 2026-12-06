@@ -7,6 +7,7 @@
 import sys
 from pathlib import Path
 
+from ...core import network
 from .base import MAX_CONNECTIONS
 from .urllib import URLGET
 
@@ -28,15 +29,15 @@ def engine_cmd(name, url, dest, connections, max_rate=None, extra=()):
     n = str(max(1, min(connections, MAX_CONNECTIONS)))
     if name == "aria2":
         rate = [f"--max-download-limit={max_rate}"] if max_rate else []
-        return ["aria2c", *FIXED["aria2c"], "-x", n, "-s", n, *rate, *extra, "-d", str(dest.parent), "-o", dest.name, url]
+        return ["aria2c", *FIXED["aria2c"], *network.external_args(name), "-x", n, "-s", n, *rate, *extra, "-d", str(dest.parent), "-o", dest.name, url]
     if name == "axel":
         rate = ["--max-speed", str(max_rate)] if max_rate else []
         return ["axel", *FIXED["axel"], "-n", n, *rate, *extra, "-o", str(dest), url]
     if name == "curl":
         rate = ["--limit-rate", str(max_rate)] if max_rate else []
-        return ["curl", *FIXED["curl"], *rate, *extra, "-o", str(dest), url]
+        return ["curl", *FIXED["curl"], *network.external_args(name), *rate, *extra, "-o", str(dest), url]
     if name == "urllib":
         return [sys.executable, "-c", URLGET, url, str(dest), str(max_rate or 0), *extra]
     rate = [f"--limit-rate={max_rate}"] if max_rate else []
     where = ["-P", str(dest.parent)] if url.rsplit("/", 1)[1] == dest.name else ["-O", str(dest)]
-    return ["wget", *FIXED["wget"], *rate, *extra, *where, url]
+    return ["wget", *FIXED["wget"], *network.external_args(name), *rate, *extra, *where, url]

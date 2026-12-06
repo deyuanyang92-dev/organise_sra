@@ -15,11 +15,9 @@ import os
 import shutil
 import subprocess
 import time
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
-from ..core import procs, tool_env
+from ..core import network, procs, tool_env
 from ..core.exceptions import DataError, UsageError
 from .backends.base import run_tmp
 from .sources import ena
@@ -158,7 +156,7 @@ def fetch_text(url):
 
 
 def open_url(url):
-    return urllib.request.urlopen(url, timeout=60)        # 走环境里的 http(s)_proxy
+    return network.opener().open(url, timeout=60)
 
 
 def run_cmd(cmd, log, env=None):

@@ -13,11 +13,14 @@ import contextvars
 import hashlib
 import os
 import platform
+import re
 import sys
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
+
+from .debug import sanitize
 
 SECRET = ("api_key", "api-key", "email", "password", "token")
 MD5_MAX = 300 * 1024 * 1024
@@ -25,6 +28,7 @@ LIST_MAX = 50                                  # 非 verbose 时 "created or cha
 INTERNAL = ("ena_cache",)                      # 步骤内部塞进 Namespace 的字段, 不是命令行参数
 OPTION_DEST: dict = {}                             # 选项串 -> dest, 由 StrictParser 登记
 _CUR = contextvars.ContextVar("runlog", default=None)
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 def stamp():
@@ -51,6 +55,7 @@ class RunLogger:
         self.write("=" * 78)
 
     def write(self, text):
+        text = sanitize(_ANSI.sub("", text))
         text = text if text.endswith("\n") else text + "\n"
         with self.lock:
             if self.fh:
@@ -113,15 +118,20 @@ def redact_argv(argv):
     out, hide = [], False
     for x in argv:
         if hide:
-            out.append("***")
+            out.append(sanitize(x) if hide == "proxy" else "***")
             hide = False
         elif x in ("--api-key", "--email"):
             out.append(x)
             hide = True
+        elif x == "--proxy":
+            out.append(x)
+            hide = "proxy"
         elif x.startswith(("--api-key=", "--email=")):
             out.append(x.split("=", 1)[0] + "=***")
+        elif x.startswith(("--proxy=http://", "--proxy=https://")):
+            out.append(sanitize(x))
         else:
-            out.append(x)
+            out.append(sanitize(x))
     return out
 
 

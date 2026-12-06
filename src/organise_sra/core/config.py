@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 from pathlib import Path
 
 from .exceptions import UsageError
@@ -53,7 +54,25 @@ ALIASES = {"download_threads": "connections", "download_methods": "methods", "ou
 
 
 VERSION = 2
-V2_SECTIONS = ("ncbi", "download", "native", "kingfisher", "iseq", "tools")
+V2_SECTIONS = ("ncbi", "download", "native", "kingfisher", "iseq", "tools", "network")
+PROXY_CHOICES = ("auto", "direct", "env")
+
+
+def check_proxy(value, p=None):
+    where = f"{p}: " if p else ""
+    if not isinstance(value, str):
+        raise UsageError(f"{where}network.proxy 应为字符串")
+    if value in PROXY_CHOICES:
+        return value
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        port = None
+        parsed = None
+    if parsed is None or parsed.scheme not in ("http", "https") or not parsed.hostname or port is None:
+        raise UsageError(f"{where}network.proxy 应为 auto、direct、env 或 http(s)://host:port")
+    return value
 # v2 文件里的位置 (段, 键) <-> 内部扁平键 (download.* 与命令行 dest 同名). 16 个 download 键一个不漏 (模块尾有断言).
 V2_PATHS = {
     "backend": ("download", "backend"), "jobs": ("download", "jobs"), "threads": ("download", "threads"),
@@ -153,9 +172,9 @@ def validate_v1(data, p):
     顶层的 email / api_key (旧 ncbi.json 写法) 并入 ncbi 段 (ncbi 段里已有的优先)."""
     if not isinstance(data, dict):
         raise UsageError(f"配置文件 {p} 顶层应为对象 {{...}}")
-    unknown = sorted(set(data) - {"download", "tools", "ncbi", *LEGACY_KEYS})
+    unknown = sorted(set(data) - {"download", "tools", "ncbi", "network", *LEGACY_KEYS})
     if unknown:
-        raise UsageError(f"配置文件 {p} 有未知段 {unknown} (目前支持 \"download\"、\"tools\"、\"ncbi\")")
+        raise UsageError(f"配置文件 {p} 有未知段 {unknown} (目前支持 \"download\"、\"tools\"、\"ncbi\"、\"network\")")
     ncbi = data.get("ncbi", {})
     if not isinstance(ncbi, dict):
         raise UsageError(f"{p}: ncbi 应为对象")
@@ -178,7 +197,11 @@ def validate_v1(data, p):
     for k, v in tools.items():
         if not isinstance(v, str):
             raise UsageError(f"{p}: tools.{k} 应为字符串路径, 实际 {v!r}")
-    return {"download": {k: _check(k, v, p) for k, v in sec.items()}, "tools": dict(tools), "ncbi": ncbi}
+    network = data.get("network", {})
+    if not isinstance(network, dict) or set(network) - {"proxy"}:
+        raise UsageError(f"{p}: network 只支持 proxy 键")
+    net = {"proxy": check_proxy(network["proxy"], p)} if "proxy" in network else {}
+    return {"download": {k: _check(k, v, p) for k, v in sec.items()}, "tools": dict(tools), "ncbi": ncbi, "network": net}
 
 
 def _section(data, name, p):
@@ -219,9 +242,13 @@ def validate_v2(data, p):
     tools.update(tools_sec)
     if "bin" in iseq:
         tools["iseq"] = iseq["bin"]
+    network = _section(data, "network", p)
+    bad = sorted(set(network) - {"proxy"})
+    if bad:
+        raise UsageError(f"{p}: network 有未知键 {bad}; 可用: proxy")
     if flat.get("backend") == "native" and flat.get("source") == "sra-tools" and flat.get("downloader", "auto") == "auto":
         flat["backend"] = "sra-tools"                 # v1 backend=sra-tools 的 v2 写法; 运行时 native 会挑 HTTPS 引擎, 须还原
-    return validate_v1({"ncbi": ncbi, "download": flat, "tools": tools}, p)
+    return validate_v1({"ncbi": ncbi, "download": flat, "tools": tools, "network": network}, p)
 
 
 def to_v2(data):
@@ -236,6 +263,8 @@ def to_v2(data):
     out = {"version": VERSION}
     if ncbi:
         out["ncbi"] = dict(ncbi)
+    if data.get("network"):
+        out["network"] = dict(data["network"])
     for flat, val in dl.items():
         sec, key = V2_PATHS[flat]
         out.setdefault(sec, {})[key] = val
@@ -266,7 +295,7 @@ def read():
     """-> 校验过的 {"download": {...}, "tools": {...}, "ncbi": {...}} (内部扁平形式); 文件不存在返回三个空段."""
     p = path()
     if not p.is_file():
-        return {"download": {}, "tools": {}, "ncbi": {}}
+        return {"download": {}, "tools": {}, "ncbi": {}, "network": {}}
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (ValueError, OSError) as e:

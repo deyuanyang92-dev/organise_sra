@@ -240,7 +240,7 @@ def test_package_data_resolves():
 
 # ---- P4 规则 6 / 7 / 10 / 11 ----
 SPAWNERS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
-URLLIB_OK = {"ncbi/eutils.py", "taxonomy/worms.py", "taxonomy/dump.py", "acquire/sources/ena.py", "acquire/partial.py"}
+URLLIB_OK = {"core/network.py", "ncbi/eutils.py", "taxonomy/worms.py", "taxonomy/dump.py", "acquire/sources/ena.py", "acquire/partial.py"}
 
 
 def test_subprocess_only_via_procs():

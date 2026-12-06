@@ -102,7 +102,11 @@ class Ids:
 def classify(toks, ids=None):
     """把号按类别并入 ids (去重保序); 返回 ids. 合法号转大写; 非法输入保留原样 (错误输出回显原话)."""
     ids = ids or Ids()
+    headers = {"run", "runs", "run_accession", "accession", "sra_accession", "bioproject", "project", "study",
+               "sample", "biosample", "sra", "id", "ids"}
     for raw in toks:
+        if raw.strip().lower() in headers:
+            continue
         u = raw.upper()
         if ACC.match(u):
             bucket, t = ids.runs, u

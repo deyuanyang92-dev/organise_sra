@@ -39,6 +39,12 @@ def shared_options():
     g.add_argument("-q", "--quiet", action="store_true", default=argparse.SUPPRESS, help="不打印每步的终端摘要")
     g.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS,
                    help="把 run.log 的记录同时打到 stderr")
+    proxy = g.add_mutually_exclusive_group()
+    proxy.add_argument("--no-proxy", dest="proxy", action="store_const", const="direct", default=argparse.SUPPRESS,
+                        help="忽略代理环境变量, 本进程直连")
+    proxy.add_argument("--proxy", dest="proxy", metavar="URL", default=argparse.SUPPRESS,
+                        help="代理策略: auto / env / http(s)://host:port")
+    g.add_argument("--debug", action="store_true", default=argparse.SUPPRESS, help="输出脱敏网络与回退诊断到 stderr")
     return p
 
 

@@ -11,9 +11,9 @@ import re
 import sqlite3
 import sys
 import tarfile
-import urllib.request
 from pathlib import Path
 
+from ..core import network
 from ..core.exceptions import DataError
 from ..ncbi.parse import LINEAGE_RANKS, canon_rank
 from . import cache_dir
@@ -152,7 +152,7 @@ def locate(explicit=None):
 
 
 def _download(url, dest):
-    with urllib.request.urlopen(url, timeout=120) as r, open(dest, "wb") as f:
+    with network.opener().open(url, timeout=120) as r, open(dest, "wb") as f:
         while True:
             b = r.read(1 << 20)
             if not b:
