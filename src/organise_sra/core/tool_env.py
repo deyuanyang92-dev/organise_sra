@@ -28,7 +28,8 @@ DEFAULTS = {
 # download 段全部键的内置默认 (config show / doctor 回显用, 不必建 download 解析器)
 DOWNLOAD_DEFAULTS = {**DEFAULTS, "source": "auto", "downloader": "auto", "backend": "auto", "conda_env": None,
                      "kingfisher_bin": None, "max_rate": None, "outdir": None,
-                     "formats": ["fastq.gz"], "methods": None, "backend_args": [], "fasterq_args": []}
+                     "formats": ["fastq.gz"], "methods": None, "backend_args": [], "fasterq_args": [],
+                     "sources": None, "benchmark_at": None}
 
 
 def conda_bases():

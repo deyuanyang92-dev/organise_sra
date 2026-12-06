@@ -8,7 +8,8 @@
    "ncbi": {"email": "you@example.org", "api_key": "..."},
    "download": {"backend": "auto", "jobs": 8, "threads": 8, "retries": 1, "min_free_gb": 100,
                 "outdir": "/data/sra", "formats": ["fastq.gz"], "backend_args": []},
-   "native": {"source": "auto", "transport": "aria2", "connections": 4, "max_rate": "50M", "fasterq_args": []},
+   "native": {"source": "auto", "sources": ["ena-fastq", "aws-http", "sra-tools"], "benchmark_at": "2026-12-06T21:00:00",
+              "transport": "aria2", "connections": 4, "max_rate": "50M", "fasterq_args": []},
    "kingfisher": {"conda_env": "kingfisher", "bin": "/path/to/kingfisher", "methods": ["aws-http"]},
    "iseq": {"bin": "/path/to/iseq"},
    "tools": {"aria2c": "", "prefetch": "", "fasterq_dump": "", "ascp": "", "ascp_key": "", "kingfisher": ""}}
@@ -40,6 +41,7 @@ DOWNLOAD_KEYS = {
     "max_rate": (str, None), "min_free_gb": (float, None),
     "backend_args": (list, None), "fasterq_args": (list, None),
     "outdir": (str, None), "formats": (list, None),
+    "sources": (list, None), "benchmark_at": (str, None),
 }
 LIST_KEYS = ("backend_args", "fasterq_args")      # 命令行用 action=append: 命令行给了就整体替换配置里的值
 POSITIVE_KEYS = ("jobs", "threads", "connections")  # 必须 >= 1
@@ -54,13 +56,14 @@ ALIASES = {"download_threads": "connections", "download_methods": "methods", "ou
 
 VERSION = 2
 V2_SECTIONS = ("ncbi", "download", "native", "kingfisher", "iseq", "tools")
-# v2 文件里的位置 (段, 键) <-> 内部扁平键 (download.* 与命令行 dest 同名). 16 个 download 键一个不漏 (模块尾有断言).
+# v2 文件里的位置 (段, 键) <-> 内部扁平键 (download.* 与命令行 dest 同名). 每个 download 键一个不漏 (模块尾有断言).
 V2_PATHS = {
     "backend": ("download", "backend"), "jobs": ("download", "jobs"), "threads": ("download", "threads"),
     "retries": ("download", "retries"), "min_free_gb": ("download", "min_free_gb"), "outdir": ("download", "outdir"),
     "formats": ("download", "formats"), "backend_args": ("download", "backend_args"),
     "source": ("native", "source"), "downloader": ("native", "transport"), "connections": ("native", "connections"),
     "max_rate": ("native", "max_rate"), "fasterq_args": ("native", "fasterq_args"),
+    "sources": ("native", "sources"), "benchmark_at": ("native", "benchmark_at"),
     "conda_env": ("kingfisher", "conda_env"), "kingfisher_bin": ("kingfisher", "bin"),
     "methods": ("kingfisher", "methods"),
 }
@@ -93,7 +96,7 @@ def _check(key, val, p):
         pass
     elif typ is str and key == "max_rate" and isinstance(val, (int, float)) and not isinstance(val, bool):
         val = str(val)
-    elif typ is list and isinstance(val, str) and key in (*LIST_KEYS, "formats"):
+    elif typ is list and isinstance(val, str) and key in (*LIST_KEYS, "formats", "sources"):
         val = [val]
     elif not isinstance(val, typ) or isinstance(val, bool):
         raise UsageError(f"{p}: download.{key} 应为 {typ.__name__}, 实际 {val!r}")
@@ -101,6 +104,8 @@ def _check(key, val, p):
         raise UsageError(f"{p}: download.{key} 应为字符串列表, 实际 {val!r}")
     if choices and val not in choices:
         raise UsageError(f"{p}: download.{key}={val!r} 不在 {choices} 中")
+    if key == "sources" and not (val and set(val) <= set(SOURCES) - {"auto"} and len(set(val)) == len(val)):
+        raise UsageError(f"{p}: native.sources={val!r} 应为 {[s for s in SOURCES if s != 'auto']} 的无重复非空子集 (按回退顺序)")
     if key == "formats" and not (val and set(val) <= set(FORMATS)):
         raise UsageError(f"{p}: download.formats={val!r} 应为 {FORMATS} 中的一个或多个")
     if typ is int and val < 0:

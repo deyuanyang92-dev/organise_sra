@@ -75,6 +75,7 @@ organise-sra config init --detect-tools              # 或: 生成配置, 写入
 organise-sra config show                             # 每项标 default / config 来源
 organise-sra config migrate                          # 旧版 (0.7) 配置写回为 v2, 并备份 config.json.bak
 organise-sra doctor                                  # 体检: 三个后端的路径 / 版本 / 配置来源; 有任一下载手段即退出码 0
+organise-sra doctor --benchmark [--apply]            # 实测 ena-fastq / aws-http / ena-sra 的真实速率 (走环境代理, 不写盘) + aria2c 单/多连接; --apply 才写 config.json
 ```
 
 ## 3. Catalog：获取与建表

@@ -22,7 +22,7 @@ from ...core import progress as progress_mod
 from ...core.tool_env import subprocess_env
 from ..formats import plain_fastq, sra_only
 from ..sources import ena
-from ..sources.base import SOURCE_CHAIN
+from ..sources.base import SOURCE_CHAIN, effective_chain
 from ..sources.ncbi_sdl import SDL_API, sdl_sra
 from ..sources.sratools import finish_sra, run_sratools
 from ..transports.base import SIDECARS
@@ -158,8 +158,7 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
     .hops 记录被跳过的源. 最后一个源也没有时返回 missing=True 的 Outcome, why 汇总全部原因."""
     runner = runner or procs.run
     fetch = fetch or ena.http_text
-    src_opt = getattr(a, "source", "auto")
-    chain = SOURCE_CHAIN if src_opt == "auto" else [src_opt]
+    chain = effective_chain(a)
     hops, failed = [], set()
     out = Outcome(False, "没有可用数据源", missing=True)
     for src in chain:
