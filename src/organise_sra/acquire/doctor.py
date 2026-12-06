@@ -7,6 +7,7 @@
 """
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 from ..core import config, tool_env
@@ -50,8 +51,16 @@ def config_lines(all_config=False):
     return lines
 
 
+def _env_of(path):
+    """kingfisher 可执行文件 -> (环境名, 前缀目录); 不在 <prefix>/bin/ 下则 (None, None)."""
+    path = Path(path) if path else None
+    if path and path.parent.name == "bin":
+        return path.parent.parent.name, path.parent.parent
+    return None, None
+
+
 def resolution_lines(conda_env=None, kingfisher_bin=None):
-    """默认下载后端 (来源 default / config) 与 conda_env / kingfisher 的完整解析: 环境名、目录、bin/kingfisher、可执行状态."""
+    """默认后端与 conda_env 的解析来源 (命令行 / config / 自动查找), 自动找到时标出环境名与前缀."""
     dl = config.read()["download"]
     cfg_be = dl.get("backend")
     lines = ["默认下载后端: " + (f"{cfg_be} [config]" if cfg_be else "auto [default]")]
@@ -59,32 +68,39 @@ def resolution_lines(conda_env=None, kingfisher_bin=None):
     env, src = (conda_env, "命令行") if conda_env else ((cfg_env, "config") if cfg_env else (None, None))
     if env:
         pre = tool_env.env_prefix(env)
-        lines.append(f"conda_env: {env} [{src}]")
-        lines.append(f"  环境目录: {pre if pre else '找不到 (查过 ' + ', '.join(str(b) for b in tool_env.conda_bases()) + ', conda info --base)'}")
+        lines.append(f"conda_env: {env} [{src}] → {pre if pre else '找不到 (查过 ' + ', '.join(str(b) for b in tool_env.conda_bases()) + ', conda info --base)'}")
         kf = (pre / "bin" / "kingfisher") if pre else None
         if kf is not None:
             lines.append(f"  bin/kingfisher: {kf} [{'可执行' if kf.is_file() and os.access(kf, os.X_OK) else '不存在或不可执行'}]")
-    else:
-        lines.append("conda_env: 未配置 (自动查找; 指定: organise-sra config set conda_env <环境名或路径>)")
+        return lines
     try:
-        found = kingfisher.find_kingfisher(kingfisher_bin or dl.get("kingfisher_bin"), env)
-    except Exception as e:      # UsageError: 指定了但找不到
+        found = kingfisher.find_kingfisher(kingfisher_bin or dl.get("kingfisher_bin"), None)
+    except Exception:
         found = None
-        lines.append(f"kingfisher: {e}")
+    name, pre = _env_of(found)
+    if name:
+        lines.append(f"conda_env: 未配置, 自动查找 → {name} ({pre})")
     else:
-        lines.append(f"kingfisher: {found if found else '未找到'}" + (" [可执行]" if found else ""))
+        lines.append("conda_env: 未配置 (自动查找未命中; 指定: organise-sra config set conda_env <环境名或路径>)")
     return lines
 
 
 def backend_lines(conda_env=None, kingfisher_bin=None):
-    """三个下载后端 (native / kingfisher / iseq) 并排: 遍历注册表, 每个后端一段. 原生 ascp 传输只预留接口: 未启用."""
+    """三个下载后端 (native / kingfisher / iseq) 平级各一段, 每个只出现一次: 状态、路径、版本、配置来源."""
+    dl = config.read()["download"]
     a = SimpleNamespace(conda_env=conda_env, kingfisher_bin=kingfisher_bin, tools=tool_env.discover(conda_env or kingfisher_bin))
     lines = ["下载后端 (--backend / --native / --kingfisher / --iseq):"]
     for name in ("native", "kingfisher", "iseq", *sorted(set(REGISTRY) - {"native", "kingfisher", "iseq"})):
         p = REGISTRY[name].probe(a)
         lines.append(f"  {'✓' if p.ok else '✗'} {name:<10} {p.path or '未找到'}  {p.version}".rstrip())
-        lines += [f"      {d}" for d in p.detail]
+        lines += [f"      {x}" for x in p.detail if not x.startswith(f"{name}:")]
         lines += [f"      安装: {h}" for h in p.hints]
+        if name == "kingfisher" and kingfisher_bin:
+            lines.append(f"      路径来源: --kingfisher-bin {kingfisher_bin}")
+        elif name == "kingfisher" and dl.get("kingfisher_bin"):
+            lines.append(f"      路径来源: config download.kingfisher_bin = {dl['kingfisher_bin']}")
+        elif name == "iseq" and config.read()["tools"].get("iseq", "").strip():
+            lines.append(f"      路径来源: config tools.iseq = {config.read()['tools']['iseq']}")
     lines.append("  · native 原生 ascp 传输: 未启用 (只预留接口, 现用 kingfisher 的 ascp)")
     return lines
 
@@ -126,5 +142,4 @@ def run(a):
         return 0 if ok else 1
     print("\n".join(report(a.conda_env or a.kingfisher_bin, a.all_config, conda_env=a.conda_env,
                            kingfisher_bin=a.kingfisher_bin)))
-    print("[tools] " + "\n   ".join(kingfisher.report(info)))
     return 0 if ok else 1

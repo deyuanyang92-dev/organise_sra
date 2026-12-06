@@ -36,7 +36,7 @@ from ...curate import exportruns, selection
 from ...taxonomy.wormsmap import add_worms_argument
 
 DEFAULT_CONFIRM_GB = 200
-CORE_DESTS = ("target", "taxon", "outdir", "formats", "type", "top", "worms", "merge", "head_gb", "dry_run", "force", "use_kingfisher", "use_native", "use_iseq")   # -h 精简帮助里列出的参数
+CORE_DESTS = ("target", "taxon", "outdir", "formats", "type", "top", "worms", "merge", "head_gb", "dry_run", "force", "use_kingfisher", "use_native", "use_iseq", "backend")   # -h 精简帮助里列出的参数
 SHORT_DESC = "下载 SRA 数据 (默认 fastq.gz). TARGET 自动识别: 单个 Run / BioProject 号、Run / 项目 / 样本清单文件、已有项目目录."
 EXAMPLES = """示例:
   organise-sra download SRR12118866                         单个 run -> ./fastq/

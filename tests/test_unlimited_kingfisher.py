@@ -162,3 +162,11 @@ def test_doctor_resolution_lines(tmp_path, monkeypatch):
     lines = doctor.resolution_lines(str(exe.parent.parent))
     text = "\n".join(lines)
     assert "conda_env:" in text and "bin/kingfisher" in text and "可执行" in text
+
+
+def test_doctor_auto_env_and_single_kingfisher(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORGANISE_SRA_CONFIG", str(tmp_path / "c.json"))
+    exe = _fake_kf_env(tmp_path / "base")
+    monkeypatch.setattr(doctor.kingfisher, "find_kingfisher", lambda *a, **k: str(exe))
+    text = "\n".join(doctor.resolution_lines())
+    assert f"自动查找 → {exe.parent.parent.name} ({exe.parent.parent})" in text

@@ -39,15 +39,42 @@ pip install -U git+https://github.com/deyuanyang92-dev/organise_sra.git    # 更
 
 一次性永久配置（`~/.config/organise_sra/config.json`，命令行参数优先；1.0 起为 v2 分段格式，旧版配置自动在内存中迁移，`config migrate` 写回并备份 `config.json.bak`）：
 
+通用（所有后端共用，建议先做）：
+
 ```bash
 organise-sra config set ncbi.email you@example.com   # NCBI 邮箱 (建议必填)
 organise-sra config set ncbi.api_key YOUR_KEY        # 可选, 有 key 快约 3 倍; 文件权限 0600, 显示时脱敏
-organise-sra config init --detect-tools              # 生成配置, 写入自动找到的下载工具路径
-organise-sra config set backend kingfisher           # 默认后端 (永久); 一次性用 download --kingfisher
-organise-sra config set tools.kingfisher /path/to/kingfisher
-organise-sra config set download.threads 8           # 同时下载的 run 数
+```
+
+下载后端三选一，三组平权，整段复制即可（`--backend` 也可在命令行一次性指定，命令行优先）：
+
+```bash
+# ① native: 纯内置, 零外部下载器 (有 aria2c / curl / wget 会自动用, 没有则用 Python urllib)
+organise-sra config set backend native
+organise-sra config set source auto                  # 数据源顺序: auto / ena-fastq / aws-http / ena-sra / sra-tools
+organise-sra config set downloader aria2             # HTTPS 下载工具: aria2 / axel / curl / wget / urllib
+organise-sra config set connections 8                # 单个文件的连接数
+organise-sra config set jobs 4                       # 同时下载的 run 数
+```
+
+```bash
+# ② kingfisher: 指定 conda 环境并设为默认后端 (不指定则自动查找 kingfisher 所在环境)
+organise-sra config set conda_env srabench           # 环境名或目录
+organise-sra config set backend kingfisher
+organise-sra config set methods aws-http,prefetch,ena-ftp   # 可选: 方法顺序
+```
+
+```bash
+# ③ iseq: 指定 iseq 可执行文件 (conda 环境里的 bin/iseq 或任意路径) 并设为默认后端
+organise-sra config set tools.iseq /root/miniconda3/envs/iseq/bin/iseq
+organise-sra config set backend iseq
+```
+
+```bash
+organise-sra config init --detect-tools              # 或: 生成配置, 写入自动找到的下载工具路径
 organise-sra config show                             # 每项标 default / config 来源
-organise-sra doctor                                  # 体检: 工具路径 / 版本 / 可用性; 有任一下载手段即退出码 0
+organise-sra config migrate                          # 旧版 (0.7) 配置写回为 v2, 并备份 config.json.bak
+organise-sra doctor                                  # 体检: 三个后端的路径 / 版本 / 配置来源; 有任一下载手段即退出码 0
 ```
 
 ## 3. Catalog：获取与建表
