@@ -1,6 +1,6 @@
 """dist: 某类群 SRA 数据分布 — 科 × 属 × 种 × 数据类型 的样本数 / run 数 / 数据量 / Run 清单.
 
-用法: organise-sra dist --name <项目名>
+用法: organise-sra report dist --name <项目名>
 输入: table.tsv (04 table)
 输出: dist.tsv (长表, 全部 Run), dist_summary.tsv (属级汇总), <项目名>_dist_<date>.xlsx:
   Summary (行=科/属 + 合计行, 左块=各数据类型样本数, 右块 Gb_* = 各数据类型数据量, 均为纯数字) +

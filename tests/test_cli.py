@@ -20,17 +20,17 @@ def test_inventory_stops_at_failed_step(project, monkeypatch, capsys):
     monkeypatch.setattr(pipeline, "run_step", lambda name, ns, out, argv=(): seen.append(name) or (1 if name == "annotate" else 0))
     assert cli.main(["inventory", "--taxon", TAXON]) == 1
     assert seen == ["runinfo", "annotate"]
-    assert f"organise-sra annotate -o {TAXON}_sra" in capsys.readouterr().out
+    assert f"organise-sra inventory --only annotate -o {TAXON}_sra" in capsys.readouterr().out
 
 
 def test_real_step_runs(project):
-    assert cli.main(["runinfo", "--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")]) == 0
+    assert cli.main(["inventory", "--only", "runinfo", "--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")]) == 0
     assert (project / "runinfo.tsv").exists()
 
 
 def test_outdir_option(tmp_path):
     out = tmp_path / "x" / "y"
-    assert cli.main(["runinfo", "--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv"), "-o", str(out)]) == 0
+    assert cli.main(["inventory", "--only", "runinfo", "--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv"), "-o", str(out)]) == 0
     assert (out / "runinfo.tsv").exists() and (out / "state" / "manifest.json").exists()
 
 

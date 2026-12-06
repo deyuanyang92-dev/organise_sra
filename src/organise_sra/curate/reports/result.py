@@ -1,6 +1,6 @@
 """result: the one-table deliverable - family, genus, species, category_derived, Run, Gb (one row per run).
 
-Usage: organise-sra result --name <项目名> [-o TEMPDIR] --report-dir RESULTDIR [--worms] [--type RNA-Seq,deep_WGS]
+Usage: organise-sra report result --name <项目名> [-o TEMPDIR] --report-dir RESULTDIR [--worms] [--type RNA-Seq,deep_WGS]
 Input : table.tsv (04 table) [+ worms.tsv with --worms]     Output: <项目名>_result_<date>.xlsx and .tsv in --report-dir
 Gb = bases of that run / 1e9 (run level; sample-level totals used for category_derived are in table.tsv).
 species keeps the NCBI name for records that are only identified to genus (e.g. 'Genus sp. A1'); with --worms

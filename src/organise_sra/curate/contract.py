@@ -29,7 +29,7 @@ def missing_columns(cmd, cols):
 def check_columns(cmd, cols, path):
     bad = missing_columns(cmd, cols)
     if bad:
-        raise DataError(f"{path} 缺少 {cmd} 必需的列: {', '.join(bad)}; 请先重跑 organise-sra table (或 inventory) 重建 table.tsv")
+        raise DataError(f"{path} 缺少 {cmd} 必需的列: {', '.join(bad)}; 请先重跑 organise-sra inventory --from table 重建 table.tsv")
 
 
 def load_table(cmd, path):

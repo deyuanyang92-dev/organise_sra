@@ -24,7 +24,8 @@ def proj(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("cmd,out", [("brief", "brief.tsv"), ("dist", "dist.tsv"), ("result", None), ("clean", None)])
 def test_report_commands_take_dir_positional(proj, cmd, out):
-    assert cli.main([cmd, str(proj), "-q", "--no-log"]) == 0
+    argv = ["report", cmd] if cmd != "clean" else [cmd]
+    assert cli.main([*argv, str(proj), "-q", "--no-log"]) == 0
     if out:
         assert (proj / out).exists()
     if cmd == "clean":

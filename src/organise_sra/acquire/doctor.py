@@ -117,14 +117,10 @@ def has_download_means(info, env_info=None):
 
 
 def run(a):
-    """体检 + 下载方法检查. 退出码: doctor 有任一可用下载手段即 0 (kingfisher 只是可选后端);
-    旧 tools 别名沿用原规则: 须有 kingfisher 且至少一种下载方法, 否则 1."""
+    """体检 + 下载方法检查. 退出码: 有任一可用下载手段即 0 (kingfisher 只是可选后端)."""
     info = kingfisher.check(kingfisher.find_kingfisher(a.kingfisher_bin, a.conda_env),
                             probe=not a.no_probe, refresh=a.reprobe)
-    if getattr(a, "cmd", None) == "tools":
-        ok = bool(info["kingfisher"] and info["methods_ok"])
-    else:
-        ok = has_download_means(info, envprobe.probe(a.conda_env or a.kingfisher_bin))
+    ok = has_download_means(info, envprobe.probe(a.conda_env or a.kingfisher_bin))
     if a.json:
         print(json.dumps({k: v for k, v in info.items() if not k.startswith("_")}, ensure_ascii=False, indent=1))
         return 0 if ok else 1

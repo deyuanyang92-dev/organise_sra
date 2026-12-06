@@ -5,10 +5,10 @@ import stat
 import pytest
 from test_select import COLS, r
 
-from organise_sra import configcmd
 from organise_sra.acquire import doctor, request
 from organise_sra.acquire.backends import kingfisher
 from organise_sra.cli import main as cli
+from organise_sra.cli.commands import config as configcmd
 from organise_sra.cli.commands import download
 from organise_sra.core import config, tool_env
 from organise_sra.core.args import namespace_for

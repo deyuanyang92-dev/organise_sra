@@ -69,7 +69,7 @@ def test_intable_invalid_exit2(tmp_path, monkeypatch, capsys):
 def test_expand_umbrella_via_ena(project, monkeypatch):
     project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     rules = [("PRJEB53560%5BBioProject%5D", esearch_json(0)), ("filereport", ENA), ("efetch", RUNINFO53559)]
-    rc, t = run_cli(["runinfo", "--name", TAXON, "-p", "PRJEB53560"], rules, monkeypatch)
+    rc, t = run_cli(["inventory", "--only", "runinfo", "--name", TAXON, "-p", "PRJEB53560"], rules, monkeypatch)
     assert rc == 0
     rows = [ln.split("\t") for ln in (project / "runinfo.tsv").read_text(encoding="utf-8").splitlines()]
     h = rows[0]
@@ -82,14 +82,14 @@ def test_expand_empty_project_listed(project, monkeypatch):
     project = Path.cwd()   # 清单模式: -o 缺省为当前目录
     empty = "run_accession\tstudy_accession\n"
     rules = [("esearch", esearch_json(0)), ("filereport", empty)]
-    rc, _ = run_cli(["runinfo", "--name", TAXON, "-p", "PRJEB0000"], rules, monkeypatch)
+    rc, _ = run_cli(["inventory", "--only", "runinfo", "--name", TAXON, "-p", "PRJEB0000"], rules, monkeypatch)
     assert rc == 0
     assert (project / "lists" / "projects_empty.txt").read_text().split() == ["PRJEB0000"]
 
 
 def test_max_runs_guard(project, monkeypatch, capsys):
     rules = [("esearch", esearch_json(6)), ("efetch", RUNINFO53559)]
-    rc, _ = run_cli(["runinfo", "--name", TAXON, "-p", "PRJEB1", "--max-runs", "5"], rules, monkeypatch)
+    rc, _ = run_cli(["inventory", "--only", "runinfo", "--name", TAXON, "-p", "PRJEB1", "--max-runs", "5"], rules, monkeypatch)
     assert rc == 1
     assert "--max-runs" in capsys.readouterr().err
 

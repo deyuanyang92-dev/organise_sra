@@ -1,6 +1,6 @@
 """04 table: 按 Run 合并 RunInfo + annotate + 阶元, 派生数据类型, 输出总表 TSV 与 Excel.
 
-用法: organise-sra table --name <项目名> [--rules rules.json]
+用法: organise-sra inventory --only table --name <项目名> [--rules rules.json]
 输入: runinfo.tsv (必需), annotate.tsv, taxonomy.tsv, manifest.json (可缺)
 输出: table.tsv, samples.tsv, species_summary.tsv, reports/<项目名>_SRA_<date>.xlsx (--report-dir), state/table.stamp.json
 输入三表与规则都没变 (table.stamp.json 记录其 sha1) 且输出还在时跳过, 沿用上次的 Excel; --full 强制重做.

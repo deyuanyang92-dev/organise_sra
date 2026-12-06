@@ -1,11 +1,11 @@
 """genome: 整理全基因组组装可用的 SRA 数据, 按物种汇总并评级, 给出每个物种可直接下载的 run 清单.
 
 用法:
-  organise-sra genome --taxon Nereididae          # 科; 也可 Annelida (门) 或 "Perinereis aibuhitensis" (种)
-  organise-sra genome --taxon Nereididae --genome-size 800          # 所有物种按 800 Mb 估算覆盖度
-  organise-sra genome --taxon Nereididae --genome-sizes sizes.tsv   # 两列: TaxID 或物种名, 基因组大小 Mb
-  organise-sra genome --name 我的项目 --runs list.txt            # 任意 run 清单
-  organise-sra genome --taxon Nereididae --refresh                  # 重新联网 (默认复用 <outdir>/table.tsv)
+  organise-sra report genome --taxon Nereididae          # 科; 也可 Annelida (门) 或 "Perinereis aibuhitensis" (种)
+  organise-sra report genome --taxon Nereididae --genome-size 800          # 所有物种按 800 Mb 估算覆盖度
+  organise-sra report genome --taxon Nereididae --genome-sizes sizes.tsv   # 两列: TaxID 或物种名, 基因组大小 Mb
+  organise-sra report genome --name 我的项目 --runs list.txt            # 任意 run 清单
+  organise-sra report genome --taxon Nereididae --refresh                  # 重新联网 (默认复用 <outdir>/table.tsv)
 没有 table.tsv 时先自动跑 runinfo/annotate/taxonomy/table (即 inventory 的 runinfo/annotate/taxonomy/table 四步).
 
 数据角色 (role, 每个 run 一个; 宏基因组、扩增子、RAD 等不算):
@@ -201,13 +201,13 @@ def run(a, eutils=None):
                                 **dict(_common_attrs(a), **(forward_attrs(a) if name == "runinfo" else {})))
             rc = mod.run(sub, eutils=eutils) if name != "table" else mod.run(sub)
             if rc and name in ("runinfo", "table"):
-                print(f"[genome] {name} 失败 (exit {rc}); 修复后重跑 organise-sra genome --name {name_of(a)}")
+                print(f"[genome] {name} 失败 (exit {rc}); 修复后重跑 organise-sra report genome --name {name_of(a)}")
                 return rc
     tpath = table_path(a, d)
     _, runs = load_table("genome", tpath)
     ri = tpath.parent / "runinfo.tsv"
     if not a.refresh and ri.exists() and ri.stat().st_mtime > tpath.stat().st_mtime:
-        print(f"[genome] 提示: {ri.name} 比 {tpath.name} 新, 表可能不是最新; 需要时加 --refresh 或重跑 organise-sra table")
+        print(f"[genome] 提示: {ri.name} 比 {tpath.name} 新, 表可能不是最新; 需要时加 --refresh 或重跑 organise-sra inventory --only table")
     mf = layout.at(tpath.parent, "manifest.json")
     manifest = json.loads(mf.read_text(encoding="utf-8")) if mf.exists() else {}
 
@@ -315,7 +315,7 @@ def run(a, eutils=None):
                         f"无基因组大小时 ≥{a.long_gb:g} Gb / ≥{a.hic_gb:g} Gb"],
              ["tier B", "长读长达标"], ["tier C", f"二代 WGS ≥{a.short_x:g}x (无大小时 ≥{a.short_gb:g} Gb)"],
              ["tier D", "数据不足"], ["基因组大小", "--genome-sizes > --genome-size > NCBI 已有组装 total_length"],
-             ["role", "见 organise-sra genome -h"], ["下载", f"organise-sra download --name {name_of(a)} --runs <run_list>"]]
+             ["role", "见 organise-sra report genome -h"], ["下载", f"organise-sra download --name {name_of(a)} --runs <run_list>"]]
     xl = write_xlsx(report_dir(a) / f"{name_of(a)}_genome_{today()}.xlsx",
                     {"Species": (sp_cols, sp_rows), "Runs": (run_cols, g_rows), "Assemblies": (asm_cols, asms),
                      "Rules": (["item", "rule"], rules)})

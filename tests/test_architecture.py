@@ -28,7 +28,6 @@ SHIMS = {  # 旧路径 -> 新路径 (P6 删除)
     "reports.dist": "curate.reports.dist",
     "reports.result": "curate.reports.result",
     "reports.genome": "curate.reports.genome",
-    "reports.lineage": "curate.reports.lineage",
     "taxa.command": "curate.taxa.command",
     "taxa.inputs": "curate.taxa.inputs",
     "taxa.table_mode": "curate.taxa.table_mode",
@@ -37,7 +36,7 @@ SHIMS = {  # 旧路径 -> 新路径 (P6 删除)
     "io.tsv": "core.io.tsv", "io.xlsx": "core.io.xlsx", "io.intable": "core.io.intable",
     "io.sheets": "core.io.sheets",
 }
-DYNAMIC_WHITELIST = {"cli/parser.py"}      # P5 前 command_module 仍用 importlib
+DYNAMIC_WHITELIST = set()      # P5 起命令注册表静态导入, 全部代码禁用 importlib / __import__
 STDLIB = set(sys.stdlib_module_names) if hasattr(sys, "stdlib_module_names") else None
 
 
@@ -125,7 +124,7 @@ def test_shims_are_same_module_object():
 
 
 LAYER = {"core": 0, "ncbi": 1, "taxonomy": 2, "catalog": 3, "curate": 4, "acquire": 5, "cli": 6}
-TOP_LEVEL_LAYER = {"configcmd": 6, "__main__": 6, "__init__": 0}     # 顶层单文件模块; 旧路径垫片不在此列
+TOP_LEVEL_LAYER = {"__main__": 6, "__init__": 0}     # 顶层单文件模块; 旧路径垫片不在此列
 
 
 def layer_of(mod):
@@ -303,3 +302,14 @@ def test_config_choices_match_cli():
     assert config.SOURCES == ["auto", *[s for s in SOURCES if s != "auto"]] or config.SOURCES == list(SOURCES)
     assert config.DOWNLOADERS == ["auto", *choose.ENGINES]
     assert config.BACKENDS == ["auto", *choose.BACKENDS]
+
+
+def test_command_registry_is_static_and_has_ten_commands():
+    """规则 9: cli/registry.py 的 COMMANDS 恰 10 个命令, 模块全部静态导入; 命令名不含 0.x 旧名."""
+    tree = ast.parse((SRC / "cli" / "registry.py").read_text(encoding="utf-8"))
+    cmds = next(n.value for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "COMMANDS")
+    names = [e.elts[0].value for e in cmds.elts]
+    assert names == ["inventory", "select", "report", "download", "fetch", "taxa", "worms", "config", "doctor", "clean"]
+    old = {"runinfo", "annotate", "taxonomy", "table", "brief", "dist", "result", "genome", "lineage", "tools"}
+    assert not old & set(names)
+    assert not any(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "import_module" for n in ast.walk(tree))

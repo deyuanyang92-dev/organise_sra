@@ -1,6 +1,6 @@
 """03 taxonomy: TaxID -> 门/纲/目/科/属/种 (NCBI Taxonomy, 不依赖 ete3 本地库).
 
-用法: organise-sra taxonomy --name <项目名> [--no-cache] [--taxdump DIR] [--taxonomy-source auto|local|remote]
+用法: organise-sra inventory --only taxonomy --name <项目名> [--no-cache] [--taxdump DIR] [--taxonomy-source auto|local|remote]
 输入: runinfo.tsv   输出: taxonomy.tsv (以 TaxID 为键, 8 列), lists/taxonomy_missing.txt (空则不写)
 查询顺序见 taxa/lineage.py: 本地 taxdump (有才用) -> 缓存 <缓存目录>/taxa.sqlite (90 天) -> NCBI, 联网每 100 个一批, 批间并行.
 """

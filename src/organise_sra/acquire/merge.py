@@ -47,7 +47,7 @@ def collect_meta(runs, mode, sources):
         raise DataError(f"--merge {mode} 需要 RunInfo 的 {col} 列, 但这些 run 查不到: {' '.join(miss[:10])}"
                         + (f" 等共 {len(miss)} 个" if len(miss) > 10 else "")
                         + ". 只给 -r SRR... 时没有 RunInfo: 改用 -p 项目号 / --runinfo-file, "
-                          "或先运行 organise-sra runinfo / inventory 生成项目的 runinfo.tsv")
+                          "或先运行 organise-sra inventory 生成项目的 runinfo.tsv")
     return key, rows
 
 

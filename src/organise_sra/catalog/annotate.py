@@ -1,7 +1,7 @@
 """02 annotate: 照 kingfisher annotate 的做法, 取 efetch db=sra 完整 XML 中的标题、摘要、提交单位与样本全部属性.
 
-用法: organise-sra annotate --name <项目名>
-      organise-sra annotate --name <项目名> --annotations kf.tsv   # 改用 kingfisher annotate -a 的结果, 不联网
+用法: organise-sra inventory --only annotate --name <项目名>
+      organise-sra inventory --only annotate --name <项目名> --annotations kf.tsv   # 改用 kingfisher annotate -a 的结果, 不联网
 输入: runinfo.tsv (01)   输出: annotate.tsv (以 Run 为键), lists/annotate_missing.txt (空则不写)
 XML 中缺失的 run 超过 1% 时退出码 1.
 增量 (01 为增量时): 保留上次 annotate.tsv 中未变的 run, 只重取 state/runs_changed.txt 与上次缺的 run;

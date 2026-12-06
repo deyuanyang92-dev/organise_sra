@@ -210,5 +210,5 @@ def ascp_line(info):
     if not info["tools"]["ascp"]["ready"]:
         return "ascp: 未安装"
     state = "未测" if not p else ("试下载成功" if p.get("ok") else "试下载失败")
-    return f"ascp: 私钥 {key or '未找到'}; {state} (用 organise-sra tools --reprobe 重测)"
+    return f"ascp: 私钥 {key or '未找到'}; {state} (用 organise-sra doctor --reprobe 重测)"
 

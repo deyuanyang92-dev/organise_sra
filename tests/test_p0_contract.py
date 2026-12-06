@@ -27,12 +27,15 @@ def proj(tmp_path, monkeypatch):
     return d
 
 
+REPORT = {k: ["report", k] for k in ("brief", "dist", "result", "genome")}      # 1.0: 报告命令收进 report
+
+
 @pytest.mark.parametrize("cmd", ["brief", "dist", "result", "select"])
 def test_missing_required_column_names_it(proj, cmd, capsys):
     cols, rows = read_tsv(proj / "table.tsv")
     cut = contract.REQUIRED[cmd][-1]
     write_tsv(proj / "table.tsv", [c for c in cols if c != cut], [{k: v for k, v in x.items() if k != cut} for x in rows])
-    assert cli.main([cmd, str(proj), "-q", "--no-log"]) == 1
+    assert cli.main([*REPORT.get(cmd, [cmd]), str(proj), "-q", "--no-log"]) == 1
     err = capsys.readouterr().err
     assert cut in err and "table" in err
 
@@ -40,7 +43,7 @@ def test_missing_required_column_names_it(proj, cmd, capsys):
 def test_missing_table_is_dataerror(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "E_sra").mkdir()
-    assert cli.main(["brief", "E_sra", "--no-log", "-q"]) == 1
+    assert cli.main(["report", "brief", "E_sra", "--no-log", "-q"]) == 1
 
 
 def test_contract_constants_cover_all_l2_cmds():
@@ -52,21 +55,21 @@ def test_contract_constants_cover_all_l2_cmds():
 @pytest.mark.parametrize("cmd", ["brief", "dist", "result", "select"])
 def test_file_target_reads_table_and_does_not_mkdir_file(proj, tmp_path, cmd):
     f = proj / "table.tsv"
-    assert cli.main([cmd, str(f), "-q"]) == 0
+    assert cli.main([*REPORT.get(cmd, [cmd]), str(f), "-q"]) == 0
     assert f.is_file()                               # 文件没被当目录
     assert not (tmp_path / "table_sra").exists()     # 无幽灵目录
     assert (tmp_path / "run.log").exists()            # 输出落在当前目录
 
 
 def test_file_target_with_outdir(proj, tmp_path):
-    assert cli.main(["brief", str(proj / "table.tsv"), "-o", str(tmp_path / "out"), "-q", "--no-log"]) == 0
+    assert cli.main(["report", "brief", str(proj / "table.tsv"), "-o", str(tmp_path / "out"), "-q", "--no-log"]) == 0
     assert (tmp_path / "out" / "brief.tsv").exists()
 
 
 def test_nonexistent_target_no_ghost_dir(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     for cmd in ("brief", "dist", "result", "select", "worms", "clean"):
-        assert cli.main([cmd, "nope_sra", "-q"]) == 1
+        assert cli.main([*REPORT.get(cmd, [cmd]), "nope_sra", "-q"]) == 1
     assert not (tmp_path / "nope_sra").exists() and not list(tmp_path.iterdir())
     assert "找不到" in capsys.readouterr().err
 

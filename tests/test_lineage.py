@@ -7,12 +7,15 @@ from organise_sra.core.io import intable
 from organise_sra.core.io.intable import Ids, read_ids
 from organise_sra.core.io.tsv import read_tsv
 from organise_sra.core.io.xlsx import write_xlsx
-from organise_sra.curate.reports import lineage
 from organise_sra.curate.taxa import command as taxa_cmd
 
 TAXXML = (FIX / "taxonomy.xml").read_text(encoding="utf-8")
 RUNINFO = (FIX / "runinfo.csv").read_text(encoding="utf-8-sig").replace("46593.0", "46594") \
     .replace("46593", "3682672")
+
+
+LINEAGE_COLUMNS = ["Sample", "Run", "family", "ScientificName", "TaxID", "rank", "phylum", "class", "order", "family_sra", "genus",
+                   "species", "BioProject", "LibraryStrategy", "Platform", "Gb", "lineage_note"]      # 0.7.2 lineage 命令的输出列
 
 
 def eutils():
@@ -48,7 +51,7 @@ def test_lineage_appends_columns(tmp_path, monkeypatch):
     f = tmp_path / "my.tsv"
     f.write_text("Sample\tRun\tfamily\nP1\tSRR1\tmine\nP2\tSRR3\t\nP3\tSRR404\t\n")
     eu, _ = eutils()
-    assert lineage.main([str(f), "--column", "Run"], eutils=eu) == 0
+    assert taxa_cmd.main(["--table", str(f), "--column", "Run"], eutils=eu) == 0
     cols, rows = read_tsv(tmp_path / "my_sra" / "my_lineage.tsv")
     assert cols[:3] == ["Sample", "Run", "family"] and "family_sra" in cols     # 不覆盖原有同名列
     r = {x["Sample"]: x for x in rows}
@@ -63,17 +66,17 @@ def test_lineage_no_runs(tmp_path, capsys):
     f = tmp_path / "x.csv"
     f.write_text("a,b\n1,2\n")
     with pytest.raises(UsageError, match="没有 SRR"):
-        lineage.main([str(f)])
+        taxa_cmd.main(["--table", str(f)])
 
 
-def test_taxa_table_equals_lineage_alias(tmp_path, monkeypatch):
-    """taxa --table 与 lineage (别名) 产出逐行逐列一致的 <stem>_lineage.tsv, 并生成 xlsx."""
+def test_taxa_table_columns_match_lineage_contract(tmp_path, monkeypatch):
+    """taxa --table (取代 0.x 的 lineage 命令) 的列契约: 原表全部列在前, 其后固定的阶元列; 同时生成 xlsx."""
     monkeypatch.chdir(tmp_path)
     f = tmp_path / "my.tsv"
     f.write_text("Sample\tRun\tfamily\nP1\tSRR1\tmine\nP2\tSRR3\t\nP3\tSRR404\t\n")
-    assert lineage.main([str(f), "--column", "Run", "-o", "a"], eutils=eutils()[0]) == 0
     assert taxa_cmd.main(["--table", str(f), "--column", "Run", "-o", "b"], eutils=eutils()[0]) == 0
-    assert read_tsv(tmp_path / "a" / "my_lineage.tsv") == read_tsv(tmp_path / "b" / "my_lineage.tsv")
+    cols, rows = read_tsv(tmp_path / "b" / "my_lineage.tsv")
+    assert cols == LINEAGE_COLUMNS and len(rows) == 3
     assert (tmp_path / "b" / "my_lineage.xlsx").exists()
 
 

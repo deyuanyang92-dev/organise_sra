@@ -54,5 +54,5 @@ def test_project_autodetect(tmp_path, monkeypatch):
     # 3. 两个 *_sra -> 退出码 2 并列出目录
     (b / "Y_sra").mkdir()
     monkeypatch.chdir(b)
-    rc = cli.main(["table"])
+    rc = cli.main(["inventory", "--only", "table"])
     assert rc == 2

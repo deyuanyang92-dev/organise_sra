@@ -1,11 +1,11 @@
 """01 RunInfo: 得到 NCBI SraRunInfo 表 (原列名、原值), 三种输入任选其一.
 
 用法:
-  organise-sra runinfo --taxon Polynoidae                      # 类群名 -> txid<id>[Organism:exp], 分页取全
-  organise-sra runinfo --taxon Polynoidae --query 'WGS[Strategy]'   # 追加 Entrez 子句
-  organise-sra runinfo --runs list.txt                         # SRR/ERR/DRR 列表 (一行一个)
-  organise-sra runinfo --runs samples.xlsx --column Run        # 任意表格中的一列
-  organise-sra runinfo --runinfo-file SraRunInfo.csv           # 网页下载的 RunInfo
+  organise-sra inventory --only runinfo --taxon Polynoidae                      # 类群名 -> txid<id>[Organism:exp], 分页取全
+  organise-sra inventory --only runinfo --taxon Polynoidae --query 'WGS[Strategy]'   # 追加 Entrez 子句
+  organise-sra inventory --only runinfo --runs list.txt                         # SRR/ERR/DRR 列表 (一行一个)
+  organise-sra inventory --only runinfo --runs samples.xlsx --column Run        # 任意表格中的一列
+  organise-sra inventory --only runinfo --runinfo-file SraRunInfo.csv           # 网页下载的 RunInfo
 输出 (--outdir, 默认 ./<name>_sra): runinfo.tsv; state/ 下 manifest.json, sra_uids.txt, runs_new.txt,
       runs_changed.txt, update_history.tsv (每次新增/修改/删除的 run); lists/ 下 runs_not_found.txt (空则不写)
 核对: 类群模式下 唯一 Experiment 数 必须 = esearch Count (db=sra 按 experiment 计数).

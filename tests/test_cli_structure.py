@@ -5,10 +5,11 @@ from pathlib import Path
 import pytest
 
 from organise_sra.cli import main as cli
-from organise_sra.cli.parser import COMMANDS, build_parser
+from organise_sra.cli import registry
+from organise_sra.cli.parser import build_parser
 from organise_sra.core.args import Config
 
-NAMES = [n for n, _ in COMMANDS]
+NAMES = [n for n, _ in registry.COMMANDS]
 SRC = Path(__file__).resolve().parent.parent / "src" / "organise_sra"
 
 
@@ -18,9 +19,27 @@ def subparsers():
     return sub.choices
 
 
-def test_nineteen_commands():
-    """19 个子命令名保持不变 (含别名 lineage = taxa --table, tools = doctor; 别名在 0.x 内保留, 不新增命令)."""
-    assert sorted(subparsers()) == sorted(NAMES) and len(NAMES) == 19
+def test_ten_commands():
+    """1.0 起恰好 10 个命令 (规则 9); 旧命令名全部移除."""
+    assert sorted(subparsers()) == sorted(NAMES) and len(NAMES) == 10
+    assert set(NAMES) == {"inventory", "select", "report", "download", "fetch", "taxa", "worms", "config", "doctor", "clean"}
+    assert not set(registry.OLD_NAMES) & set(NAMES)
+
+
+@pytest.mark.parametrize("old", sorted(registry.OLD_NAMES))
+def test_old_command_names_exit2_with_hint(old, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main([old, "--no-such-flag"]) == 2
+    err = capsys.readouterr().err
+    assert f"命令 {old} 已在 1.0 移除" in err and "organise-sra" in err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_top_help_lists_exactly_ten_commands(capsys):
+    assert cli.main(["-h"]) == 0
+    out = capsys.readouterr().out
+    listed = [ln.split()[0] for ln in out.splitlines() if ln.startswith("  ") and ln.split()]
+    assert sorted(listed) == sorted(NAMES)
 
 
 def test_download_defaults_match_parser():
@@ -39,7 +58,7 @@ def test_download_defaults_match_parser():
 
 def test_core_modules_do_not_import_fetch():
     """共享核心 (config / tool_env / wormsmap / configcmd / ncbi) 不得反向依赖 fetch 或 reports (无环)."""
-    core = ["core/config.py", "core/tool_env.py", "taxonomy/wormsmap.py", "configcmd.py", "ncbi/eutils.py"]
+    core = ["core/config.py", "core/tool_env.py", "taxonomy/wormsmap.py", "cli/commands/config.py", "ncbi/eutils.py"]
     bad = [f for f in core if re.search(r"^\s*(from\s+\.+(fetch|reports)\b|import\s+organise_sra\.(fetch|reports))",
                                         (SRC / f).read_text(encoding="utf-8"), re.M)]
     assert bad == []
@@ -80,7 +99,7 @@ def test_help_creates_nothing(cmd, tmp_path, monkeypatch, capsys):
 
 def test_no_abbrev(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    assert cli.main(["runinfo", "--name", "T", "--runinfo", "x.csv"]) == 2          # --runinfo-file 的前缀
+    assert cli.main(["inventory", "--only", "runinfo", "--name", "T", "--runinfo", "x.csv"]) == 2          # --runinfo-file 的前缀
     assert "unrecognized arguments: --runinfo" in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []
 
@@ -95,7 +114,7 @@ def test_global_option_before_subcommand():
 
 def test_no_log_writes_no_run_log(project):
     from conftest import FIX, TAXON
-    assert cli.main(["--no-log", "runinfo", "--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")]) == 0
+    assert cli.main(["--no-log", "inventory", "--only", "runinfo", "--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")]) == 0
     assert not (project / "run.log").exists() and (project / "runinfo.tsv").exists()
 
 
