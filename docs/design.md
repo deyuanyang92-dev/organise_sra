@@ -1,6 +1,6 @@
 # organise_sra 设计文档
 
-版本 1.0.0（2026-12-06，P1–P6 重构：七层架构、10 条命令、config v2；见文末「1.0.0」；以下各节凡写旧命令名处按文末对照表读）；0.7.2（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
+版本 0.7.3（2026-12-06，P1–P6 重构：七层架构、10 条命令、config v2；见文末「0.7.3 重构」；以下各节凡写旧命令名处按文末对照表读）；0.7.2（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
 
 ## 1. 定位
 
@@ -218,7 +218,7 @@ organise-sra doctor [--no-probe --reprobe --json] (别名 tools) | clean
 | F14 | download 记录日志起始 offset，只解析本次尝试新增的部分 |
 | 其他 | table 指纹补全；annotate 补取失败写日志；空清单不写；非 run 号条目非零退出；lineage 补公共参数；`--dry-run` 不要求 kingfisher；`lineage` 的 `--ncbi-proxy`；genome 不再用 argparse 旧入口 |
 
-### 7.2 模块结构（1.0 重构进行中: P1–P2 已落地）
+### 7.2 模块结构（0.7.3 重构进行中: P1–P2 已落地）
 
 ```
 src/organise_sra/            层级: 只允许 import 更低层 (tests/test_architecture.py 强制 L0–L4)
@@ -306,13 +306,13 @@ yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`�
 | 30 | download 默认不限量（保留 `--confirm-gb`）；`select --all`；`--kingfisher`；`config set conda_env / backend`；doctor 显示默认后端与环境解析；统一称 Run | 用户 2026-12-06 | ✅ 0.7.2 |
 | 30 | 按 BioProject 取 HiFi/ONT 长读长并限量（默认每项目 20 GB，按 SRA 大小） | 用户 2026-12-04 | ✅ 0.7.0 `download --long-read`（§6.1） |
 
-## 1.0.0 重构（2026-12-06，不改数据契约）
+## 0.7.3 重构（2026-12-06，不改数据契约）
 
 分层（`tests/test_architecture.py` 强制，只许向下 import）：L0 `core` < L1 `ncbi` < L2 `taxonomy` < L3 `catalog` < L4 `curate` < L5 `acquire` < L6 `cli`。旧路径垫片（`steps/` `reports/` `io/` `taxa/` 及顶层 `classify.py` 等）已全部删除，规则 12 禁止再出现。
 
 命令由静态注册表（`cli/registry.py`）登记，共 10 条：inventory select report download fetch taxa worms config doctor clean。旧名（runinfo annotate taxonomy table brief dist result genome lineage tools）退出码 2 并打印迁移写法。
 
-| 0.7 | 1.0 |
+| 0.7.2 | 0.7.3 |
 |---|---|
 | runinfo / annotate / taxonomy / table | `inventory --only STEP`、`--from STEP` |
 | brief / dist / result / genome | `report brief\|dist\|result\|genome` |
@@ -323,4 +323,4 @@ yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`�
 
 配置 v2：磁盘分段 version / ncbi / download / native / kingfisher / iseq / tools；无 `version` 的 v1 文件内存迁移，读取不写盘；`config migrate/set/unset/init --force/reset` 写回 v2，先备份 `config.json.bak`，权限 0600，临时文件 + `os.replace`，不写 `ncbi.json`。`download.threads` 在 download 段。
 
-1.0.0 未实现（计划项）：`ncbi.proxy` 与另外 10 个新配置键、`kingfisher.args`、`iseq.args`、`iseq.conda_env`、`--iseq-bin`、tools 段的 axel/curl/wget/fastq_dump/pigz/conda_base 键。
+0.7.3 未实现（计划项）：`ncbi.proxy` 与另外 10 个新配置键、`kingfisher.args`、`iseq.args`、`iseq.conda_env`、`--iseq-bin`、tools 段的 axel/curl/wget/fastq_dump/pigz/conda_base 键。

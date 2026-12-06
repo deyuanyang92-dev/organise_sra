@@ -37,7 +37,7 @@ pip install -U git+https://github.com/deyuanyang92-dev/organise_sra.git    # 更
 | prefetch + fasterq-dump（sra-tools） | 回退 | ENA 没有该 run 的 fastq 时取 .sra 并转换 |
 | kingfisher、iseq、ascp | 可选 | 备选后端 / Aspera 传输，见 [docs/kingfisher.md](docs/kingfisher.md)；原生 ascp 只预留接口，`doctor` 显示“未启用” |
 
-一次性永久配置（`~/.config/organise_sra/config.json`，命令行参数优先；1.0 起为 v2 分段格式，旧版配置自动在内存中迁移，`config migrate` 写回并备份 `config.json.bak`）：
+一次性永久配置（`~/.config/organise_sra/config.json`，命令行参数优先；0.7.3 起为 v2 分段格式，旧版配置自动在内存中迁移，`config migrate` 写回并备份 `config.json.bak`）：
 
 通用（所有后端共用，建议先做）：
 
@@ -155,11 +155,11 @@ Annelida_sra/
 | 4 | 连续失败熔断（`--max-consecutive-failures`） |
 | 130 | Ctrl-C 中断，重跑同一命令续传 |
 
-## 8. 从 0.7 升级到 1.0
+## 8. 从 0.7.2 升级到 0.7.3
 
 19 个命令合并为 10 个，旧名不再保留，输入旧名会退出码 2 并打印等价的新写法：
 
-| 0.7 | 1.0 |
+| 0.7.2 | 0.7.3 |
 |---|---|
 | `runinfo` `annotate` `taxonomy` `table` | `inventory --only STEP` |
 | `brief` `dist` `result` `genome` | `report brief\|dist\|result\|genome` |

@@ -20,7 +20,7 @@ def subparsers():
 
 
 def test_ten_commands():
-    """1.0 起恰好 10 个命令 (规则 9); 旧命令名全部移除."""
+    """0.7.3 起恰好 10 个命令 (规则 9); 旧命令名全部移除."""
     assert sorted(subparsers()) == sorted(NAMES) and len(NAMES) == 10
     assert set(NAMES) == {"inventory", "select", "report", "download", "fetch", "taxa", "worms", "config", "doctor", "clean"}
     assert not set(registry.OLD_NAMES) & set(NAMES)
@@ -31,7 +31,7 @@ def test_old_command_names_exit2_with_hint(old, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert cli.main([old, "--no-such-flag"]) == 2
     err = capsys.readouterr().err
-    assert f"命令 {old} 已在 1.0 移除" in err and "organise-sra" in err
+    assert f"命令 {old} 已在 0.7.3 移除" in err and "organise-sra" in err
     assert list(tmp_path.iterdir()) == []
 
 

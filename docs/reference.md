@@ -1,6 +1,6 @@
 # 参考：规则与字段
 
-> 1.0 起命令为 10 条：`brief/dist/result/genome` 即 `report <种类>`，`lineage` 即 `taxa --table`，`tools` 即 `doctor`，`runinfo/annotate/taxonomy/table` 即 `inventory --only STEP`。下文旧名按此对照阅读（见 README §8）。
+> 0.7.3 起命令为 10 条：`brief/dist/result/genome` 即 `report <种类>`，`lineage` 即 `taxa --table`，`tools` 即 `doctor`，`runinfo/annotate/taxonomy/table` 即 `inventory --only STEP`。下文旧名按此对照阅读（见 README §8）。
 
 README 放不下的长尾规则。命令用法见 README，设计取舍见 [design.md](design.md)。
 

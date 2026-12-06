@@ -44,5 +44,5 @@ def old_name_hint(argv):
     """argv 的命令词是旧命令名时返回迁移提示, 否则 None."""
     cmd = next((t for t in argv if not t.startswith("-")), None)
     if cmd in OLD_NAMES:
-        return f"命令 {cmd} 已在 1.0 移除. 改用: {OLD_NAMES[cmd]}"
+        return f"命令 {cmd} 已在 0.7.3 移除. 改用: {OLD_NAMES[cmd]}"
     return None
