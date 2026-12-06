@@ -1,19 +1,28 @@
 """用户级默认配置 ~/.config/organise_sra/config.json (环境变量 ORGANISE_SRA_CONFIG 可指定别的路径).
 
 优先级: 命令行显式参数 > config.json > 代码内置 DEFAULTS. 文件不存在时静默忽略; 存在但语法错误、
-有未知段或未知键、值类型 / 取值不对时抛 UsageError (退出码 2), 不静默忽略.
-格式 (三个段都可省略; ncbi 段由 `config set ncbi.email / ncbi.api_key` 写入, 优先级见 ncbi/eutils.py:load_identity):
-  {"ncbi": {"email": "you@example.org", "api_key": "..."},
-   "download": {"source": "auto", "downloader": "aria2", "jobs": 8, "max_rate": "50M", "min_free_gb": 100,
-                "outdir": "/data/sra", "formats": ["fastq.gz"]},
-   "tools": {"kingfisher": "/path/to/envs/kingfisher/bin/kingfisher", "iseq": "/path/to/envs/iseq/bin/iseq",
-             "aria2c": "", "prefetch": "", "fasterq_dump": "", "ascp": "", "ascp_key": ""}}
+有未知键、值类型 / 取值不对时抛 UsageError (退出码 2), 不静默忽略.
+
+格式 v2 (带 "version": 2; 各段都可省略; 未知段只警告, 未知键报错):
+  {"version": 2,
+   "ncbi": {"email": "you@example.org", "api_key": "..."},
+   "download": {"backend": "auto", "jobs": 8, "threads": 8, "retries": 1, "min_free_gb": 100,
+                "outdir": "/data/sra", "formats": ["fastq.gz"], "backend_args": []},
+   "native": {"source": "auto", "transport": "aria2", "connections": 4, "max_rate": "50M", "fasterq_args": []},
+   "kingfisher": {"conda_env": "kingfisher", "bin": "/path/to/kingfisher", "methods": ["aws-http"]},
+   "iseq": {"bin": "/path/to/iseq"},
+   "tools": {"aria2c": "", "prefetch": "", "fasterq_dump": "", "ascp": "", "ascp_key": "", "kingfisher": ""}}
+v1 (0.7.x, 没有 version; 全部键放 download / tools 两段, 顶层可有 email / api_key) 照旧按 v1 规则读取,
+在内存里迁成 v2 (读取绝不改写磁盘); 只有 config migrate / set / unset / init --force / reset 才写回, 写回前
+把原文件字节备份成 config.json.bak (仅当它不存在), 新文件权限 0600, 绝不写 ncbi.json.
+运行时内部仍用扁平键 (download.* 与命令行 dest 同名); v2 的段结构只是文件格式, 对照表见 V2_PATHS.
 tools 里某项为空或没写: 运行时从 PATH / conda 环境自动找. 写了路径则必须存在且可执行 (ascp_key 是文件), 否则报 UsageError.
 用 `organise-sra config` 子命令读写, 不必手改 JSON.
 """
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from .exceptions import UsageError
@@ -43,8 +52,37 @@ ALIASES = {"download_threads": "connections", "download_methods": "methods", "ou
            "output_directory": "outdir", "kingfisher_env": "conda_env"}
 
 
+VERSION = 2
+V2_SECTIONS = ("ncbi", "download", "native", "kingfisher", "iseq", "tools")
+# v2 文件里的位置 (段, 键) <-> 内部扁平键 (download.* 与命令行 dest 同名). 16 个 download 键一个不漏 (模块尾有断言).
+V2_PATHS = {
+    "backend": ("download", "backend"), "jobs": ("download", "jobs"), "threads": ("download", "threads"),
+    "retries": ("download", "retries"), "min_free_gb": ("download", "min_free_gb"), "outdir": ("download", "outdir"),
+    "formats": ("download", "formats"), "backend_args": ("download", "backend_args"),
+    "source": ("native", "source"), "downloader": ("native", "transport"), "connections": ("native", "connections"),
+    "max_rate": ("native", "max_rate"), "fasterq_args": ("native", "fasterq_args"),
+    "conda_env": ("kingfisher", "conda_env"), "kingfisher_bin": ("kingfisher", "bin"),
+    "methods": ("kingfisher", "methods"),
+}
+V2_TOOL_PATHS = {"iseq": ("iseq", "bin")}            # tools.iseq 在 v2 里是 iseq.bin; 其余 tools 键原位
+V2_FLAT = {v: k for k, v in V2_PATHS.items()}
+TRANSPORT_BACKENDS = ("aria2", "axel", "curl", "wget", "urllib")   # v1 backend 取这些值 = 原生下载 + 该引擎
+_warned: set = set()
+
+
 def path():
     return Path(os.environ.get(ENV) or "~/.config/organise_sra/config.json").expanduser()
+
+
+def ncbi_json_path():
+    """旧 ncbi.json: 只读兜底, 本模块任何写操作都不得碰它."""
+    return Path.home() / ".config" / "organise_sra" / "ncbi.json"
+
+
+def v2_path(flat_key):
+    """内部键 -> 'native.transport' 这样的 v2 路径 (download 段键 -> 'download.<键>'; tools -> 'tools.<键>')."""
+    sec, key = V2_PATHS.get(flat_key) or V2_TOOL_PATHS.get(flat_key) or ("tools", flat_key)
+    return f"{sec}.{key}"
 
 
 def _check(key, val, p):
@@ -103,8 +141,16 @@ def check_ncbi(key, val, p=None):
 
 
 def validate(data, p):
-    """整份配置 (已解析的 JSON) -> {"download": {...}, "tools": {...}, "ncbi": {...}}; 不合法抛 UsageError.
-    不检查 tools 路径是否存在. 顶层的 email / api_key (旧 ncbi.json 写法) 并入 ncbi 段 (ncbi 段里已有的优先)."""
+    """整份配置 (已解析的 JSON) -> 内部形式 {"download": {扁平键}, "tools": {...}, "ncbi": {...}}; 不合法抛 UsageError.
+    有 "version" 按 v2 读, 没有按 v1 读 (v1 规则不收紧, 见 validate_v1)."""
+    if isinstance(data, dict) and "version" in data:
+        return validate_v2(data, p)
+    return validate_v1(data, p)
+
+
+def validate_v1(data, p):
+    """v1 (0.7.x) 文件 / 内部形式 -> 内部形式. 不检查 tools 路径是否存在.
+    顶层的 email / api_key (旧 ncbi.json 写法) 并入 ncbi 段 (ncbi 段里已有的优先)."""
     if not isinstance(data, dict):
         raise UsageError(f"配置文件 {p} 顶层应为对象 {{...}}")
     unknown = sorted(set(data) - {"download", "tools", "ncbi", *LEGACY_KEYS})
@@ -135,8 +181,89 @@ def validate(data, p):
     return {"download": {k: _check(k, v, p) for k, v in sec.items()}, "tools": dict(tools), "ncbi": ncbi}
 
 
+def _section(data, name, p):
+    sec = data.get(name, {})
+    if not isinstance(sec, dict):
+        raise UsageError(f"{p}: {name} 应为对象")
+    return sec
+
+
+def validate_v2(data, p):
+    """v2 文件 -> 内部形式. 未知段只警告 (老 / 新版本互相读文件不崩), 未知键报错."""
+    if data["version"] != VERSION or isinstance(data["version"], bool):
+        raise UsageError(f"配置文件 {p} 的 version={data['version']!r} 不支持 (本程序读写 version {VERSION})")
+    for name in sorted(set(data) - {"version", *V2_SECTIONS}):
+        if (str(p), name) not in _warned:
+            _warned.add((str(p), name))
+            print(f"[config] 警告: {p} 有未知段 {name!r}, 已忽略", file=sys.stderr)
+    ncbi = _section(data, "ncbi", p)
+    bad = sorted(set(ncbi) - set(NCBI_KEYS))
+    if bad:
+        raise UsageError(f"{p}: ncbi 有未知键 {bad}; 可用: {', '.join(NCBI_KEYS)}")
+    flat, tools = {}, {}
+    for sec in ("download", "native", "kingfisher"):
+        body = _section(data, sec, p)
+        known = {k[1]: f for f, k in V2_PATHS.items() if k[0] == sec}
+        bad = sorted(set(body) - set(known))
+        if bad:
+            raise UsageError(f"{p}: {sec} 有未知键 {bad}; 可用: {', '.join(known)}")
+        flat.update({known[k]: v for k, v in body.items()})
+    iseq = _section(data, "iseq", p)
+    bad = sorted(set(iseq) - {"bin"})
+    if bad:
+        raise UsageError(f"{p}: iseq 有未知键 {bad}; 可用: bin")
+    tools_sec = _section(data, "tools", p)
+    bad = sorted(set(tools_sec) - set(TOOL_KEYS))
+    if bad:
+        raise UsageError(f"{p}: tools 有未知键 {bad}; 可用: {', '.join(TOOL_KEYS)}")
+    tools.update(tools_sec)
+    if "bin" in iseq:
+        tools["iseq"] = iseq["bin"]
+    if flat.get("backend") == "native" and flat.get("source") == "sra-tools" and flat.get("downloader", "auto") == "auto":
+        flat["backend"] = "sra-tools"                 # v1 backend=sra-tools 的 v2 写法; 运行时 native 会挑 HTTPS 引擎, 须还原
+    return validate_v1({"ncbi": ncbi, "download": flat, "tools": tools}, p)
+
+
+def to_v2(data):
+    """内部形式 (或 validate_v1 的结果) -> v2 字典 (只含有值的段; 根级不留 email / api_key)."""
+    dl, tools, ncbi = dict(data["download"]), dict(data["tools"]), data.get("ncbi", {})
+    b = dl.get("backend")
+    if b in TRANSPORT_BACKENDS or b == "sra-tools":    # v1 的 backend 别名 -> native + 对应引擎 / 数据源 (显式设置的优先)
+        key, val = ("downloader", b) if b in TRANSPORT_BACKENDS else ("source", "sra-tools")
+        dl["backend"] = "native"
+        if dl.get(key, "auto") == "auto":
+            dl[key] = val
+    out = {"version": VERSION}
+    if ncbi:
+        out["ncbi"] = dict(ncbi)
+    for flat, val in dl.items():
+        sec, key = V2_PATHS[flat]
+        out.setdefault(sec, {})[key] = val
+    for k, v in tools.items():
+        sec, key = V2_TOOL_PATHS.get(k, ("tools", k))
+        out.setdefault(sec, {})[key] = v
+    return {k: out[k] for k in ("version", *V2_SECTIONS) if k in out}
+
+
+def migrate_v1(data, p="config.json"):
+    """v1 文件内容 (已解析 JSON) -> v2 字典; 按 v1 规则校验, 不改磁盘."""
+    return to_v2(validate_v1(data, p))
+
+
+def file_version():
+    """磁盘上配置文件的版本: 没有文件 None; 没有 version 的是 1."""
+    p = path()
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    return data.get("version", 1) if isinstance(data, dict) else None
+
+
 def read():
-    """-> 校验过的 {"download": {...}, "tools": {...}}; 文件不存在返回两个空段."""
+    """-> 校验过的 {"download": {...}, "tools": {...}, "ncbi": {...}} (内部扁平形式); 文件不存在返回三个空段."""
     p = path()
     if not p.is_file():
         return {"download": {}, "tools": {}, "ncbi": {}}
@@ -149,10 +276,7 @@ def read():
 
 def load_download():
     """-> download 段的 {参数 dest: 值}; 文件不存在返回 {}."""
-    out = read()["download"]
-    if "download_threads" in out:                 # --download-threads 是 --connections 的主名, 配置里两种写法都认
-        out["connections"] = out.pop("download_threads")
-    return out
+    return read()["download"]
 
 
 def load_tools():
@@ -184,17 +308,36 @@ def tool_dirs():
     return out
 
 
+def backup(p):
+    """写回前把原文件字节原样复制成 <文件>.bak; 已有 .bak 不覆盖 (保证总能回到最初的版本). -> .bak 路径或 None."""
+    bak = p.with_name(p.name + ".bak")
+    if not p.is_file() or bak.exists():
+        return None
+    bak.write_bytes(p.read_bytes())
+    os.chmod(bak, 0o600)
+    return bak
+
+
+def guard_write(p):
+    """配置路径经 resolve 后等于 ncbi.json 时一律拒绝写 (ncbi.json 永不被覆盖或删除)."""
+    if p.resolve() == ncbi_json_path().resolve():
+        raise UsageError(f"{p} 是旧 ncbi.json, 本程序只读不写它; 请改用 config.json "
+                         f"(取消 {ENV} 或把它指向别的文件)")
+
+
 def save(data):
-    """校验后原子写入 (同目录临时文件 + os.replace)."""
+    """校验后写成 v2: 先备份原文件, 再同目录临时文件 + os.replace; 权限 0600. 内容只来自 data 自身."""
     p = path()
+    guard_write(p)
+    ok = validate_v1(data, p)
+    out = to_v2(ok)
     p.parent.mkdir(parents=True, exist_ok=True)
+    backup(p)
     tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
-    ok = validate(data, p)
-    out = {k: v for k, v in data.items() if k not in (*LEGACY_KEYS, "ncbi")}
-    if ok["ncbi"]:                                                              # 空 ncbi 段不写; 旧顶层键并入此段
-        out["ncbi"] = ok["ncbi"]
     tmp.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if out.get("ncbi", {}).get("api_key"):
-        os.chmod(tmp, 0o600)                                                    # 含 API key: 仅本人可读
+    os.chmod(tmp, 0o600)
     os.replace(tmp, p)
     return p
+
+
+assert set(V2_PATHS) == set(DOWNLOAD_KEYS), "V2_PATHS 须覆盖全部 download 键"

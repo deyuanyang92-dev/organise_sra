@@ -58,9 +58,10 @@ def test_set_unset_roundtrip_and_aliases(cfg, capsys):
     assert run(capsys, "set", "download_methods", "aws-http,prefetch")[0] == 0
     assert run(capsys, "set", "max_rate", "50M")[0] == 0
     assert run(capsys, "set", "min_free_gb", "100")[0] == 0
-    assert json.loads(cfg.read_text())["download"] == {
-        "threads": 8, "jobs": 6, "formats": ["fastq.gz"], "connections": 5, "outdir": "/data/sra",
-        "methods": ["aws-http", "prefetch"], "max_rate": "50M", "min_free_gb": 100.0}
+    disk = json.loads(cfg.read_text())                                   # 写回的是 v2 结构
+    assert disk["version"] == 2 and disk["download"] == {
+        "threads": 8, "jobs": 6, "formats": ["fastq.gz"], "outdir": "/data/sra", "min_free_gb": 100.0}
+    assert disk["native"] == {"connections": 5, "max_rate": "50M"} and disk["kingfisher"] == {"methods": ["aws-http", "prefetch"]}
     rc, out = run(capsys, "show")
     assert re.search(r"jobs\s+6\s+\[config\]", out) and re.search(r"retries\s+1\s+\[default\]", out)
     assert run(capsys, "unset", "jobs")[0] == 0
@@ -92,7 +93,8 @@ def test_tool_must_be_executable_but_key_is_a_file(cfg, capsys, tmp_path):
     assert run(capsys, "set", "tools.ascp_key", str(f))[0] == 0            # key 是文件, 不要求可执行
     exe = fake_exe(tmp_path / "bin" / "iseq")
     assert run(capsys, "set", "tools.iseq", exe)[0] == 0
-    assert json.loads(cfg.read_text())["tools"] == {"ascp_key": str(f), "iseq": exe}
+    disk = json.loads(cfg.read_text())
+    assert disk["tools"] == {"ascp_key": str(f)} and disk["iseq"] == {"bin": exe}      # tools.iseq 在 v2 里是 iseq.bin
     assert run(capsys, "unset", "tools.iseq")[0] == 0
 
 
@@ -100,12 +102,12 @@ def test_init_does_not_overwrite_without_force(cfg, capsys, tmp_path, monkeypatc
     exe = fake_exe(tmp_path / "bin" / "prefetch")
     monkeypatch.setenv("PATH", str(tmp_path / "bin") + ":/usr/bin:/bin")
     assert run(capsys, "init")[0] == 0
-    assert json.loads(cfg.read_text()) == {"download": {}, "tools": {}}
+    assert json.loads(cfg.read_text()) == {"version": 2}
     run(capsys, "set", "jobs", "3")
     rc, out = run(capsys, "init", "--detect-tools")
     assert rc == 1 and "未覆盖" in out and json.loads(cfg.read_text())["download"] == {"jobs": 3}
     assert run(capsys, "init", "--detect-tools", "--force")[0] == 0
-    assert json.loads(cfg.read_text())["tools"]["prefetch"] == exe and json.loads(cfg.read_text())["download"] == {}
+    assert json.loads(cfg.read_text())["tools"]["prefetch"] == exe and "download" not in json.loads(cfg.read_text())
 
 
 def test_reset_yes_and_tty_prompt(cfg, capsys, monkeypatch):
@@ -145,7 +147,7 @@ def test_every_config_option_has_help():
     top = build_parser()
     sub = next(a for a in top._actions if isinstance(a, argparse._SubParsersAction)).choices["config"]
     acts = next(a for a in sub._actions if isinstance(a, argparse._SubParsersAction))
-    assert set(acts.choices) == {"path", "show", "init", "get", "set", "unset", "reset"}
+    assert set(acts.choices) == {"path", "show", "init", "get", "set", "unset", "migrate", "reset"}
     for p in acts.choices.values():
         assert all(a.help for a in p._actions)
 

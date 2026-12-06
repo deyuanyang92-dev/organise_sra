@@ -8,11 +8,14 @@
   organise-sra config get ncbi.api_key [--reveal]      # 读一项; api_key 默认脱敏; 未设则退出码 1
   organise-sra config set download.threads 8     # download. 前缀可省; 别名 download_threads output_format ...
   organise-sra config unset tools.kingfisher
-  organise-sra config reset --yes               # 删除配置文件, 回到内置默认
-优先级: 命令行参数 > config.json > 内置默认. 写入前校验, 值不合法退出码 2.
+  organise-sra config set native.transport aria2       # v2 写法 <段>.<键>: native / kingfisher / iseq 段也可直接用
+  organise-sra config migrate                    # v1 (0.7.x) 配置写回成 v2; 原文件先备份成 config.json.bak
+  organise-sra config reset --yes               # 删除配置文件 (先备份成 .bak), 回到内置默认
+优先级: 命令行参数 > config.json > 内置默认. 写入前校验, 值不合法退出码 2. 写回一律为 v2, 且不碰 ncbi.json.
 """
 import argparse
 import json
+import os
 import re
 import shlex
 import shutil
@@ -25,7 +28,7 @@ from ...core.exceptions import UsageError
 from ...core.tool_env import DOWNLOAD_DEFAULTS, ascp_key, find_tool
 from ...ncbi.eutils import identity_sources, mask_key
 
-ACTIONS = ["path", "show", "init", "get", "set", "unset", "reset"]
+ACTIONS = ["path", "show", "init", "get", "set", "unset", "migrate", "reset"]
 # --detect-tools 与 show 里解析 tools 用的程序名 (配置键 -> 可执行文件名)
 PROGRAMS = {"kingfisher": "kingfisher", "iseq": "iseq", "aria2c": "aria2c", "prefetch": "prefetch",
             "fasterq_dump": "fasterq-dump", "ascp": "ascp"}
@@ -48,6 +51,7 @@ def add_arguments(p):
     s.add_argument("value", help="值; 列表用逗号 / 空格分隔 (backend_args 按 shell 规则拆分)")
     u = subparser(sub, "unset", "删除一项 (回到默认 / 自动查找)")
     u.add_argument("key", help="同 set")
+    subparser(sub, "migrate", "把 v1 (0.7.x) 配置写回成 v2 (写前备份成 config.json.bak)")
     r = subparser(sub, "reset", "删除整个配置文件")
     r.add_argument("--yes", action="store_true", help="不询问直接删除 (非交互环境必须加)")
 
@@ -57,9 +61,15 @@ def split_key(key):
     sec, _, name = key.partition(".")
     if not name:
         sec, name = ("ncbi", key) if key.replace("-", "_") in config.NCBI_KEYS else ("download", key)
-    if sec not in ("download", "tools", "ncbi"):
-        raise UsageError(f"未知配置段 {sec!r}; 键应写成 ncbi.<键>、tools.<名> 或 download.<键>")
+    if sec not in config.V2_SECTIONS:
+        raise UsageError(f"未知配置段 {sec!r}; 键应写成 ncbi.<键>、tools.<名>、download.<键>、"
+                         "native.<键>、kingfisher.<键> 或 iseq.bin")
     name = name.replace("-", "_")
+    if sec in ("native", "kingfisher", "iseq"):               # v2 路径 -> 内部键 (download.* 扁平名仍照旧可用)
+        flat = config.V2_FLAT.get((sec, name)) or ("iseq" if (sec, name) == ("iseq", "bin") else None)
+        if flat is None:
+            raise UsageError(f"未知 {sec} 键 {name!r}")
+        return ("tools", flat) if flat == "iseq" else ("download", flat)
     if sec == "tools" and name == "kingfisher_env":          # tools.kingfisher_env = download.conda_env 的别名
         sec = "download"
     if sec == "ncbi":
@@ -91,7 +101,7 @@ def convert(name, text):
 
 def run(a):
     return {"path": do_path, "show": do_show, "init": do_init, "get": do_get, "set": do_set, "unset": do_unset,
-            "reset": do_reset}[a.action](a)
+            "migrate": do_migrate, "reset": do_reset}[a.action](a)
 
 
 def do_path(a):
@@ -153,19 +163,23 @@ def do_get(a):
 def do_show(a):
     p = config.path()
     data = config.read()
+    ver = config.file_version()
     print(f"配置文件: {p} ({'存在' if p.is_file() else '不存在, 全部用内置默认'})")
-    print("[download]  (命令行参数优先于这里)")
+    migrated = ver == 1
+    print("格式: " + ("v2" if ver in (2, None) else "v1 (0.7.x); 下列按 v2 结构显示, 标「来自 v1 迁移」的项在文件里仍是 v1 写法; "
+                                                     "organise-sra config migrate 可写回 v2 (磁盘文件现在未改)"))
+    print("[download / native / kingfisher]  (命令行参数优先于这里; 键名为 v2 路径)")
     dflt = builtin_defaults()
-    for k in config.DOWNLOAD_KEYS:
+    for k in sorted(config.DOWNLOAD_KEYS, key=lambda x: config.v2_path(x)):
         if k in data["download"]:
-            val, src = data["download"][k], "config"
+            val, src = data["download"][k], "config" + (" 来自 v1 迁移" if migrated else "")
         else:
             val, src = dflt.get(k), "default"
-        print(f"  {k:<15} {json.dumps(val, ensure_ascii=False):<28} [{src}]")
-    print("[tools]  (空 = 运行时从 PATH / conda 环境自动找)")
+        print(f"  {config.v2_path(k):<24} {json.dumps(val, ensure_ascii=False):<28} [{src}]")
+    print("[tools / iseq]  (空 = 运行时从 PATH / conda 环境自动找)")
     for k in config.TOOL_KEYS:
         path, src, status = resolve_tool(k)
-        print(f"  {k:<15} {path or '-':<40} [{src or '-'}] {status}")
+        print(f"  {config.v2_path(k):<24} {path or '-':<40} [{src or '-'}{' 来自 v1 迁移' if migrated and src == 'config' else ''}] {status}")
     print("[ncbi]  (优先级: 命令行 > 环境变量 NCBI_EMAIL / NCBI_API_KEY > 本文件 ncbi 段 > 旧 ncbi.json)")
     for line in ncbi_lines():
         print(line)
@@ -223,8 +237,29 @@ def do_unset(a):
     return 0
 
 
+def do_migrate(a):
+    p = config.path()
+    config.guard_write(p)
+    ver = config.file_version()
+    if ver is None:
+        print(f"[config] {p} 不存在或无法读取, 无需迁移")
+        return 0
+    if ver == config.VERSION:
+        print(f"[config] {p} 已是 v2, 无需迁移")
+        return 0
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    data = config.read()
+    if os.environ.get(config.ENV) and any(k in raw for k in config.LEGACY_KEYS):
+        print(f"[config] 警告: {config.ENV} 已设置且 {p} 顶层有 email / api_key; 写回后它们只在 ncbi 段, "
+              "vendor 0.1.0 副本 (把该变量当 ncbi.json) 会读不到身份; 它请继续使用 ncbi.json (本工具只读不改)", file=sys.stderr)
+    config.save(data)
+    print(f"[config] 已迁移 {p} 为 v2; 已备份到 {p.name}.bak; 回到 0.7.x 时用它恢复")
+    return 0
+
+
 def do_reset(a):
     p = config.path()
+    config.guard_write(p)
     if not p.is_file():
         print(f"[config] {p} 不存在, 无需重置")
         return 0
@@ -234,8 +269,9 @@ def do_reset(a):
         if input(f"删除 {p}? [y/N] ").strip().lower() not in ("y", "yes"):
             print("[config] 已取消")
             return 1
+    config.backup(p)
     p.unlink()
-    print(f"[config] 已删除 {p}")
+    print(f"[config] 已删除 {p} (备份 {p.name}.bak)")
     return 0
 
 
