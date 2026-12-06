@@ -1,4 +1,4 @@
-"""0.8.0: 默认不限量 (download) / select --all / --kingfisher / kingfisher_env 别名 / conda info --base 回退 / doctor 解析."""
+"""0.7.2: 默认不限量 (download) / select --all / --kingfisher / kingfisher_env 别名 / conda info --base 回退 / doctor 解析."""
 import os
 import stat
 

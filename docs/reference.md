@@ -117,7 +117,7 @@ organise-sra download --runs projects.xlsx --column bioproject --long-read ont  
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--long-read {both,hifi,ont}` | 不给则不启用 | 选哪种长读长；给了才进入本模式，不给时 download 行为不变 |
-| `--max-project-gb` | 不限量 | 每个输入 BioProject 的上限，单位 GiB，可为小数；按 RunInfo 的 `size_MB`（SRA 文件大小，不是 fastq 解压后）计算；`--long-read`、`--type` 默认都不限量（0.8.0 起），≤0 退出码 2 |
+| `--max-project-gb` | 不限量 | 每个输入 BioProject 的上限，单位 GiB，可为小数；按 RunInfo 的 `size_MB`（SRA 文件大小，不是 fastq 解压后）计算；`--long-read`、`--type` 默认都不限量（0.7.2 起），≤0 退出码 2 |
 | `--over-limit {skip,smallest}` | skip | 一个 run 都放不进上限时：skip 选 0 个；smallest 选最小的 1 个并标"超限" |
 | `--include-unknown` | 关 | 把判不出 HiFi / CLR 的 `PacBio_unknown` 当作 HiFi 候选 |
 | `--confirm-gb` | 200 | 计划总量超过此值（GiB）时，即使给了 `--yes` 也须在终端确认 |

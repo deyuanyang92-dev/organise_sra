@@ -135,7 +135,7 @@ organise-sra download -p PRJEB64071 PRJEB77886 --long-read both --max-gb 20     
 organise-sra download -p PRJEB64071 --long-read hifi --yes --kingfisher-bin /path/to/env # 3. 不询问; 指定 kingfisher
 ```
 
-流程：① 展开项目号为 run（`--runinfo-file` 则读文件）→ ② 只对 PacBio 行补取 `original_files`、`library_protocol`（判 HiFi/CLR 用）→ ③ `long_type_derived` 判别，保留 HiFi / ONT（`--long-read hifi|ont|both`）→ ④ 每个项目 0/1 背包，选中总量最大且 ≤ `--max-project-gb`（默认不限量，0.8.0 起；按 SRA 大小 `size_MB`）→ ⑤ 写 `lists/longread_plan.tsv`、`longread_summary.tsv`、`run_list_longread.txt`，终端每项目一行 → ⑥ `--dry-run` 到此结束；否则 `--yes` 或终端确认（stdin 非终端且无 `--yes` 退出码 3；总量超过 `--confirm-gb` 时即使 `--yes` 也要终端确认）→ ⑦ 对 `run_list_longread.txt` 走与普通 download 相同的 kingfisher 调度（断点续跑、md5、`.done` 标记）。
+流程：① 展开项目号为 run（`--runinfo-file` 则读文件）→ ② 只对 PacBio 行补取 `original_files`、`library_protocol`（判 HiFi/CLR 用）→ ③ `long_type_derived` 判别，保留 HiFi / ONT（`--long-read hifi|ont|both`）→ ④ 每个项目 0/1 背包，选中总量最大且 ≤ `--max-project-gb`（默认不限量，0.7.2 起；按 SRA 大小 `size_MB`）→ ⑤ 写 `lists/longread_plan.tsv`、`longread_summary.tsv`、`run_list_longread.txt`，终端每项目一行 → ⑥ `--dry-run` 到此结束；否则 `--yes` 或终端确认（stdin 非终端且无 `--yes` 退出码 3；总量超过 `--confirm-gb` 时即使 `--yes` 也要终端确认）→ ⑦ 对 `run_list_longread.txt` 走与普通 download 相同的 kingfisher 调度（断点续跑、md5、`.done` 标记）。
 
 注意：上限按 SRA 文件大小算，fastq.gz 解压后的体积不同；`--max-gb` 只与 `--long-read` 合用；不能与 `--taxon` 合用。规则全文见 [design.md §6.1](design.md)。
 

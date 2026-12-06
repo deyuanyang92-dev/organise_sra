@@ -1,6 +1,6 @@
 # organise_sra 设计文档
 
-版本 0.8.0（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
+版本 0.7.2（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
 
 ## 1. 定位
 
@@ -164,7 +164,7 @@ organise-sra doctor [--no-probe --reprobe --json] (别名 tools) | clean
 
 ### 6.1 长读长限量下载：`download --long-read`
 
-`--long-read {both,hifi,ont}` 才启用本模式（不给则 download 行为不变）。参数：`--max-project-gb`（旧名 `--max-gb`，仍可用但打印弃用提示；默认不限量（0.8.0 起；旧默认 20），GiB，每个输入 BioProject 单独的上限，按 RunInfo `size_MB` 计，`cap_MiB = int(max_gb×1024)`，≤0 退出码 2，只与 `--long-read` 合用）、`--over-limit {skip,smallest}`（默认 skip）、`--include-unknown`（`PacBio_unknown` 当 HiFi 候选）、`--confirm-gb`（默认 200）、`--yes`、`--max-runs`（默认 5000）。只能与 `-p`、带项目号的 `--runs`、`--runinfo-file` 合用（后者取 RunInfo 的 BioProject 列作 input_bioproject）；与 `--taxon` 互斥。
+`--long-read {both,hifi,ont}` 才启用本模式（不给则 download 行为不变）。参数：`--max-project-gb`（旧名 `--max-gb`，仍可用但打印弃用提示；默认不限量（0.7.2 起；旧默认 20），GiB，每个输入 BioProject 单独的上限，按 RunInfo `size_MB` 计，`cap_MiB = int(max_gb×1024)`，≤0 退出码 2，只与 `--long-read` 合用）、`--over-limit {skip,smallest}`（默认 skip）、`--include-unknown`（`PacBio_unknown` 当 HiFi 候选）、`--confirm-gb`（默认 200）、`--yes`、`--max-runs`（默认 5000）。只能与 `-p`、带项目号的 `--runs`、`--runinfo-file` 合用（后者取 RunInfo 的 BioProject 列作 input_bioproject）；与 `--taxon` 互斥。
 
 **候选与排除**（计划里每个 run 都有一行和一个 reason）：`type`（long_type_derived 不在所选类型：both={HiFi,ONT}，hifi={HiFi}，ont={ONT}；CLR、短读长、other_strategy 一律排除）、`size_zero`（size_MB≤0，如 ERGA 的 pod5 占位 run）、`selected`、`over_limit_smallest`、`run_over_limit`（单个 run 就超过上限）、`cap_full`（单个不超限但放不进剩余容量）。
 
@@ -263,7 +263,7 @@ yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`�
 
 ## 11. 版本与兼容
 
-0.8.0（默认不限量与 kingfisher 配置，数据契约不变）：`download` 所有模式默认不限量（`--long-read` 不再默认 20 GiB；只有显式 `--top N`（目录 / `--taxon` 模式；Run / 项目清单模式给 `--top` 报错）、`--max-project-gb`、`--max-run-gb`、`--max-gb` 才限量），`--confirm-gb`（默认 200）保留；`select` 默认仍 `--top 3`，新增 `--all`（= `--top 0`，tag 为 `<类型>_all`，与非 0 的 `--top` 同用报错）；新增 `--kingfisher`（= `--backend kingfisher`，与显式 `--backend` 其它值 / `--source` / `--downloader` 冲突报错，找不到 kingfisher 报错并提示 `config set conda_env` / `config set tools.kingfisher`，不静默回退）；`config set kingfisher_env`（= `conda_env`）；conda 环境按名字找不到时回退 `conda info --base`（`tool_env.conda_info_base`，20 s 超时，失败安全）；`doctor` 打印默认后端（default / config）与 conda_env → 环境目录 → `bin/kingfisher` → 可执行状态；终端与文档统一称 Run（不再用“登录号 / 条目”指 SRR/ERR/DRR）。
+0.7.2（默认不限量与 kingfisher 配置，数据契约不变）：`download` 所有模式默认不限量（`--long-read` 不再默认 20 GiB；只有显式 `--top N`（目录 / `--taxon` 模式；Run / 项目清单模式给 `--top` 报错）、`--max-project-gb`、`--max-run-gb`、`--max-gb` 才限量），`--confirm-gb`（默认 200）保留；`select` 默认仍 `--top 3`，新增 `--all`（= `--top 0`，tag 为 `<类型>_all`，与非 0 的 `--top` 同用报错）；新增 `--kingfisher`（= `--backend kingfisher`，与显式 `--backend` 其它值 / `--source` / `--downloader` 冲突报错，找不到 kingfisher 报错并提示 `config set conda_env` / `config set tools.kingfisher`，不静默回退）；`config set kingfisher_env`（= `conda_env`）；conda 环境按名字找不到时回退 `conda info --base`（`tool_env.conda_info_base`，20 s 超时，失败安全）；`doctor` 打印默认后端（default / config）与 conda_env → 环境目录 → `bin/kingfisher` → 可执行状态；终端与文档统一称 Run（不再用“登录号 / 条目”指 SRR/ERR/DRR）。
 
 0.7.1（命令行与下载整理，数据契约不变）：`download` 的运行期拆成 `fetch/runner.py`（并发池、单 run 下载）和 `fetch/status.py`（状态表、失败清单、合并、退出码），`download.py` 只是门面；失败清单只有 `failed_runs.txt`（`runs_failed.txt` 已删）；`select` 与 `download` 新增 `--export-runs <路径|->`（纯清单，`-` 时日志转 stderr，可接管道），`download -` 读标准输入，`--dry-run` 写 `lists/run_list_plan.txt`；`doctor` 有任一下载手段即退出 0（`tools` 别名保持旧规则）；`--max-gb` = 单样本 Gb，`--max-project-gb` / `--confirm-gb` = 压缩 GiB，表里没有 `size_MB` 时提示“按碱基估算”；顶层 `-h` 分四组。
 
@@ -303,5 +303,5 @@ yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`�
 | 27 | 按学名核对 WoRMS；中间文件可清理 | 用户 2026-12-04 | ✅ 0.6.0 `worms` `clean`；按 WoRMS 体系出表、heatmap 移植、改名 ogs 待做 |
 | 28 | 元数据可用本工具或 kingfisher annotate | 用户 2026-10-27 | ✅ `annotate --annotations`（§5；0.6 为 `--kingfisher`） |
 | 29 | 一次性大重构，升 0.7.0；不兼容 0.6，不写兼容层与迁移 | 用户 2026-12-04 | ✅ 0.7.0 |
-| 30 | download 默认不限量（保留 `--confirm-gb`）；`select --all`；`--kingfisher`；`config set conda_env / backend`；doctor 显示默认后端与环境解析；统一称 Run | 用户 2026-12-06 | ✅ 0.8.0 |
+| 30 | download 默认不限量（保留 `--confirm-gb`）；`select --all`；`--kingfisher`；`config set conda_env / backend`；doctor 显示默认后端与环境解析；统一称 Run | 用户 2026-12-06 | ✅ 0.7.2 |
 | 30 | 按 BioProject 取 HiFi/ONT 长读长并限量（默认每项目 20 GB，按 SRA 大小） | 用户 2026-12-04 | ✅ 0.7.0 `download --long-read`（§6.1） |
