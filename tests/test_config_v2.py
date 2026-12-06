@@ -15,7 +15,7 @@ from organise_sra.core.exceptions import UsageError
 V1_DOWNLOAD_KEYS = {"source", "downloader", "backend", "conda_env", "kingfisher_bin", "methods", "jobs", "threads",
                     "connections", "retries", "max_rate", "min_free_gb", "backend_args", "fasterq_args", "outdir",
                     "formats"}
-V2_ONLY_KEYS = {"sources", "benchmark_at"}      # 0.7.4 起新增, 只存在于 v2 (v1 文件里没有)
+V2_ONLY_KEYS = {"sources", "benchmark_at", "min_speed", "min_speed_time"}      # 0.7.4 起新增, 只存在于 v2 (v1 文件里没有)
 V1_TOOL_KEYS = {"kingfisher", "iseq", "aria2c", "prefetch", "fasterq_dump", "ascp", "ascp_key"}
 
 

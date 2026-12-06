@@ -26,6 +26,7 @@ import re
 import sys
 from pathlib import Path
 
+from . import speed
 from .exceptions import UsageError
 
 ENV = "ORGANISE_SRA_CONFIG"
@@ -39,12 +40,13 @@ DOWNLOAD_KEYS = {
     "conda_env": (str, None), "kingfisher_bin": (str, None), "methods": (list, None),
     "jobs": (int, None), "threads": (int, None), "connections": (int, None), "retries": (int, None),
     "max_rate": (str, None), "min_free_gb": (float, None),
+    "min_speed": (str, None), "min_speed_time": (int, None),
     "backend_args": (list, None), "fasterq_args": (list, None),
     "outdir": (str, None), "formats": (list, None),
     "sources": (list, None), "benchmark_at": (str, None),
 }
 LIST_KEYS = ("backend_args", "fasterq_args")      # 命令行用 action=append: 命令行给了就整体替换配置里的值
-POSITIVE_KEYS = ("jobs", "threads", "connections")  # 必须 >= 1
+POSITIVE_KEYS = ("jobs", "threads", "connections", "min_speed_time")  # 必须 >= 1
 NCBI_KEYS = ("email", "api_key")
 LEGACY_KEYS = NCBI_KEYS                              # 旧用法: ORGANISE_SRA_CONFIG 指向 ncbi.json 时顶层直接写 email / api_key
 TOOL_KEYS = ("kingfisher", "iseq", "aria2c", "prefetch", "fasterq_dump", "ascp", "ascp_key")
@@ -59,6 +61,7 @@ V2_SECTIONS = ("ncbi", "download", "native", "kingfisher", "iseq", "tools")
 # v2 文件里的位置 (段, 键) <-> 内部扁平键 (download.* 与命令行 dest 同名). 每个 download 键一个不漏 (模块尾有断言).
 V2_PATHS = {
     "backend": ("download", "backend"), "jobs": ("download", "jobs"), "threads": ("download", "threads"),
+    "min_speed": ("download", "min_speed"), "min_speed_time": ("download", "min_speed_time"),
     "retries": ("download", "retries"), "min_free_gb": ("download", "min_free_gb"), "outdir": ("download", "outdir"),
     "formats": ("download", "formats"), "backend_args": ("download", "backend_args"),
     "source": ("native", "source"), "downloader": ("native", "transport"), "connections": ("native", "connections"),
@@ -94,7 +97,7 @@ def _check(key, val, p):
         return float(val)
     if typ is int and isinstance(val, int) and not isinstance(val, bool):
         pass
-    elif typ is str and key == "max_rate" and isinstance(val, (int, float)) and not isinstance(val, bool):
+    elif typ is str and key in ("max_rate", "min_speed") and isinstance(val, (int, float)) and not isinstance(val, bool):
         val = str(val)
     elif typ is list and isinstance(val, str) and key in (*LIST_KEYS, "formats", "sources"):
         val = [val]
@@ -104,6 +107,8 @@ def _check(key, val, p):
         raise UsageError(f"{p}: download.{key} 应为字符串列表, 实际 {val!r}")
     if choices and val not in choices:
         raise UsageError(f"{p}: download.{key}={val!r} 不在 {choices} 中")
+    if key == "min_speed" and val != "":
+        speed.parse(val, f"{p}: download.min_speed")
     if key == "sources" and not (val and set(val) <= set(SOURCES) - {"auto"} and len(set(val)) == len(val)):
         raise UsageError(f"{p}: native.sources={val!r} 应为 {[s for s in SOURCES if s != 'auto']} 的无重复非空子集 (按回退顺序)")
     if key == "formats" and not (val and set(val) <= set(FORMATS)):

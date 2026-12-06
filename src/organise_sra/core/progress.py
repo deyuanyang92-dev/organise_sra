@@ -105,6 +105,7 @@ _FAIL_KINDS = (
     ("disk", re.compile(r"No space left|Disk quota|disk full|磁盘剩余|ENOSPC", re.I)),
     ("checksum", re.compile(r"md5 不符|checksum|md5sum|gzip 校验|CRC|unexpected end of file|not in gzip", re.I)),
     ("notfound", re.compile(r"\b404\b|Not Found|ENA 没有|not found|does not exist|无资源|cannot be found", re.I)),
+    ("slow_speed", re.compile(r"too slow|slow_speed|慢速熔断", re.I)),      # 必须在 network 前: curl: (28) 也算网络类
     ("network", re.compile(r"timed? ?out|Connection (?:refused|reset|closed)|Could not resolve|Name or service|"
                            r"TLS|SSL|curl: \((?:6|7|18|28|35|52|56)\)|errorCode=(?:1|2|6|7|8|19|22)\b|"
                            r"Network|unreachable|proxy|HTTP Error 5\d\d|\b50[0-4]\b", re.I)),
@@ -112,7 +113,7 @@ _FAIL_KINDS = (
 
 
 def classify_failure(returncode, text=""):
-    """失败 -> 类别: interrupted | disk | checksum | notfound | network | other.
+    """失败 -> 类别: interrupted | disk | checksum | notfound | slow_speed | network | other.
     returncode 为信号 (负数) 或 130/143 -> interrupted; 否则按日志文字匹配, 都不像 -> other."""
     if returncode in (130, 143) or (isinstance(returncode, int) and returncode < 0):
         return "interrupted"

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..catalog import source, typedict
 from ..catalog.classify import empty_notice, split_empty
-from ..core import config, layout, procs, progress, tool_env
+from ..core import config, layout, procs, progress, speed, tool_env
 from ..core.exceptions import UsageError
 from ..core.io.intable import read_ids
 from ..core.io.tsv import columns, num, read_tsv, write_tsv
@@ -32,6 +32,7 @@ from .registry import REGISTRY
 from .reporter import Reporter
 from .request import DEFAULT_METHODS, bioproject_runs, planned, read_exclude
 from .sources.ena import ENA_CHUNK, ena_batch
+from .sourcestate import SourceState
 from .transports.base import SIDECARS, parse_rate
 from .transports.external import ENGINES
 from .verify import check_files, gb, gz_ok, run_files
@@ -60,6 +61,8 @@ def run(a, eutils=None):
     a.backend_args_list = split_args(a.backend_args)       # 引号不匹配在这里就报 UsageError (退出码 2)
     a.fasterq_args_list = split_args(a.fasterq_args)
     a.max_rate_bytes = parse_rate(a.max_rate)
+    a.min_speed_bytes = speed.parse(getattr(a, "min_speed", ""), "--min-speed")   # 整数字节/秒; 空 = 不熔断
+    a.source_state = SourceState()                                    # 批内数据源降级 (只在内存)
     a.ena_sra_cache = {}
     a.ena_cache = {}
     a.confirmed_now = False
@@ -193,6 +196,8 @@ def run(a, eutils=None):
             print(f"[06_download] 失败回退顺序: {a.backend_name} -> {' -> '.join(a.fallbacks)}")
         if a.max_rate_bytes and a.backend_name in ("kingfisher", "sra-tools", "iseq"):
             print(f"[06_download] 后端 {a.backend_name} 忽略 --max-rate (只对 aria2 / axel / curl / wget 生效)", file=sys.stderr)
+        if a.min_speed_bytes and a.backend_name in ("kingfisher", "sra-tools", "iseq"):
+            print(f"[06_download] 后端 {a.backend_name} 忽略 --min-speed (只对 native 的 aria2 / curl / urllib 生效)", file=sys.stderr)
         if a.methods and a.backend_name != "kingfisher":
             print(f"[06_download] 后端 {a.backend_name} 忽略 -m {' '.join(a.methods)} (-m 只对 kingfisher 生效)", file=sys.stderr)
     if not a.check_only and a.backend_name == "kingfisher":
