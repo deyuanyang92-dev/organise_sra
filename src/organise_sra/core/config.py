@@ -60,6 +60,7 @@ ALIASES = {"download_threads": "connections", "download_methods": "methods", "ou
 VERSION = 2
 V2_SECTIONS = ("ncbi", "download", "native", "kingfisher", "iseq", "tools", "network")
 PROXY_CHOICES = ("auto", "direct", "env")
+NETWORK_DEFAULTS = {"proxy": "auto", "ipv4_only": "auto"}
 
 
 def check_proxy(value, p=None):
@@ -77,6 +78,16 @@ def check_proxy(value, p=None):
     if parsed is None or parsed.scheme not in ("http", "https") or not parsed.hostname or port is None:
         raise UsageError(f"{where}network.proxy 应为 auto、direct、env 或 http(s)://host:port")
     return value
+
+
+def check_ipv4(value, p=None):
+    if isinstance(value, bool) or value == "auto":
+        return value
+    if value in ("true", "false"):
+        return value == "true"
+    raise UsageError(f"{f'{p}: ' if p else ''}network.ipv4_only 应为 auto、true 或 false")
+
+
 # v2 文件里的位置 (段, 键) <-> 内部扁平键 (download.* 与命令行 dest 同名). 每个 download 键一个不漏 (模块尾有断言).
 V2_PATHS = {
     "backend": ("download", "backend"), "jobs": ("download", "jobs"), "threads": ("download", "threads"),
@@ -208,9 +219,11 @@ def validate_v1(data, p):
         if not isinstance(v, str):
             raise UsageError(f"{p}: tools.{k} 应为字符串路径, 实际 {v!r}")
     network = data.get("network", {})
-    if not isinstance(network, dict) or set(network) - {"proxy"}:
-        raise UsageError(f"{p}: network 只支持 proxy 键")
+    if not isinstance(network, dict) or set(network) - NETWORK_DEFAULTS.keys():
+        raise UsageError(f"{p}: network 只支持 proxy、ipv4_only 键")
     net = {"proxy": check_proxy(network["proxy"], p)} if "proxy" in network else {}
+    if "ipv4_only" in network:
+        net["ipv4_only"] = check_ipv4(network["ipv4_only"], p)
     return {"download": {k: _check(k, v, p) for k, v in sec.items()}, "tools": dict(tools), "ncbi": ncbi, "network": net}
 
 
@@ -253,9 +266,9 @@ def validate_v2(data, p):
     if "bin" in iseq:
         tools["iseq"] = iseq["bin"]
     network = _section(data, "network", p)
-    bad = sorted(set(network) - {"proxy"})
+    bad = sorted(set(network) - NETWORK_DEFAULTS.keys())
     if bad:
-        raise UsageError(f"{p}: network 有未知键 {bad}; 可用: proxy")
+        raise UsageError(f"{p}: network 有未知键 {bad}; 可用: proxy、ipv4_only")
     if flat.get("backend") == "native" and flat.get("source") == "sra-tools" and flat.get("downloader", "auto") == "auto":
         flat["backend"] = "sra-tools"                 # v1 backend=sra-tools 的 v2 写法; 运行时 native 会挑 HTTPS 引擎, 须还原
     return validate_v1({"ncbi": ncbi, "download": flat, "tools": tools, "network": network}, p)

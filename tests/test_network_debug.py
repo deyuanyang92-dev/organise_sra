@@ -35,7 +35,7 @@ def test_network_policy_does_not_change_process_environment(monkeypatch):
     monkeypatch.setattr(network.socket, "create_connection", lambda *a, **k: _SocketContext())
     network.configure("auto")
     opener = network.opener()
-    handler = next(h for h in opener.handlers if h.__class__.__name__ == "ProxyHandler")
+    handler = next(h for h in opener.handlers if getattr(h, "proxies", None))
     assert handler.proxies["http"] == "http://127.0.0.1:9001"
     assert network.status()["policy"] == "auto"
     assert dict(os.environ) == before
@@ -109,9 +109,11 @@ def test_cli_proxy_overrides_config_and_config_overrides_auto(monkeypatch):
 
     monkeypatch.setattr(cli.MODULES["doctor"], "run", lambda args: 0)
     monkeypatch.setattr(config, "read", lambda: {"download": {}, "tools": {}, "ncbi": {}, "network": {"proxy": "env"}})
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:8000")
+    monkeypatch.setattr(network.socket, "create_connection", lambda *a, **k: _SocketContext())
     policies = []
     configure = network.configure
-    monkeypatch.setattr(network, "configure", lambda policy: (policies.append(policy), configure(policy))[1])
+    monkeypatch.setattr(network, "configure", lambda policy, ipv4="auto": (policies.append(policy), configure(policy, ipv4))[1])
     assert cli.main(["doctor", "--no-proxy"]) == 0
     assert cli.main(["doctor"]) == 0
     assert policies[:3] == ["direct", "auto", "env"]
@@ -187,3 +189,240 @@ def test_debug_state_is_restored_when_download_validation_fails(monkeypatch, cap
     assert not debug.ENABLED
     assert network.current_policy() == "auto"
     assert "fixture validation failure" in capsys.readouterr().err
+
+
+@pytest.fixture
+def local_http():
+    from contextlib import ExitStack
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.server.requests.append(self.path)
+            body = self.server.body
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with ExitStack() as stack:
+        def start(body):
+            server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+            server.requests, server.body = [], body
+            worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            worker.start()
+            stack.callback(worker.join)
+            stack.callback(server.shutdown)
+            return f"http://127.0.0.1:{server.server_port}", server.requests
+
+        yield start
+
+
+def test_live_proxy_routes_urllib_and_cleans_child_env(monkeypatch, local_http):
+    target, origin_requests = local_http(b"origin")
+    proxy, proxy_requests = local_http(b"proxy")
+    monkeypatch.setenv("http_proxy", proxy)
+    monkeypatch.setenv("https_proxy", proxy)
+    monkeypatch.setenv("all_proxy", "socks://127.0.0.1:1")
+    monkeypatch.setenv("ALL_PROXY", "socks5://127.0.0.1:1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    before = dict(os.environ)
+    bind = network.socket.socket.bind
+
+    def reject_ipv6(sock, address):
+        assert address[0] != "::1", "unexpected IPv6 probe with a live proxy"
+        return bind(sock, address)
+
+    monkeypatch.setattr(network.socket.socket, "bind", reject_ipv6)
+    with network.open_url(target + "/object") as response:
+        assert response.read() == b"proxy"
+    child = network.child_env()
+    assert child["http_proxy"] == child["https_proxy"] == proxy
+    assert child["no_proxy"] == "127.0.0.1"
+    assert "all_proxy" not in child and "ALL_PROXY" not in child
+    assert proxy_requests == [target + "/object"] and not origin_requests
+    assert dict(os.environ) == before
+
+
+def test_closed_proxy_and_explicit_direct_are_loopback_only(monkeypatch, local_http, capsys):
+    import socket
+    import time
+
+    target, requests = local_http(b"origin")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as closed:
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{port}")
+        start = time.monotonic()
+        network.require_route()
+        assert time.monotonic() - start <= 0.5
+        assert network.current_policy() == "direct"
+        assert "connection refused" in capsys.readouterr().err
+
+        for policy in ("env", f"http://127.0.0.1:{port}"):
+            network.configure(policy)
+            with pytest.raises(OSError, match="ConnectionRefusedError"):
+                network.open_url(target)
+            assert network.current_policy() == policy
+
+    network.configure("direct", True)
+    monkeypatch.setenv("ftp_proxy", "fixture")
+    monkeypatch.setenv("no_proxy", "fixture")
+    assert not any(k.lower().endswith("_proxy") for k in network.child_env())
+    with network.open_url(target) as response:
+        assert response.read() == b"origin"
+    assert requests == ["/"]
+    assert "-4" in engine_cmd("curl", target, Path("x"), 1)
+    assert "-4" in engine_cmd("wget", target + "/file", Path("x"), 1)
+    assert "--disable-ipv6=true" in engine_cmd("aria2", target, Path("x"), 1)
+
+
+@pytest.mark.parametrize("error", [TimeoutError("timeout"), PermissionError("denied")])
+def test_auto_proxy_only_falls_back_on_refused(monkeypatch, error):
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:8000")
+
+    def fail(*args, **kwargs):
+        assert kwargs["timeout"] == 0.3
+        raise error
+
+    monkeypatch.setattr(network.socket, "create_connection", fail)
+    with pytest.raises(OSError, match="proxy unavailable"):
+        network.require_route()
+    assert network.current_policy() == "auto"
+
+
+def test_auto_ipv4_with_unavailable_ipv6(monkeypatch, local_http):
+    target, _ = local_http(b"origin")
+    bind = network.socket.socket.bind
+
+    def unsupported(sock, address):
+        if address[0] == "::1":
+            raise OSError("IPv6 unavailable")
+        return bind(sock, address)
+
+    monkeypatch.setattr(network.socket.socket, "bind", unsupported)
+    network.configure("direct")
+    assert network.ipv4_only()
+    with network.open_url(target) as response:
+        assert response.read() == b"origin"
+
+
+def test_aria2_allocation_clamp_and_source_connection_limit(capsys):
+    from types import SimpleNamespace
+
+    from organise_sra.acquire.backends.native import connections_for
+
+    cmd = engine_cmd("aria2", "https://fixture.test/run", Path("x"), 100, extra=["--file-allocation=prealloc"])
+    assert cmd[cmd.index("-x") + 1] == cmd[cmd.index("-s") + 1] == "16"
+    assert [arg for arg in cmd if arg.startswith("--file-allocation=")][-1] == "--file-allocation=none"
+    assert "--connections 100 adjusted to 16" in capsys.readouterr().err
+    args = SimpleNamespace(connections=8)
+    assert connections_for(args, "aria2", "ena-fastq") == 4
+    assert connections_for(args, "aria2", "ena-sra") == 4
+    assert connections_for(args, "aria2", "aws-http") == 8
+    args.connections_forced = True
+    assert connections_for(args, "aria2", "ena-fastq") == 8
+
+
+def test_debug_file_has_no_ansi_or_secrets(tmp_path, capsys):
+    log = tmp_path / "diagnostics.log"
+    debug.emit("\x1b[31mhttp://user:secret@127.0.0.1\x1b[0m\napi_key=private", log)
+    out, err = capsys.readouterr()
+    assert not out
+    assert err == log.read_text()
+    assert all(line.startswith("[DEBUG ") for line in err.splitlines())
+    assert all(secret not in err for secret in ("\x1b", "secret", "private"))
+
+
+def test_https_proxy_carries_https_connect(tmp_path, monkeypatch):
+    import select
+    import shutil
+    import socket
+    import ssl
+    from contextlib import ExitStack
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    from organise_sra.core import procs
+
+    openssl = shutil.which("openssl")
+    if not openssl:
+        pytest.skip("openssl is needed to generate a loopback-only test certificate")
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    result = procs.capture([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                            "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                            "-keyout", str(key), "-out", str(cert)])
+    assert result.returncode == 0, result.stderr
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    tunnels = []
+
+    class Origin(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "7")
+            self.end_headers()
+            self.wfile.write(b"payload")
+
+        def log_message(self, *args):
+            pass
+
+    class Proxy(Origin):
+        def do_CONNECT(self):
+            assert self.path == f"127.0.0.1:{origin_port}"
+            tunnels.append(self.path)
+            with socket.create_connection(("127.0.0.1", origin_port), 2) as upstream:
+                self.send_response(200)
+                self.end_headers()
+                peers = {self.connection: upstream, upstream: self.connection}
+                while True:
+                    readable = [self.connection] if self.connection.pending() else select.select(list(peers), [], [], 2)[0]
+                    if not readable:
+                        return
+                    for peer in readable:
+                        data = peer.recv(65536)
+                        if not data:
+                            return
+                        peers[peer].sendall(data)
+
+    with ExitStack() as stack:
+        def serve(handler):
+            server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), handler))
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            worker.start()
+            stack.callback(worker.join)
+            stack.callback(server.shutdown)
+            return server.server_port
+
+        origin_port = serve(Origin)
+        proxy_port = serve(Proxy)
+        network.configure(f"https://127.0.0.1:{proxy_port}")
+        with network.open_url(f"https://127.0.0.1:{origin_port}/object", timeout=2) as response:
+            assert response.read() == b"payload"
+        assert tunnels == [f"127.0.0.1:{origin_port}"]
+
+
+def test_sparse_aria2_control_file_is_not_reported_as_payload(tmp_path):
+    from organise_sra.acquire.reporter import Reporter
+
+    run = "SRR123"
+    data = tmp_path / f"{run}.fastq.gz"
+    with data.open("wb") as stream:
+        stream.truncate(1 << 30)
+    data.with_suffix(".gz.aria2").write_bytes(b"control")
+    (tmp_path / "SRR1234.fastq.gz").write_bytes(b"another run")
+    reporter = Reporter([run], 1, tmp_path, {run: 1 << 29}, tty=False)
+    assert reporter._run_bytes(run) == 0
+
+
+def test_submitted_fastq_name_is_discoverable_by_download_verifier():
+    from organise_sra.acquire.backends.native import ena_output_names
+
+    files = [("https://fixture.test/m64000.ccs.fq.gz", "md5", 0)]
+    assert ena_output_names("ERR12015740", files) == ["ERR12015740.fastq.gz"]

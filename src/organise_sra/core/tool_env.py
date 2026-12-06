@@ -24,13 +24,14 @@ DEFAULTS = {
     "connections": 4,          # --connections  aria2c / axel 单文件连接数; 4 个 run x 4 = 16, 避免 ENA 限流
     "retries": 1,              # --retries
     "min_free_gb": 50,         # --min-free-gb
-    "min_speed_time": 30,      # --min-speed-time  慢速熔断的时间窗 (秒)
+    "min_speed": "10K",
+    "min_speed_time": 60,      # --min-speed-time  慢速熔断的时间窗 (秒)
 }
 # download 段全部键的内置默认 (config show / doctor 回显用, 不必建 download 解析器)
 DOWNLOAD_DEFAULTS = {**DEFAULTS, "source": "auto", "downloader": "auto", "backend": "auto", "conda_env": None,
                      "kingfisher_bin": None, "max_rate": None, "outdir": None,
                      "formats": ["fastq.gz"], "methods": None, "backend_args": [], "fasterq_args": [],
-                     "sources": None, "benchmark_at": None, "min_speed": ""}
+                     "sources": None, "benchmark_at": None}
 
 
 def conda_bases():

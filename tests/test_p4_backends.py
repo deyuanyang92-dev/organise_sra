@@ -96,7 +96,7 @@ def test_subprocess_env_path_and_proxy(tmp_path, monkeypatch):
     exe = b / "kingfisher"
     exe.write_text("")
     monkeypatch.setattr(network, "_preflight", lambda: None)
-    proxy_env = network.child_env({"PATH": "/usr/bin:/bin", "all_proxy": "socks5://x:1"})
+    proxy_env = network.child_env({"PATH": "/usr/bin:/bin", "http_proxy": "http://127.0.0.1:7892", "all_proxy": "socks5://127.0.0.1:1"})
     assert "all_proxy" not in proxy_env
     env = tool_env.subprocess_env(str(exe))
     assert env["PATH"].split(os.pathsep)[0] == str(b)

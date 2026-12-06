@@ -1,7 +1,6 @@
 """ENA filereport / search 解析与批量查询 (ena-fastq 与 ena-sra 数据源)."""
 import re
 import urllib.parse
-import urllib.request
 
 from ...core import network
 from .ncbi_sdl import row_sra_files
@@ -28,16 +27,18 @@ def http_text(url, timeout=60):
 def row_files(row):
     """filereport 的一行 (dict) -> [(https 网址, md5, 字节数)]; 没有 fastq 使用已提交的 FASTQ 直链."""
     urls, md5s, sizes = (row.get(k, "").split(";") for k in ("fastq_ftp", "fastq_md5", "fastq_bytes"))
-    if not urls or not urls[0]:
-        submitted = [u for u in row.get("submitted_ftp", "").split(";") if u and re.search(r"\.(?:fastq|fq)\.gz$", u, re.I)]
-        checksums = row.get("submitted_md5", "").split(";")
-        if not submitted:
-            return []
-        return [("https://" + re.sub(r"^(ftp|https?)://", "", u), checksums[i] if len(checksums) == len(row.get("submitted_ftp", "").split(";")) else "", 0)
-                for i, u in enumerate(row.get("submitted_ftp", "").split(";")) if u in submitted]
-    if not urls or not urls[0] or not (len(urls) == len(md5s) == len(sizes)):
-        return []
-    return [("https://" + re.sub(r"^(ftp|https?)://", "", u), m, int(s)) for u, m, s in zip(urls, md5s, sizes)]
+    if not any(u.strip() for u in urls):
+        urls = row.get("submitted_ftp", "").split(";")
+        md5s = row.get("submitted_md5", "").split(";")
+        return [(https_url(url.strip()), md5s[i] if len(md5s) == len(urls) else "", 0)
+                for i, url in enumerate(urls) if re.search(r"\.(?:fastq|fq)\.gz$", url.strip(), re.I)]
+    return [(https_url(url.strip()), md5s[i] if len(md5s) == len(urls) else "",
+             int(sizes[i]) if len(sizes) == len(urls) and sizes[i].isdigit() else 0)
+            for i, url in enumerate(urls) if url.strip()]
+
+
+def https_url(url):
+    return "https://" + re.sub(r"^(ftp|https?)://", "", url, flags=re.I)
 
 
 def parse_rows(text):

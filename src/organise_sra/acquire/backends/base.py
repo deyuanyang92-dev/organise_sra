@@ -100,8 +100,9 @@ def log_since(log, pos):
     try:
         log.flush()
         with open(log.name, "rb") as fh:
-            fh.seek(pos)
-            return fh.read()[-8192:].decode("utf-8", errors="replace")
+            fh.seek(0, 2)
+            fh.seek(max(pos, fh.tell() - 8192))
+            return fh.read().decode("utf-8", errors="replace")
     except (OSError, AttributeError, TypeError, ValueError):
         return ""
 

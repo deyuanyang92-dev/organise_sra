@@ -28,12 +28,12 @@ import contextlib
 import sys
 
 from .. import __version__
-from ..acquire import tablemode
+from ..acquire import envprobe, tablemode
 from ..catalog import source
 from ..core import config as config_file
 from ..core import debug, network, paths, runlog
 from ..core.args import Config
-from ..core.exceptions import OrganiseSraError, UsageError
+from ..core.exceptions import DataError, OrganiseSraError, UsageError
 from ..curate import pipeline
 from .commands import report
 from .parser import build_parser
@@ -102,23 +102,25 @@ def _run_ns(ns, argv):
     legacy_proxy = getattr(ns, "ncbi_proxy", None)
     policy = explicit_proxy if explicit_proxy is not None else legacy_proxy or stored_network.get("proxy", "auto")
     policy = config_file.check_proxy(policy)
-    previous_policy, previous_debug = network.current_policy(), debug.ENABLED
-    network.configure(policy)
+    ipv4 = getattr(ns, "ipv4_only", stored_network.get("ipv4_only", "auto"))
+    previous_network, previous_debug = network.settings(), debug.ENABLED
+    network.configure(policy, ipv4)
     debug.enable(getattr(ns, "debug", False))
     try:
         return _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_network)
     finally:
-        network.configure(previous_policy)
+        network.configure(*previous_network)
         debug.enable(previous_debug)
 
 
 def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_network):
     proxy_before = debug.proxy_snapshot(network.status()) if getattr(ns, "debug", False) else None
-    if getattr(ns, "debug", False):
-        debug.emit(f"network snapshot: {proxy_before}")
-        source_name = "CLI" if explicit_proxy is not None or legacy_proxy else "config" if stored_network.get("proxy") else "default"
-        debug.emit(f"proxy source: {source_name}")
-        debug.emit(f"SRA Toolkit /http/proxy/enabled: {debug.sratoolkit_proxy_setting()}")
+    if ns.cmd in ("doctor", "download", "inventory", "fetch", "genome", "taxa", "worms"):
+        try:
+            network.require_route()
+        except OSError as exc:
+            debug.trace(f"network snapshot: {proxy_before}")
+            raise DataError(debug.sanitize(exc)) from exc
     if hasattr(ns, "run_identifiers") or hasattr(ns, "taxon"):      # 输入源参数先查, 出错时不建任何文件
         need = ns.cmd in ("fetch", "genome") or (ns.cmd == "inventory" and "runinfo" in pipeline.plan_steps(ns))
         source.preflight(ns, need=need)
@@ -127,6 +129,8 @@ def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_networ
         tablemode.validate(ns)
         def inventory(args):
             inherited = [f"--proxy={network.current_policy()}"]
+            if network.ipv4_only():
+                inherited.append("--ipv4")
             if debug.ENABLED:
                 inherited.append("--network-debug")
             return main([*args, *inherited])
@@ -137,6 +141,23 @@ def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_networ
     out = outdir_of(ns)
     if out is not None and not cfg.no_log:
         runlog.start(out, argv, __version__, cfg.verbose)
+    sink_token = None
+    if proxy_before is not None:
+        if runlog.active():
+            sink_token = debug.log_sink.set(lambda line: runlog.current().write(line, echo=False))
+        elif ns.cmd == "doctor" and not cfg.no_log:
+            logpath = envprobe.cache_dir() / "doctor.log"
+            logpath.parent.mkdir(parents=True, exist_ok=True)
+
+            def log_doctor(line):
+                with logpath.open("a", encoding="utf-8") as stream:
+                    stream.write(line + "\n")
+
+            sink_token = debug.log_sink.set(log_doctor)
+        source_name = "CLI" if explicit_proxy is not None or legacy_proxy else "config" if stored_network.get("proxy") else "default"
+        debug.emit(f"network snapshot: {proxy_before}")
+        debug.emit(f"proxy source: {source_name}")
+        debug.emit(f"SRA Toolkit /http/proxy/enabled: {debug.sratoolkit_proxy_setting()}")
     paths.set_quiet(cfg.quiet)
     rc = 1
     try:
@@ -151,6 +172,8 @@ def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_networ
             proxy_after = debug.proxy_snapshot(network.status())
             debug.emit(f"proxy environment after command: {proxy_after}")
             debug.emit(f"proxy environment diff: {debug.proxy_diff(proxy_before, proxy_after)}")
+        if sink_token is not None:
+            debug.log_sink.reset(sink_token)
         paths.set_quiet(False)
         runlog.finish(rc)
 

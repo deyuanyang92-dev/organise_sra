@@ -8,6 +8,7 @@
 """
 import contextlib
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -53,7 +54,17 @@ def active():
 def spawn(cmd, **kw):
     """subprocess.Popen, 但自成进程组并登记. STOP 已置位则启动后立即 SIGKILL."""
     kw.setdefault("start_new_session", True)
-    p = subprocess.Popen(cmd, **kw)
+    if debug.ENABLED:
+        env = kw.get("env") or os.environ
+        executable = shutil.which(cmd[0], path=env.get("PATH")) or cmd[0]
+        prefix = Path(executable).parent.parent
+        conda = str(prefix) if (prefix / "conda-meta").is_dir() else ""
+        debug.trace(f"child start path={executable} conda={conda} argv={cmd}")
+    try:
+        p = subprocess.Popen(cmd, **kw)
+    except OSError:
+        debug.trace_exception(f"child start failed: {cmd[0]}")
+        raise
     with _LOCK:
         _PROCS[p.pid] = p
     if STOP.is_set():
@@ -66,20 +77,51 @@ def _forget(p):
         _PROCS.pop(p.pid, None)
 
 
-def run(cmd, **kw):
+def _wait_for_transfer(proc, observe, window, minimum):
+    count = observe()
+    while True:
+        started = time.monotonic()
+        try:
+            proc.wait(timeout=window)
+            return True
+        except subprocess.TimeoutExpired:
+            current = observe()
+            if current - count < minimum * (time.monotonic() - started):
+                _killpg(proc, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    _killpg(proc, signal.SIGKILL)
+                    proc.wait()
+                return False
+            count = current
+
+
+def run(cmd, *, transfer_watch=None, **kw):
     """subprocess.run 的替身 (只支持 stdout/stderr/env/cwd 等 Popen 参数) -> CompletedProcess."""
-    debug.trace(f"child start path={cmd[0] if cmd else ''} argv={cmd}")
     output_log = kw.get("stdout")
     p = spawn(cmd, **kw)
+    stalled = False
     try:
-        p.wait()
+        if transfer_watch:
+            stalled = not _wait_for_transfer(p, *transfer_watch)
+        else:
+            p.wait()
     except BaseException:
         _killpg(p, signal.SIGKILL)
         p.wait()
         raise
     finally:
         _forget(p)
-    debug.trace(f"child exit path={cmd[0] if cmd else ''} code={p.returncode}")
+    rc = p.returncode
+    if stalled and not STOP.is_set():
+        message = f"slow_speed: file grew below {transfer_watch[2]} B/s over {transfer_watch[1]}s"
+        if output_log:
+            output_log.write(message + "\n")
+            output_log.flush()
+        debug.trace(message)
+        rc = 124
+    debug.trace(f"child exit path={cmd[0] if cmd else ''} code={rc}")
     if debug.ENABLED and kw.get("stderr") is subprocess.STDOUT and getattr(output_log, "name", None):
         try:
             path = Path(output_log.name)
@@ -89,14 +131,13 @@ def run(cmd, **kw):
             debug.trace(f"child stderr/log summary: {summary}")
         except OSError as exc:
             debug.trace(f"child stderr/log summary unavailable: {type(exc).__name__}: {exc}")
-    return subprocess.CompletedProcess(cmd, p.returncode)
+    return subprocess.CompletedProcess(cmd, rc)
 
 
 def capture(cmd, text=True, timeout=None, **kw):
     """跑一个短命令并取输出 -> CompletedProcess(stdout, stderr). 超时抛 subprocess.TimeoutExpired (进程组已杀);
     退出码非 0 不抛; env / cwd 等 Popen 参数照传."""
     start = time.monotonic()
-    debug.trace(f"child start path={cmd[0] if cmd else ''} timeout={timeout}s argv={cmd}")
     kw["stdout"] = subprocess.PIPE
     kw["stderr"] = subprocess.PIPE
     kw["universal_newlines"] = bool(text)
@@ -117,7 +158,9 @@ def capture(cmd, text=True, timeout=None, **kw):
 def wait_proc(p):
     """等一个 spawn 出来的进程结束并注销 (Popen 对象由调用方持有)."""
     try:
-        return p.wait()
+        rc = p.wait()
+        debug.trace(f"child exit path={p.args[0]} code={rc}")
+        return rc
     finally:
         _forget(p)
 

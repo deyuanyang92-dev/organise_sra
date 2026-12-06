@@ -6,6 +6,13 @@ SLOW_RC = {"aria2": 5, "curl": 28}      # aria2c "Too slow download speed" / cur
 MAX_CONNECTIONS = 16                   # aria2c -x / axel -n 上限
 
 
+def connection_count(name, requested, source=None, forced=False):
+    if name not in ("aria2", "axel"):
+        return 1
+    limit = 4 if source in ("ena-fastq", "ena-sra") and not forced else MAX_CONNECTIONS
+    return max(1, min(requested, limit))
+
+
 def parse_rate(s):
     """'50M' / '500K' / '1.5G' / '1048576' -> 字节/秒 (整数); 空值 -> None; 非法写法报 UsageError."""
     return speed.parse(s, "--max-rate")

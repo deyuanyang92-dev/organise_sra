@@ -22,7 +22,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from ...core import config
+from ...core import config, debug
 from ...core.args import StrictParser, subparser
 from ...core.exceptions import UsageError
 from ...core.tool_env import DOWNLOAD_DEFAULTS, ascp_key, find_tool
@@ -73,8 +73,8 @@ def split_key(key):
     if sec == "tools" and name == "kingfisher_env":          # tools.kingfisher_env = download.conda_env 的别名
         sec = "download"
     if sec == "network":
-        if name != "proxy":
-            raise UsageError("未知 network 键; 可用: proxy")
+        if name not in config.NETWORK_DEFAULTS:
+            raise UsageError("未知 network 键; 可用: proxy、ipv4_only")
     elif sec == "ncbi":
         if name not in config.NCBI_KEYS:
             raise UsageError(f"未知 ncbi 键 {name!r}; 可用: {', '.join(config.NCBI_KEYS)}")
@@ -147,6 +147,10 @@ def ncbi_lines():
 
 def do_get(a):
     sec, name = split_key(a.key)
+    if sec == "network":
+        value = config.read()[sec].get(name, config.NETWORK_DEFAULTS[name])
+        print(json.dumps(debug.sanitize(value) if name == "proxy" else value, ensure_ascii=False))
+        return 0
     if sec != "ncbi":
         data = config.read()
         if name not in data[sec]:
@@ -183,7 +187,11 @@ def do_show(a):
     for k in config.TOOL_KEYS:
         path, src, status = resolve_tool(k)
         print(f"  {config.v2_path(k):<24} {path or '-':<40} [{src or '-'}{' 来自 v1 迁移' if migrated and src == 'config' else ''}] {status}")
-    print(f"[network] proxy = {data['network'].get('proxy', 'auto')} [config/default]")
+    print("[network]")
+    for key, default in config.NETWORK_DEFAULTS.items():
+        value = data["network"].get(key, default)
+        origin = "config" if key in data["network"] else "default"
+        print(f"  {key} = {debug.sanitize(value)} [{origin}]")
     print("[ncbi]  (优先级: 命令行 > 环境变量 NCBI_EMAIL / NCBI_API_KEY > 本文件 ncbi 段 > 旧 ncbi.json)")
     for line in ncbi_lines():
         print(line)
@@ -215,7 +223,7 @@ def do_set(a):
     sec, name = split_key(a.key)
     data = config.read()
     if sec == "network":
-        val = config.check_proxy(a.value)
+        val = (config.check_proxy if name == "proxy" else config.check_ipv4)(a.value)
     elif sec == "ncbi":
         val = config.check_ncbi(name, a.value)
     elif sec == "tools":

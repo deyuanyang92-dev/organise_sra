@@ -126,7 +126,7 @@ def classify_failure(returncode, text=""):
 
 # ---------------------------------------------------------------- 进度解析
 
-_ARIA = re.compile(r"\[#\w+\s+" + _SZ + r"/" + _SZ + r"\((\d+)%\)(?:.*?DL:" + _SZ + r")?")
+_ARIA = re.compile(r"\[#\w+\s+(?:SIZE:)?" + _SZ + r"/" + _SZ + r"\((\d+)%\)(?:.*?DL:" + _SZ + r")?")
 _CURL = re.compile(r"^\s*(\d+)\s+([\d.]+)([kMGTP]?)\s+\d+\s+([\d.]+)([kMGTP]?)\s+\d+\s+[\d.]+[kMGTP]?\s+([\d.]+)([kMGTP]?)\s")
 _WGET = re.compile(r"\s(\d+)%\s+([\d.]+)([KMG])\s")
 _ASCP = re.compile(r"(\d+)%\s+" + _SZ + r"\s+([\d.]+)\s*([KMGT]?)b/s")

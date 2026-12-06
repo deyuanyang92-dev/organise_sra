@@ -13,7 +13,6 @@ import contextvars
 import hashlib
 import os
 import platform
-import re
 import sys
 import threading
 import time
@@ -28,7 +27,6 @@ LIST_MAX = 50                                  # 非 verbose 时 "created or cha
 INTERNAL = ("ena_cache",)                      # 步骤内部塞进 Namespace 的字段, 不是命令行参数
 OPTION_DEST: dict = {}                             # 选项串 -> dest, 由 StrictParser 登记
 _CUR = contextvars.ContextVar("runlog", default=None)
-_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 def stamp():
@@ -54,14 +52,14 @@ class RunLogger:
         self.write(f"python  : {platform.python_version()} on {platform.platform()}")
         self.write("=" * 78)
 
-    def write(self, text):
-        text = sanitize(_ANSI.sub("", text))
+    def write(self, text, echo=True):
+        text = sanitize(text)
         text = text if text.endswith("\n") else text + "\n"
         with self.lock:
             if self.fh:
                 self.fh.write(text)
                 self.fh.flush()
-            if self.verbose:
+            if self.verbose and echo:
                 sys.stderr.write(text)
 
     def finish(self, rc):

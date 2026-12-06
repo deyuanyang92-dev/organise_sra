@@ -59,7 +59,7 @@ def run(a, eutils=None):
     a.backend_args_list = split_args(a.backend_args)       # 引号不匹配在这里就报 UsageError (退出码 2)
     a.fasterq_args_list = split_args(a.fasterq_args)
     a.max_rate_bytes = parse_rate(a.max_rate)
-    a.min_speed_bytes = speed.parse(getattr(a, "min_speed", ""), "--min-speed")   # 整数字节/秒; 空 = 不熔断
+    a.min_speed_bytes = speed.parse(getattr(a, "min_speed", tool_env.DOWNLOAD_DEFAULTS["min_speed"]), "--min-speed")   # 整数字节/秒; 空 = 不熔断
     a.source_state = SourceState()                                    # 批内数据源降级 (只在内存)
     a.ena_sra_cache = {}
     a.ena_cache = {}

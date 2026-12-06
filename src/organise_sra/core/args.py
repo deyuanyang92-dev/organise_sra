@@ -44,6 +44,7 @@ def shared_options():
                         help="忽略代理环境变量, 本进程直连")
     proxy.add_argument("--proxy", dest="proxy", metavar="URL", default=argparse.SUPPRESS,
                         help="代理策略: auto / env / http(s)://host:port")
+    g.add_argument("--ipv4", dest="ipv4_only", action="store_true", default=argparse.SUPPRESS, help="网络请求仅使用 IPv4")
     g.add_argument("--debug", "--network-debug", action="store_true", default=argparse.SUPPRESS, help="输出脱敏网络与回退诊断到 stderr")
     return p
 

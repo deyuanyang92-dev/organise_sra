@@ -16,6 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 from time import sleep
+from urllib.parse import urlsplit
 
 from ...core import debug, procs
 from ...core import progress as progress_mod
@@ -26,7 +27,7 @@ from ..sources.base import SOURCE_CHAIN, effective_chain
 from ..sources.ncbi_sdl import SDL_API, sdl_sra
 from ..sources.sratools import finish_sra, run_sratools
 from ..sourcestate import is_slow_or_timeout
-from ..transports.base import SIDECARS, hit_slow
+from ..transports.base import SIDECARS, connection_count, hit_slow
 from ..transports.external import EXE, engine_cmd
 from .base import FIXED, Capabilities, Outcome, Probe, log_pos, log_since, register
 
@@ -51,7 +52,7 @@ def prepare_file(path, md5, size, no_md5, gz_check):
     if any(sd.exists() for sd in sides) or (size and n < size):
         return "resume"
     no_md5 = no_md5 or not md5
-    if size and n == size:
+    if n and (n == size or (not size and not no_md5)):
         if (not no_md5 and md5_file(path) == md5) or (no_md5 and gz_check(path)):
             return "done"
     path.unlink()                          # 已满但校验失败, 或比 fastq_bytes 还大, 或大小未知: 删掉重下
@@ -70,44 +71,85 @@ def ena_cmd(name, url, fq, connections, extra=(), max_rate=None, **slow):
     return engine_cmd(name, url, Path(fq) / url.rsplit("/", 1)[1], connections, max_rate, extra, **slow)
 
 
-def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, gz_check=None):
+def connections_for(a, name, source):
+    requested = a.connections
+    # Preserve explicit large requests so the engine can report its legal limit.
+    if getattr(a, "connections_forced", False) or source not in ("ena-fastq", "ena-sra"):
+        return requested
+    return connection_count(name, requested, source)
+
+
+def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, gz_check=None, source=None):
     """用引擎 name 把 url 下到 dest, 带原地快速重试 (代理下 TLS 握手会偶发失败, 续传无损) 与大小 / md5 校验.
     -> (是否成功, 失败原因, 命令串); 通过校验后文件已就位. md5 校验失败当场删文件."""
     env = subprocess_env(exe)
     state = prepare_file(dest, md5, size, a.no_md5, gz_check or (lambda p: True))
     if state == "done":
         return True, "", ""
-    cmd = engine_cmd(name, url, dest, a.connections, getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
+    cmd = engine_cmd(name, url, dest, connections_for(a, name, source), getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
     cmd[0] = exe
-    log.write(f"# {state}: {' '.join(cmd)}\n")
+    watchdog = watch_options(name, dest, a)
+    log.write(debug.sanitize(f"# {state}: {' '.join(cmd)}\n"))
     log.flush()
     rc, slow = 1, False
-    pos = log_pos(log)
     for k in range(FILE_TRIES):
-        rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+        pos = log_pos(log)
+        rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, **watchdog).returncode
         if rc == 0 or procs.STOP.is_set():
             break
-        if speed_kw(a)["min_speed"] and hit_slow(name, rc, log_since(log, pos)):
+        output = log_since(log, pos)
+        if speed_kw(a)["min_speed"] and hit_slow(name, rc, output):
             slow = True                    # 慢速熔断: 原地重试只会继续慢, 直接放弃这个源 (残留文件保留续传)
             log.write("# slow_speed: 慢速熔断, 不原地重试, 换下一个源\n")
             log.flush()
             break
+        if "connection refused" in output.lower() or is_slow_or_timeout(output):
+            break
         log.write(f"# 退出码 {rc}, 第 {k + 1}/{FILE_TRIES} 次\n")
         log.flush()
-        sleep(RETRY_WAIT)
+        if k + 1 < FILE_TRIES:
+            sleep(RETRY_WAIT)
     if rc != 0:
-        tail = progress_mod.summarize_error(log_since(log, pos))
+        tail = debug.sanitize(progress_mod.summarize_error(log_since(log, pos)))
         if slow:
             return False, (f"slow_speed: {name} 低于 {a.min_speed_bytes} B/s 持续 {speed_kw(a)['min_time']}s: {dest.name}"
                            + (f" ({tail})" if tail else "")), " ".join(cmd)
-        return False, f"{name} 退出码 {rc}: {dest.name}" + (f" ({tail})" if tail else ""), " ".join(cmd)
+        return False, f"{name} exit {rc}: {dest.name}" + (f" ({tail})" if tail else ""), " ".join(cmd)
     got = dest.stat().st_size if dest.exists() else -1
+    if got <= 0:
+        return False, f"{dest.name}: empty or missing download", " ".join(cmd)
     if size and got != size:
         return False, f"{dest.name} 大小 {got} != 预期 {size}", " ".join(cmd)
     if md5 and not a.no_md5 and md5_file(dest) != md5:
         dest.unlink()                      # 坏文件当场删, 下一次重试从头下
         return False, f"{dest.name} md5 不符, 已删除", " ".join(cmd)
     return True, "", " ".join(cmd)
+
+
+def watch_options(name, dest, a):
+    limit = speed_kw(a)
+    if name not in ("wget", "axel") or not limit["min_speed"]:
+        return {}
+
+    def observe():
+        try:
+            stat = dest.stat()
+        except FileNotFoundError:
+            return 0
+        if name == "axel" and hasattr(stat, "st_blocks"):
+            return min(stat.st_size, stat.st_blocks * 512)
+        return stat.st_size
+
+    return {"transfer_watch": (observe, limit["min_time"], limit["min_speed"])}
+
+
+def ena_output_names(run, files):
+    names = [urlsplit(url).path.rsplit("/", 1)[-1] for url, _, _ in files]
+    if len(set(names)) == len(names) and all(re.fullmatch(rf"{run}(?:_[12])?\.fastq\.gz", n) for n in names):
+        return names
+    if len(files) == 1:
+        return [f"{run}.fastq.gz"]
+    return [f"{run}_{i}.fastq.gz" for i in range(1, len(files) + 1)]
 
 
 def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry=False, extra=()):
@@ -122,25 +164,26 @@ def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry
     runner = runner or procs.run
     exe = engine_exe(name, tools)
     cmds = []
-    for url, md5, size in files:
-        path = fq / url.rsplit("/", 1)[1]
+    for (url, md5, size), output in zip(files, ena_output_names(run, files)):
+        path = fq / output
         if dry:
-            cmd = ena_cmd(name, url, fq, a.connections, extra, getattr(a, "max_rate_bytes", None), **speed_kw(a))
+            cmd = engine_cmd(name, url, path, connections_for(a, name, "ena-fastq"),
+                             getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
             cmd[0] = exe
             cmds.append(" ".join(cmd))
             continue
-        ok, why, _ = fetch_file(name, exe, url, path, a, log, runner, extra, md5, size, gz_check)
+        ok, why, _ = fetch_file(name, exe, url, path, a, log, runner, extra, md5, size, gz_check, "ena-fastq")
         if not ok:
             return Outcome(False, why, method=f"ena-{name}")
     if dry:
-        return Outcome(True, "; ".join(cmds), method=f"ena-{name}")
-    return Outcome(True, verified=not a.no_md5, method=f"ena-{name}")
+        return Outcome(True, debug.sanitize("; ".join(cmds)), method=f"ena-{name}")
+    return Outcome(True, verified=not a.no_md5 and all(md5 for _, md5, _ in files), method=f"ena-{name}")
 
 
 def run_sra_http(src, name, run, a, tools, fq, log, locate, runner=None, dry=False, extra=()):
     """aws-http / ena-sra 数据源: 引擎下载 .sra (校验 md5 与大小) -> fasterq-dump --split-3 -> pigz / gzip -> 删 .sra.
     locate() -> (url, md5, size) 或 (None, 原因, 0) 表示该源没有这个 run (missing, 回退链换下一个源)."""
-    if not tools["fasterq-dump"] and not sra_only(a):
+    if not tools["fasterq-dump"] and not sra_only(a) and not dry:
         return Outcome(False, f"{src}: 缺 fasterq-dump, 无法把 .sra 转成 fastq.gz", missing=True)
     try:
         url, md5, size = locate()
@@ -154,12 +197,16 @@ def run_sra_http(src, name, run, a, tools, fq, log, locate, runner=None, dry=Fal
     method = f"{src}-{name}"
     exe = engine_exe(name, tools)
     if dry:
-        cmd = engine_cmd(name, url, sra, a.connections, getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
+        cmd = engine_cmd(name, url, sra, connections_for(a, name, src), getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
         cmd[0] = exe
-        conv = [tools["fasterq-dump"], *FIXED["fasterq-dump"], "-e", str(max(1, a.threads)), "-O", str(fq), str(sra)]
-        return Outcome(True, "; ".join(" ".join(c) for c in (cmd, conv)), method=method)
+        description = " ".join(cmd)
+        if not sra_only(a):
+            conv = [tools["fasterq-dump"] or "fasterq-dump", *FIXED["fasterq-dump"],
+                    "-e", str(max(1, a.threads)), "-O", str(fq), str(sra)]
+            description += "; " + " ".join(conv)
+        return Outcome(True, debug.sanitize(description), method=method)
     sra_dir.mkdir(parents=True, exist_ok=True)
-    ok, why, _ = fetch_file(name, exe, url, sra, a, log, runner, extra, md5, size)
+    ok, why, _ = fetch_file(name, exe, url, sra, a, log, runner, extra, md5, size, source=src)
     if not ok:
         return Outcome(False, why, method=method)       # .sra 残留保留, 重试时续传
     out = finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method)
@@ -183,6 +230,7 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
         f"min_speed={getattr(a, 'min_speed', None)} min_speed_time={getattr(a, 'min_speed_time', None)}"
     )
     for src in chain:
+        debug.trace(f"source attempt run={run} source={src} transport={name}")
         if src == "ena-fastq" and sra_only(a):
             out = Outcome(False, "ena-fastq: -f sra 只要 .sra, 该源只有 fastq.gz", missing=True)
         elif src == "ena-fastq":
@@ -206,6 +254,7 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
         if state and not dry and not out.missing:
             state.record(src, run, not out.ok and is_slow_or_timeout(out.why))
         if out.ok:
+            debug.trace(f"source selected run={run} source={src} method={out.method}")
             if not dry and plain_fastq(a):
                 gunzip_outputs(run, fq, log)
             out.hops, out.failed = hops, failed
@@ -239,7 +288,7 @@ def engine_exe(name, tools):
 def gunzip_outputs(run, fq, log):
     """把 <run>*.fastq.gz 流式解压成 .fastq 并删掉 .gz (先写临时文件再替换)."""
     for p in sorted(fq.glob(f"{run}*.fastq.gz")):
-        if not re.match(rf"^{run}(_[12])?\.fastq\.gz$", p.name):
+        if not re.match(rf"^{run}(_[1-9]\d*)?\.fastq\.gz$", p.name):
             continue
         out, tmp = p.with_name(p.name[:-3]), p.with_name(p.name[:-3] + ".part")
         log.write(f"# gunzip {p.name}\n")

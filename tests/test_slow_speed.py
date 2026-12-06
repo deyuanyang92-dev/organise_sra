@@ -67,7 +67,10 @@ def urlget(url, dest, low, win):
 def test_speed_parse():
     assert speed.parse("200K") == 200 * 1024 and speed.parse("1M") == 1 << 20 and speed.parse("1500") == 1500
     assert speed.parse("") is None and speed.parse(None) is None
-    for bad in ("fast", "-1", "0", "0K"):
+    assert speed.parse("0", "--min-speed") is None
+    assert speed.parse("off", "--min-speed") is None
+    assert speed.parse("10K", "--min-speed") == 10240
+    for bad in ("fast", "-1", "0K"):
         with pytest.raises(UsageError):
             speed.parse(bad, "--min-speed")
 
@@ -92,7 +95,7 @@ def test_engine_cmd_slow_args(tmp_path):
     curl = engine_cmd("curl", "http://h/u", d, 4, min_speed=400_000, min_time=20)
     assert curl[curl.index("--speed-limit") + 1] == "400000" and curl[curl.index("--speed-time") + 1] == "20"
     ul = engine_cmd("urllib", "http://h/u", d, 4, min_speed=400_000, min_time=20)
-    assert ul[-2:] == ["400000", "20"]
+    assert ul[-3:] == ["400000", "20", "auto"]
     for name in ("wget", "axel"):  # 无原生支持: 不传任何慢速参数
         assert engine_cmd(name, "http://h/u", d, 4, min_speed=400_000) == engine_cmd(name, "http://h/u", d, 4)
     for name in ("aria2", "curl"):
@@ -178,3 +181,17 @@ def test_config_min_speed_keys(tmp_path, monkeypatch):
     for bad in ({"min_speed": "fast"}, {"min_speed_time": 0}):
         with pytest.raises(UsageError):
             config.save({"download": bad})
+
+
+def test_default_fuse_and_external_file_watchdog(tmp_path):
+    from organise_sra.cli.commands.download import add_arguments
+    from organise_sra.core import procs
+    from organise_sra.core.args import parse_strict
+
+    args = parse_strict(["SRR1"], add_arguments, "download")
+    assert (args.min_speed, args.min_speed_time) == ("10K", 60)
+    with (tmp_path / "child.log").open("w+") as log:
+        result = procs.run([sys.executable, "-c", "import time; time.sleep(10)"],
+                           stdout=log, transfer_watch=(lambda: 0, 0.1, 10_240))
+        log.seek(0)
+        assert result.returncode == 124 and "slow_speed" in log.read()

@@ -10,7 +10,7 @@ def run_files(d, run, formats):
     """d 中属于该 run 的输出文件 (SRR1 不会匹配 SRR10...)."""
     sfx = tuple("." + f for f in formats)
     return sorted(p for p in d.glob(f"{run}[._]*") if p.is_file() and p.name.endswith(sfx)
-                  and re.match(rf"^{run}(_[12]|_f1|_r2)?\.", p.name))
+                  and re.match(rf"^{run}(_[1-9]\d*|_f1|_r2)?\.", p.name))
 
 
 def gz_ok(p):

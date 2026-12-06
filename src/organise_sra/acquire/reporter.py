@@ -137,6 +137,7 @@ class Reporter:
         st["speed"] = None
         st["pct"] = None
         st["lsz"] = None
+        st.pop("payload", None)
         st["hist"] = deque([(self.now(), self._run_bytes(run))])
 
     def finish(self, run, row):
@@ -192,14 +193,16 @@ class Reporter:
     # ---------- 进度采样
     def _run_bytes(self, run):
         n = 0
-        try:
-            for p in self.fq.glob(f"{run}*"):
-                if p.is_file():
-                    n += p.stat().st_size
-            for p in (self.fq / ".sra" / run).glob("*") if (self.fq / ".sra" / run).is_dir() else ():
-                n += p.stat().st_size
-        except OSError:
-            pass
+        for path in (*self.fq.glob(f"{run}[._]*"), *(self.fq / ".sra" / run).glob("*")):
+            try:
+                if not path.is_file() or path.name.endswith((".aria2", ".st")):
+                    continue
+                if path.with_name(path.name + ".aria2").exists():
+                    # An old aria2 transfer may have preallocated all nominal bytes.
+                    continue
+                n += path.stat().st_size
+            except OSError:
+                continue
         return n
 
     def _log_size(self, run):
@@ -230,9 +233,13 @@ class Reporter:
             prog = progress.parse_progress(self._log_tail(run, st["pos"])) if fresh else None
             cur = self._run_bytes(run)
             if prog:
-                if prog["done"]:
-                    cur = max(cur, prog["done"]) if prog["total"] is None else prog["done"]
+                if prog["done"] is not None:
+                    st["payload"] = prog["done"]
                 st["pct"], st["total"] = prog["pct"], prog["total"] or st["total"]
+            cur = max(cur, st.get("payload", 0))
+            total = self._total(run)
+            if total:
+                cur = min(cur, total)
             hist = st["hist"]
             hist.append((t, cur))
             while len(hist) > 2 and t - hist[1][0] >= RATE_WIN:     # 保留窗口起点之前的一个点

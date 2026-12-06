@@ -1,13 +1,15 @@
 """守护线程并发池与 .done 记录 (不依赖下载引擎: work 由调用方传入)."""
+import contextvars
 import datetime
 import json
 import os
 import queue
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
-from ..core import procs, progress
+from ..core import debug, procs, progress
 
 LOCK = threading.Lock()          # 进度输出、下载历史、统计
 
@@ -42,7 +44,7 @@ def run_pool(todo, work, jobs, rep=None, max_fail=0, state=None, flush=None):
     - Ctrl-C (procs.interrupt_guard): 第一次停止派发并 SIGTERM 子进程组, 第二次 SIGKILL 并强退 (先调 flush(rows)).
     线程是 daemon: 解释器退出时不 join 它们, 不会在退出阶段打 Traceback."""
     state = state if state is not None else {}
-    pending = list(todo)
+    pending = deque(todo)
     lock = threading.Lock()
     halt = threading.Event()                  # 熔断: 只停派发
     resq = queue.Queue()
@@ -53,6 +55,7 @@ def run_pool(todo, work, jobs, rep=None, max_fail=0, state=None, flush=None):
         try:
             return work(r)
         except Exception as e:        # noqa: BLE001  某个 run 的意外错误不拖垮整批
+            debug.trace_exception(f"download worker failed run={r}")
             return {"Run": r, "status": "failed", "method": "", "seconds": "", "size_Gb": "", "files": "",
                     "note": f"异常 {type(e).__name__}: {e}"[:300]}
 
@@ -61,7 +64,7 @@ def run_pool(todo, work, jobs, rep=None, max_fail=0, state=None, flush=None):
             with lock:
                 if not pending:
                     return
-                r = pending.pop(0)
+                r = pending.popleft()
             row = safe(r)
             with lock:
                 got[r] = row
@@ -87,7 +90,7 @@ def run_pool(todo, work, jobs, rep=None, max_fail=0, state=None, flush=None):
         if flush:
             flush(snapshot())
 
-    threads = [threading.Thread(target=worker, daemon=True, name=f"dl-{i}") for i in range(max(1, min(jobs, len(todo))))]
+    threads = [threading.Thread(target=contextvars.copy_context().run, args=(worker,), daemon=True, name=f"dl-{i}") for i in range(max(1, min(jobs, len(todo))))]
     n = 0
     interrupted = False
     with procs.interrupt_guard(on_force=on_force):

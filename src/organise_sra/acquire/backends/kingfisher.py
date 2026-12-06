@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ...core import procs, progress
+from ...core import debug, network, procs, progress
 from ...core.exceptions import UsageError
 from ...core.tool_env import ascp_key, conda_bases, env_prefix, find_tool, subprocess_env
 from .. import envprobe
@@ -62,6 +62,9 @@ def probe_ascp(ascp, key, tries=2, timeout=90, refresh=False):
     为什么不只测端口: 2026-10-28 本机 TCP 33001 每次都通、SSH 横幅也正常, 但 ascp 的 SSH 密钥交换
     约 3/4 次被中途丢包 (45 s 后 'Unable to connect via SSH'); 经代理时 SSH 稳定, 但 EBI 把 UDP 数据发往
     代理出口 IP 而失败. 只有直连稳定 (或代理软件开 TUN 模式) 时 ascp 才值得用, 否则每个 run 白等 ~50 s."""
+    if network.using_proxy():
+        debug.trace("ascp probe skipped: HTTP proxy is active")
+        return False
     if not refresh:
         cached = envprobe.read_ascp_probe(key, PROBE_HOURS)
         if cached is not None:
@@ -131,14 +134,20 @@ def kingfisher_path(a):
 
 
 def kingfisher_cmd(kf, run, a, fq, force, extra=()):
-    cmd = [kf, "get", "-r", run, "-m", *a.methods, "-f", *a.formats, "--output-directory", str(fq),
+    methods = a.methods
+    if "ena-ascp" in methods and network.using_proxy():
+        methods = [method for method in methods if method != "ena-ascp"]
+        debug.trace("kingfisher: ena-ascp skipped because HTTP proxy is active")
+        if not methods:
+            raise UsageError("kingfisher: ena-ascp requires a direct route")
+    cmd = [kf, "get", "-r", run, "-m", *methods, "-f", *a.formats, "--output-directory", str(fq),
            "--download-threads", str(max(1, min(a.threads, MAX_CONNECTIONS))), "-t", str(a.threads),
            *FIXED["kingfisher"]]
     if not a.no_md5:
         cmd.append("--check-md5sums")
     if force:
         cmd.append("--force")
-    if "ena-ascp" in a.methods and a.ascp_key and "--ascp-ssh-key" not in extra:
+    if "ena-ascp" in methods and a.ascp_key and "--ascp-ssh-key" not in extra:
         cmd += ["--ascp-ssh-key", a.ascp_key]
     return cmd + list(extra)
 

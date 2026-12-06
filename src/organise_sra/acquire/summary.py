@@ -1,11 +1,11 @@
 """download 开始前的两段回显: 环境能力摘要 (体检缓存失效时才打印) 与本次生效的配置摘要. -q 时都不打印."""
-import os
-
+from ..core import network
 from ..core.paths import emit
 from ..ncbi.eutils import load_identity
 from . import envprobe
 from .formats import sra_only
 from .sources.base import effective_chain
+from .transports.base import connection_count
 
 ENGINE_EXE = (("aria2", "aria2c"), ("axel", "axel"), ("curl", "curl"), ("wget", "wget"))
 
@@ -39,11 +39,6 @@ def engine_chain(a, info):
     return use, skip
 
 
-def proxy_state():
-    keys = ("http_proxy", "https_proxy", "all_proxy")
-    return "已设置" if any(os.environ.get(k) or os.environ.get(k.upper()) for k in keys) else "未配置"
-
-
 def config_lines(a, runs, todo, excluded, info, fq):
     """生效配置摘要 (3-6 行); API key 只显示是否配置, 绝不输出值."""
     nproj = len(getattr(a, "bioprojects", None) or [])
@@ -58,10 +53,17 @@ def config_lines(a, runs, todo, excluded, info, fq):
     use, skip = engine_chain(a, info)
     out.append("后端   : " + (" > ".join(use) or "无") + (
         "   (跳过: " + " ".join(f"{e} 未安装" for e in skip) + ")" if skip else ""))
-    out.append(f"并发   : -j {a.jobs}  线程 {a.threads}  连接 {a.connections}  限速 {a.max_rate or '无'}  "
+    transport = a.backend if a.backend in ("aria2", "axel", "curl", "wget", "urllib") else a.downloader
+    if transport in ("auto", None):
+        transport = next((n for n, exe in ENGINE_EXE if _ready(info, exe)), "urllib")
+    forced = getattr(a, "connections_forced", False)
+    counts = {src: connection_count(transport, a.connections, src, forced)
+              for src in effective_chain(a) if src != "sra-tools"}
+    links = ", ".join(f"{src}={count}" for src, count in counts.items())
+    out.append(f"并发   : -j {a.jobs}  线程 {a.threads}  单文件连接 {links or a.connections}  限速 {a.max_rate or '无'}  "
                f"重试 {a.retries}  磁盘余量 >={a.min_free_gb:g} GiB")
     key = load_identity(getattr(a, "email", None), getattr(a, "api_key", None))[1]
-    out.append(f"网络   : 代理 {proxy_state()}  NCBI API key {'已配置' if key else '未配置'}")
+    out.append(f"网络   : 代理 {network.current_policy()}  NCBI API key {'已配置' if key else '未配置'}")
     return out
 
 

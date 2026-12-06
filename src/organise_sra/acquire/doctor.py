@@ -133,6 +133,8 @@ def report(hint=None, all_config=False, refresh=True, conda_env=None, kingfisher
     lines += [f"网络代理: {debug.sanitize(proxy_status)}", f"SRA Toolkit /http/proxy/enabled: {proxy_setting} ({mkfg})"]
     configured_proxy = config.read().get("network", {}).get("proxy", "auto")
     lines.append(f"network.proxy: {debug.sanitize(configured_proxy)} [config/default]")
+    configured_ipv4 = config.read().get("network", {}).get("ipv4_only", "auto")
+    lines.append(f"network.ipv4_only: {configured_ipv4} [config/default]")
     if debug.ENABLED:
         debug.emit(f"doctor network diagnostics: {debug.proxy_snapshot(network.status())}; NCBI toolkit proxy enabled={proxy_setting}")
     return lines + backend_lines(conda_env, kingfisher_bin) + resolution_lines(conda_env, kingfisher_bin) + config_lines(all_config)

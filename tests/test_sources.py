@@ -122,7 +122,7 @@ def test_engine_commands_and_rate_mapping(tmp_path):
     assert axel[0] == "axel" and "--max-speed" in axel and axel[axel.index("--max-speed") + 1] == str(rate)   # axel 只收整数字节
     assert axel[axel.index("-n") + 1] == "4" and axel[axel.index("-o") + 1] == str(dest)
     curl = engine_cmd("curl", url, dest, 4, rate)
-    assert curl[:2] == ["curl", "-L"] and curl[curl.index("-C") + 1] == "-" and curl[curl.index("--limit-rate") + 1] == str(rate)
+    assert curl[:3] == ["curl", "-q", "-L"] and curl[curl.index("-C") + 1] == "-" and curl[curl.index("--limit-rate") + 1] == str(rate)
     wget = engine_cmd("wget", url, dest, 4, rate)
     assert "-c" in wget and f"--limit-rate={rate}" in wget and wget[-1] == url
     assert not any("limit" in x or "speed" in x for x in engine_cmd("curl", url, dest, 4, None))

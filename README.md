@@ -54,7 +54,7 @@ organise-sra config set backend native
 organise-sra config set source auto                  # 数据源顺序: auto / ena-fastq / aws-http / ena-sra / sra-tools
 organise-sra config set downloader aria2             # HTTPS 下载工具: aria2 / axel / curl / wget / urllib
 organise-sra config set connections 8                # 单个文件的连接数
-organise-sra config set min_speed 200K               # 慢速熔断: 低于 200 KB/s 持续 30 s (min_speed_time) 就换下一个源; 单次用 download --min-speed 1M
+organise-sra config set min_speed 200K               # 慢速熔断: 低于 200 KB/s 持续 60 s (min_speed_time) 就换下一个源; 单次用 download --min-speed 1M
 organise-sra config set jobs 4                       # 同时下载的 run 数
 ```
 

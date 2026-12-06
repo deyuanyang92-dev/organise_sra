@@ -4,6 +4,7 @@
 TTL_HOURS 小时才重测; 其余时候直接读缓存. 探测并行, 每个工具 15 秒超时 (PROBE_TIMEOUT), 超时记不可用, 不抛异常.
 ascp 的真实下载探测结果 (原 ascp_probe.json) 也存在这个文件的 ascp_probe 段; 读到旧文件且新文件没有该段时迁移一次, 旧文件保留.
 """
+import contextvars
 import hashlib
 import json
 import os
@@ -110,7 +111,7 @@ def _probe_tools(paths):
     res = {}
     if found:
         with ThreadPoolExecutor(max_workers=len(found)) as ex:
-            futs = {t: ex.submit(tool_version, p) for t, p in found.items()}
+            futs = {t: ex.submit(contextvars.copy_context().run, tool_version, p) for t, p in found.items()}
             res = {t: f.result() for t, f in futs.items()}
     out = {}
     for t, p in paths.items():

@@ -121,7 +121,7 @@ def test_conda_info_base_failure_is_safe(tmp_path, monkeypatch):
 def test_child_env_puts_env_bin_first_and_sets_conda_prefix(tmp_path, monkeypatch):
     exe = _fake_kf_env(tmp_path)
     monkeypatch.setattr(network, "_preflight", lambda: None)
-    proxy_env = network.child_env({"PATH": "/usr/bin:/bin", "all_proxy": "socks5://x:1"})
+    proxy_env = network.child_env({"PATH": "/usr/bin:/bin", "http_proxy": "http://127.0.0.1:7892", "all_proxy": "socks5://127.0.0.1:1"})
     assert "all_proxy" not in proxy_env
     env = kingfisher.child_env(str(exe))
     assert env["PATH"].split(os.pathsep)[0] == str(exe.parent)
