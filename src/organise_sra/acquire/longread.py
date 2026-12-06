@@ -298,7 +298,7 @@ def run_long_read(a, eutils):
 def save_plan(a, d, fq, inputs, dec, runs, projects, src_desc, sizes, proj_rows, excl, probed):
     """把本次展开的 run 列表 / 大小 / ENA URL 写进 state/download_plan.json (原子写). 失败只警告, 不影响下载."""
     prev = dec.plan if dec.reused else None
-    expanded = (prev or {}).get("runinfo_expanded") or ("runinfo_expanded.tsv" if projects and proj_rows else None)
+    expanded = (prev or {}).get("runinfo_expanded") or (plan_mod.expanded_name(inputs) if projects and proj_rows else None)
     plan = plan_mod.build(inputs, runs, projects or (prev or {}).get("projects", []), src_desc, sizes, a.ena_cache,
                           a.ena_sra_cache, expanded, prev=prev, confirmed_now=a.confirmed_now,
                           probed=bool(probed) or prev is None or dec.kind == "refresh_urls")
@@ -307,6 +307,8 @@ def save_plan(a, d, fq, inputs, dec, runs, projects, src_desc, sizes, proj_rows,
             confirm_reused(a, plan, fq, excl)
             if a.confirmed_now:
                 plan.update(confirmed=True, confirmed_total_gb=plan["total_gb"])
-        plan_mod.save(d, plan)
+        path = plan_mod.save(d, plan)
+        if path.name != plan_mod.NAME:
+            print(f"[06_download] 独立下载计划: {path}")
     except OSError as e:
         print(f"[06_download] 警告: 无法写入 download_plan.json ({e})", file=sys.stderr)

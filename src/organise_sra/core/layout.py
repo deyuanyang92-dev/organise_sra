@@ -16,7 +16,7 @@ _LIST_PREFIXES = ("run_list_", "selected_", "longread_")
 
 def subdir(name):
     """文件名 -> 所在子目录名 ('' 为项目根)."""
-    if name in _STATE_NAMES:
+    if name in _STATE_NAMES or name.startswith(("download_plan.", "runinfo_expanded.")):
         return STATE
     if name in _LIST_NAMES or name.startswith(_LIST_PREFIXES):
         return LISTS

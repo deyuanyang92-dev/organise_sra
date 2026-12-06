@@ -305,3 +305,28 @@ def test_method_from_current_attempt_only(project, tmp_path):
     done = [dict(zip(cols, x.split("\t"))) for x in hist[1:] if "\tdone\t" in x]
     assert [x["method"] for x in done] == ["ena-ascp"]
     assert status(project)["SRR1"]["method"] == "ena-ascp"
+
+
+def test_other_project_preserves_legacy_expanded_runinfo(project, tmp_path, monkeypatch):
+    import json
+
+    from organise_sra.acquire import plan
+
+    d = Path.cwd()
+    _fake_projects(monkeypatch, {"PRJEB1": ["SRR1"], "PRJEB2": ["SRR2"]})
+    args = ["--kingfisher-bin", fake_kf(tmp_path), "--no-check", "--dry-run"]
+    assert download.main(["-p", "PRJEB1", *args]) == 0
+    primary = plan.path_of(d)
+    original = json.loads(primary.read_text())
+    original["runinfo_expanded"] = "runinfo_expanded.tsv"
+    primary.write_text(json.dumps(original))
+    expanded = d / original["runinfo_expanded"]
+    first = expanded.read_bytes()
+    assert b"SRR1" in first
+
+    assert download.main(["-p", "PRJEB2", *args]) == 0
+    assert expanded.read_bytes() == first
+    assert plan.decide(d, original["fingerprint_inputs"]).kind == "reuse"
+    other, = (d / "state").glob("download_plan.*.json")
+    new = json.loads(other.read_text())
+    assert b"SRR2" in (other.parent / new["runinfo_expanded"]).read_bytes()

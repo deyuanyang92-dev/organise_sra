@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -71,21 +72,29 @@ def fingerprint(inputs):
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
-def path_of(d):
-    return layout.at(d, NAME)
+def path_of(d, fp=None):
+    return layout.at(d, f"download_plan.{fp}.json" if fp else NAME)
 
 
-def write_atomic(path, text):
+def expanded_name(inputs):
+    return f"runinfo_expanded.{fingerprint(inputs)}.tsv"
+
+
+def write_atomic(path, text, create=False):
     """临时文件 + os.replace; 中途失败不留半截文件."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    tmp = Path(tmp_name)
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        if create:
+            os.link(tmp, path)
+        else:
+            os.replace(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -93,12 +102,26 @@ def write_atomic(path, text):
 
 def save(d, plan):
     plan["schema"] = SCHEMA
-    write_atomic(layout.out(d, NAME), json.dumps(plan, ensure_ascii=False, indent=1))
+    fp = plan["fingerprint"]
+    scoped = path_of(d, fp)
+    text = json.dumps(plan, ensure_ascii=False, indent=1)
+    if not scoped.exists():
+        primary = path_of(d)
+        try:
+            write_atomic(primary, text, create=True)
+            return primary
+        except FileExistsError:
+            legacy, _ = load(d)
+            if legacy and legacy.get("fingerprint") == fp:
+                write_atomic(primary, text)
+                return primary
+    write_atomic(scoped, text)
+    return scoped
 
 
-def load(d):
+def load(d, fp=None):
     """-> (plan | None, 原因). 文件不存在: (None, ''); 损坏 / schema 不符: 改名 .bak, (None, 原因)."""
-    p = path_of(d)
+    p = path_of(d, fp)
     if not p.exists():
         return None, ""
     try:
@@ -137,7 +160,10 @@ def done_runs(fq, runs):
 def decide(d, inputs, refresh=False, now=None):
     """-> Decision. d 是项目目录 (不建目录)."""
     now = now or _now()
-    plan, why = load(d)
+    fp = fingerprint(inputs)
+    plan, why = load(d, fp)
+    if plan is None and not why:
+        plan, why = load(d)
     msgs = []
     if why:
         msgs.append(f"下载计划不可用 ({why}), 已重建")
@@ -146,10 +172,9 @@ def decide(d, inputs, refresh=False, now=None):
         return Decision("none")
     if refresh:
         return Decision("rebuild", None, ["--refresh-plan: 重新联网生成下载计划"])
-    fp = fingerprint(inputs)
     if plan.get("fingerprint") != fp:
         ch = "; ".join(diff_keys(plan.get("fingerprint_inputs") or {}, inputs))[:200] or "输入变化"
-        return Decision("rebuild", None, [f"下载计划与当前参数不符 ({ch}), 重新生成"])
+        return Decision("rebuild", None, [f"已有下载计划与当前参数不符 ({ch}), 重新生成独立计划"])
     if plan.get("runinfo_expanded") and not layout.at(d, plan["runinfo_expanded"]).exists() \
             and not (Path(d) / plan["runinfo_expanded"]).exists():
         return Decision("rebuild", None, ["下载计划不完整 (缺 runinfo_expanded.tsv), 已重建"])

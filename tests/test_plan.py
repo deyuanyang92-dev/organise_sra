@@ -136,3 +136,18 @@ def test_corrupt_plan_rebuilt_not_crash(project, fake, capsys):  # noqa: F811
 
 def test_dry_run_and_check_only_do_not_break(project, fake):  # noqa: F811
     assert go(project, ["--dry-run"]) == 0
+
+
+def test_different_targets_keep_confirmed_batch_plan(tmp_path):
+    batch = {"runs": "sha256:example"}
+    single = {"run_identifiers": ["SRR1"]}
+    old = plan_mod.build(batch, ["SRR1", "SRR2"], [], "batch", {}, {}, {}, None, confirmed_now=True)
+    primary = plan_mod.save(tmp_path, old)
+    original = primary.read_bytes()
+    one = plan_mod.build(single, ["SRR1"], [], "single", {}, {}, {}, None)
+    scoped = plan_mod.save(tmp_path, one)
+    assert scoped != primary and primary.read_bytes() == original
+    for inputs, confirmed in ((batch, True), (single, False)):
+        reused = plan_mod.decide(tmp_path, inputs)
+        assert reused.kind == "reuse"
+        assert reused.plan["confirmed"] is confirmed

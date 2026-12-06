@@ -117,7 +117,7 @@ def run(a, eutils=None):
         runs, projects, srcs = got.runs, got.projects, [str(path)]
     proj_rows = []
     if dec.reused and dec.plan.get("runinfo_expanded"):
-        proj_rows = read_tsv(d / dec.plan["runinfo_expanded"], required=False)[1]
+        proj_rows = read_tsv(layout.at(d, dec.plan["runinfo_expanded"]), required=False)[1]
     if projects:
         try:
             cb, close = progress.query_progress("查询 RunInfo", len(projects))
@@ -159,7 +159,12 @@ def run(a, eutils=None):
     if projects:
         layout.out(d, "run_list_expanded.txt").write_text("".join(x + "\n" for x in runs))
         if proj_rows:   # 项目展开拿到的完整 RunInfo (含 BioSample/SampleName/ScientificName/Library*/Platform/bases/size_MB) 一并落盘
-            write_tsv(d / "runinfo_expanded.tsv", columns(proj_rows, first=("input_bioproject", "Run")), proj_rows)
+            cols = columns(proj_rows, first=("input_bioproject", "Run"))
+            legacy_expanded = d / "runinfo_expanded.tsv"
+            if not use_plan or not legacy_expanded.exists():
+                write_tsv(legacy_expanded, cols, proj_rows)
+            if use_plan:
+                write_tsv(layout.out(d, plan_mod.expanded_name(inputs)), cols, proj_rows)
         if not (a.check_only or a.dry_run):
             wanted = set(todo)
             mib = sum(int(num(r.get("size_MB"))) for r in proj_rows if r["Run"] in wanted)
