@@ -21,6 +21,7 @@ def sel_ns(a):
     s = copy.copy(a)
     s.max_gb = a.max_gb_flag
     s.export_runs = None                          # 导出由 download 自己做, 不让 select 步骤重复写
+    s.top_default_all = True                      # download 不给 --top 时不限量 (select 默认仍是 3)
     return s
 
 

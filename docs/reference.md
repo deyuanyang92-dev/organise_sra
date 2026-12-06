@@ -90,9 +90,9 @@ organise-sra taxa update-taxdump                    # 下载官方最新 taxdump
 BioProject 清单（txt / 表格列 / `-p`）→ 按推断的数据类型（`category_derived`）筛选 → 每个项目单独限量。
 
 ```bash
-organise-sra download --runs bp.txt --type wgs --max-gb 20 --dry-run   # 只要 WGS, 每个项目 <= 20 GiB, 先看计划
+organise-sra download --runs bp.txt --type wgs --max-project-gb 20 --dry-run   # 只要 WGS, 每个项目 <= 20 GiB, 先看计划
 organise-sra download --runs bp.txt --type rna --yes                   # 只要转录组, 不限量
-organise-sra download --runs bp.txt --max-gb 20 --yes                  # 不分类型, 每个项目 <= 20 GiB
+organise-sra download --runs bp.txt --max-project-gb 20 --yes                  # 不分类型, 每个项目 <= 20 GiB
 ```
 
 - `--type`：逗号分隔，不分大小写。**`wgs` 只含二代短读长（`platform_type_derived=short`），不含 HiFi / ONT**；要 HiFi 用 `--type hifi`，全部长读长（HiFi+CLR+PacBio_unknown+ONT）用 `long-read`；`RNA-Seq` 作 `--type` 有歧义会被拒绝，用 `rna` / `bulk_RNA`。`download --list-types` 列出全部预设（`-v` 加筛选条件）。先查**字典预设**（`wgs rna hifi ont long-read hi-c atac amplicon sc-rna`），再查 `category_derived` 名（shallow_WGS 等），再查 SRA `LibraryStrategy` 词（如 ATAC-seq）。预设和长读长判别规则都在 `typedict.json`，用 `--type-dict FILE` 覆盖（深合并，`null` 删键），详见 [docs/typedict.md](docs/typedict.md)。不能与 `--long-read` 同用。
@@ -117,7 +117,7 @@ organise-sra download --runs projects.xlsx --column bioproject --long-read ont  
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--long-read {both,hifi,ont}` | 不给则不启用 | 选哪种长读长；给了才进入本模式，不给时 download 行为不变 |
-| `--max-gb` | 20 | 每个输入 BioProject 的上限，单位 GiB，可为小数；按 RunInfo 的 `size_MB`（SRA 文件大小，不是 fastq 解压后）计算；与 `--long-read` 合用默认 20，也可与 `--type` 合用或单独使用（见下节，默认不限量），≤0 退出码 2 |
+| `--max-project-gb` | 不限量 | 每个输入 BioProject 的上限，单位 GiB，可为小数；按 RunInfo 的 `size_MB`（SRA 文件大小，不是 fastq 解压后）计算；`--long-read`、`--type` 默认都不限量（0.8.0 起），≤0 退出码 2 |
 | `--over-limit {skip,smallest}` | skip | 一个 run 都放不进上限时：skip 选 0 个；smallest 选最小的 1 个并标"超限" |
 | `--include-unknown` | 关 | 把判不出 HiFi / CLR 的 `PacBio_unknown` 当作 HiFi 候选 |
 | `--confirm-gb` | 200 | 计划总量超过此值（GiB）时，即使给了 `--yes` 也须在终端确认 |
@@ -129,7 +129,7 @@ organise-sra download --runs projects.xlsx --column bioproject --long-read ont  
 - 选择算法：每个项目一个 0/1 背包，让选中总量最大且不超上限；平手时 run 数少者优先，再比 run 号。不用降序贪心（实测 PRJEB57261 贪心 12.2 GiB，最优 16.3 GiB）。
 - 先写计划再下载（`lists/` 下）：`longread_plan.tsv`（每个 run 一行，`selected` 与 `reason`）、`longread_summary.tsv`（每个项目一行：候选量、选中量、上限）、`run_list_longread.txt`（选中的 run；一个都没选则不写）。终端每个项目打一行，例如：`PRJEB64071  候选 2 run 20.6 GiB → 选 1 run 11.4 GiB (上限 20 GiB)`。
 - `--dry-run`：写完计划即退出（退出码 0），不要求装有 kingfisher。无 `--yes` 且 stdin 不是终端时退出码 3（提示加 `--yes`）。
-- 例：PRJEB64071 的两个 HiFi run 合计 20.57 GiB，超过 20 GiB，所以只选 1 个（11.4 GiB），另一个记 `cap_full`；这是正确结果。
+- 例（加 `--max-project-gb 20`）：PRJEB64071 的两个 HiFi run 合计 20.57 GiB，超过 20 GiB，所以只选 1 个（11.4 GiB），另一个记 `cap_full`；这是正确结果。
 
 ## 为什么按 taxid 检索，不按 BioProject 绕路
 

@@ -177,7 +177,8 @@ def choose(a, tools, kf):
     if not available(name, tools, kf):
         raise UsageError(f"{'--backend' if backend != 'auto' else '--downloader / --source'} {name}: "
                          f"找不到 {NEED[name]} (查过 config.json、PATH 与 conda 环境; 用 --conda-env 指定所在环境"
-                         + (f", 或 organise-sra config set tools.{name} /path/to/{name}" if name in ("kingfisher", "iseq") else "") + ")")
+                         + (f", 或 organise-sra config set tools.{name} /path/to/{name}" if name in ("kingfisher", "iseq") else "")
+                         + ("; kingfisher 在 conda 环境里: organise-sra config set conda_env <环境名或路径>" if name == "kingfisher" else "") + ")")
     return _need_fasterq(name=name, source=source, tools=tools, a=a), how
 
 

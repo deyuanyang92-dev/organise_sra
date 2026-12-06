@@ -33,10 +33,12 @@ pip install -U git+https://github.com/deyuanyang92-dev/organise_sra.git    # 更
 organise-sra config set ncbi.email you@example.com   # NCBI 邮箱 (建议必填)
 organise-sra config set ncbi.api_key YOUR_KEY        # 可选, 有 key 快约 3 倍; 文件权限 0600, 显示时脱敏
 organise-sra config init --detect-tools              # 生成配置, 写入自动找到的下载工具路径
-organise-sra config set tools.kingfisher /path/to/kingfisher
+organise-sra config set conda_env kingfisher   # 指定 kingfisher 所在 Conda 环境名或路径 (别名 kingfisher_env)
+organise-sra config set backend kingfisher     # 设为默认后端，后续 download 无需再加 --kingfisher
+organise-sra config set tools.kingfisher /path/to/kingfisher   # 或直接指定可执行文件
 organise-sra config set jobs 8                       # 同时下载的 run 数
 organise-sra config show                             # 核对: 每项标 default / config 来源
-organise-sra doctor                                  # 体检: 各工具路径 / 版本 / 可用性; 有任一下载手段即退出码 0
+organise-sra doctor                                  # 体检: 工具路径 / 版本 / 可用性, 默认后端 (default/config) 与 conda_env → bin/kingfisher 解析; 有任一下载手段即退出码 0
 ```
 
 `organise-sra -h` 按四组列出全部命令；`<命令> -h` 看常用选项，`download --full-help` 看全部参数。配置键与邮箱 / key 优先级见 [docs/reference.md](docs/reference.md)。
@@ -58,7 +60,7 @@ organise-sra worms Annelida_sra            # 单独跑 WoRMS 核对 -> worms.tsv
 ## 3. ② 表处理与筛选
 
 ```bash
-organise-sra brief Annelida_sra            # 科 属 种 数据类型 登录号
+organise-sra brief Annelida_sra            # 科 属 种 数据类型 Run
 organise-sra dist Annelida_sra             # 科×属×种×数据类型 分布
 organise-sra result Annelida_sra --worms --report-dir result    # 一张交付表: family genus species category_derived Run Gb
 organise-sra select Annelida_sra --type hifi --top 3             # 每物种 × 类型取最大的 3 个样本
@@ -81,16 +83,18 @@ organise-sra select Annelida_sra --type hifi --top 3 --export-runs - | organise-
 ## 4. ③ 纯下载
 
 ```bash
-organise-sra download ids.txt                       # 清单 (一行一个 SRR/ERR/DRR, 项目号可混写)
+organise-sra download 1.txt --type hifi             # 最简: 输出到当前目录 (-o 默认 .), 默认不限量; 一次性用 kingfisher 加 --kingfisher, 换目录加 -o xxx
+organise-sra download ids.txt                       # Run 清单 (一行一个 Run: SRR/ERR/DRR, 项目号可混写)
 organise-sra download -r SRR123 SRR456              # 直接给号
 organise-sra download PRJNA621514                   # BioProject: 展开成全部 run
 organise-sra download Annelida_sra                  # 项目目录: 用 lists/run_list_default.txt
-organise-sra download Annelida_sra --type hifi --top 3   # 现场筛选再下, 词汇与 select 相同
+organise-sra download Annelida_sra --type hifi --top 3   # 现场筛选再下, 词汇与 select 相同 (download 不给 --top 就不限量; select 默认 --top 3, 不限量用 --all)
 organise-sra download --taxon Polynoidae --type hifi --top 3 --dry-run   # 无目录先盘点, 只预览
 organise-sra download PRJEB64071 --type hifi --max-project-gb 50         # 项目内限量 (0/1 背包)
 organise-sra download - < ids.txt                   # 从标准输入读清单
 ```
 
+- **默认不限量**：`download` 在所有模式下都不限量，只有显式给 `--top N`（仅目录 / `--taxon` 模式）或 `--max-project-gb` / `--max-run-gb` 才限量；`--long-read`、`--type` 也一样（旧版默认每项目 20 GiB 已取消）。总量超过 `--confirm-gb`（默认 200 GiB）仍要确认。
 - **只预览**：`--dry-run` 不下载，并写一份纯清单 `lists/run_list_plan.txt`；`--export-runs` 可指定路径或 `-`。
 - **续传与失败**：重跑同一命令即续传；未完成的 run 写入 `failed_runs.txt`，可直接当清单重跑。
 - **容量口径**：`--max-gb` = 单个样本的 Gb（碱基数 /1e9）；`--max-project-gb`、`--confirm-gb` = 压缩体积 GiB。表里有 `size_MB` 时按它确认，没有则提示“按碱基估算”。

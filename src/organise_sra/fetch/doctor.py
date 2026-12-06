@@ -46,13 +46,42 @@ def config_lines(all_config=False):
     return lines
 
 
-def report(hint=None, all_config=False, refresh=True):
+def resolution_lines(conda_env=None, kingfisher_bin=None):
+    """默认下载后端 (来源 default / config) 与 conda_env / kingfisher 的完整解析: 环境名、目录、bin/kingfisher、可执行状态."""
+    import os
+
+    from .. import tool_env
+    dl = config.read()["download"]
+    cfg_be = dl.get("backend")
+    lines = ["默认下载后端: " + (f"{cfg_be} [config]" if cfg_be else "auto [default]")]
+    cfg_env = dl.get("conda_env")
+    env, src = (conda_env, "命令行") if conda_env else ((cfg_env, "config") if cfg_env else (None, None))
+    if env:
+        pre = tool_env.env_prefix(env)
+        lines.append(f"conda_env: {env} [{src}]")
+        lines.append(f"  环境目录: {pre if pre else '找不到 (查过 ' + ', '.join(str(b) for b in tool_env.conda_bases()) + ', conda info --base)'}")
+        kf = (pre / "bin" / "kingfisher") if pre else None
+        if kf is not None:
+            lines.append(f"  bin/kingfisher: {kf} [{'可执行' if kf.is_file() and os.access(kf, os.X_OK) else '不存在或不可执行'}]")
+    else:
+        lines.append("conda_env: 未配置 (自动查找; 指定: organise-sra config set conda_env <环境名或路径>)")
+    try:
+        found = kingfisher.find_kingfisher(kingfisher_bin or dl.get("kingfisher_bin"), env)
+    except Exception as e:      # UsageError: 指定了但找不到
+        found = None
+        lines.append(f"kingfisher: {e}")
+    else:
+        lines.append(f"kingfisher: {found if found else '未找到'}" + (" [可执行]" if found else ""))
+    return lines
+
+
+def report(hint=None, all_config=False, refresh=True, conda_env=None, kingfisher_bin=None):
     info = envprobe.probe(hint, refresh=refresh)
     lines = [f"环境体检 (缓存 {envprobe.cache_path()})", *envprobe.tool_lines(info), envprobe.ascp_line(info)]
     miss = sorted({envprobe.HINTS[n] for n, v in info["tools"].items() if not v["ready"] and n in envprobe.HINTS})
     if miss:
         lines.append("安装缺失: mamba install -c bioconda -c conda-forge " + " ".join(miss))
-    return lines + config_lines(all_config)
+    return lines + resolution_lines(conda_env, kingfisher_bin) + config_lines(all_config)
 
 
 def main(argv):
@@ -85,6 +114,7 @@ def run(a):
     if a.json:
         print(json.dumps({k: v for k, v in info.items() if not k.startswith("_")}, ensure_ascii=False, indent=1))
         return 0 if ok else 1
-    print("\n".join(report(a.conda_env or a.kingfisher_bin, a.all_config)))
+    print("\n".join(report(a.conda_env or a.kingfisher_bin, a.all_config, conda_env=a.conda_env,
+                           kingfisher_bin=a.kingfisher_bin)))
     print("[tools] " + "\n   ".join(kingfisher.report(info)))
     return 0 if ok else 1

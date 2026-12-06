@@ -314,8 +314,8 @@ def test_cli_prjeb64071_dry_run(tmp_path, monkeypatch, capsys):
     kf = fake_kf(tmp_path)
     _fake_ncbi(monkeypatch, ["PRJEB64071"])
     out = tmp_path / "o"
-    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "--dry-run", "-o", str(out),
-                "--kingfisher-bin", kf) == 0
+    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "--max-project-gb", "20", "--dry-run", "-o",
+                str(out), "--kingfisher-bin", kf) == 0
     got = _plan_rows(out / "lists" / "longread_plan.tsv")
     want = [ln for ln in _plan_rows(LR / "expected_default_plan.tsv") if ln.startswith("PRJEB64071\t")]
     assert len(got) == 3 and got == want
@@ -349,10 +349,22 @@ def test_yes_downloads_selected(tmp_path, monkeypatch):
     kf = fake_kf(tmp_path)
     _fake_ncbi(monkeypatch, ["PRJEB64071"])
     out = tmp_path / "o"
-    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "--yes", "-o", str(out),
-                "--kingfisher-bin", kf, "--no-check") == 0
+    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "--max-project-gb", "20", "--yes", "-o",
+                str(out), "--kingfisher-bin", kf, "--no-check") == 0
     calls = (out / "calls.txt").read_text().splitlines()
     assert len(calls) == 1 and "-r ERR11673233 " in calls[0]
+
+
+def test_long_read_default_unlimited(tmp_path, monkeypatch, capsys):
+    """--long-read 不给 --max-project-gb 时不限量 (旧默认 20 GiB 已取消)."""
+    from test_download import fake_kf
+    kf = fake_kf(tmp_path)
+    _fake_ncbi(monkeypatch, ["PRJEB64071"])
+    out = tmp_path / "o"
+    assert _cli("download", "-p", "PRJEB64071", "--long-read", "both", "--yes", "-o", str(out),
+                "--kingfisher-bin", kf, "--no-check") == 0
+    assert len((out / "calls.txt").read_text().splitlines()) == 2
+    assert "上限 无" in capsys.readouterr().out
 
 
 def test_confirm_gb_requires_terminal(tmp_path, monkeypatch):
@@ -368,7 +380,8 @@ def test_confirm_gb_requires_terminal(tmp_path, monkeypatch):
 def test_summary_warns_zero(tmp_path, monkeypatch, capsys):
     _fake_ncbi(monkeypatch, ["PRJEB77886"])
     out = tmp_path / "o"
-    assert _cli("download", "-p", "PRJEB77886", "--long-read", "both", "--dry-run", "-o", str(out)) == 0
+    assert _cli("download", "-p", "PRJEB77886", "--long-read", "both", "--max-project-gb", "20", "--dry-run", "-o",
+                str(out)) == 0
     text = capsys.readouterr().out
     assert "0 个 run 可选" in text and "21.8 GiB" in text
 

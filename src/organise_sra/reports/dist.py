@@ -1,10 +1,10 @@
-"""dist: 某类群 SRA 数据分布 — 科 × 属 × 种 × 数据类型 的样本数 / run 数 / 数据量 / 登录号.
+"""dist: 某类群 SRA 数据分布 — 科 × 属 × 种 × 数据类型 的样本数 / run 数 / 数据量 / Run 清单.
 
 用法: organise-sra dist --name <项目名>
 输入: table.tsv (04 table)
-输出: dist.tsv (长表, 全部登录号), dist_summary.tsv (属级汇总), <项目名>_dist_<date>.xlsx:
+输出: dist.tsv (长表, 全部 Run), dist_summary.tsv (属级汇总), <项目名>_dist_<date>.xlsx:
   Summary (行=科/属 + 合计行, 左块=各数据类型样本数, 右块 Gb_* = 各数据类型数据量, 均为纯数字) +
-  Long (同 dist.tsv, 登录号超 Excel 单格上限时截断并注明) + Matrix (行=科/属/种, 列=数据类型, 值=样本数).
+  Long (同 dist.tsv, Run 清单超 Excel 单格上限时截断并注明) + Matrix (行=科/属/种, 列=数据类型, 值=样本数).
 数据类型 data_type: 长读长按 long_type_derived 拆成 HiFi / CLR / ONT / PacBio_unknown (与 download --type hifi/ont 同一口径),
 长读长转录组记 long_RNA, 短读长 RNA-Seq 按 rna_type_derived 拆 bulk_RNA / scRNA, 其余沿用 category_derived.
 bases=0 (或空) 的 run 不进统计 (只看 bases, 不看 size_MB), 终端提醒条数与 BioProject.
@@ -142,5 +142,5 @@ def run(a):
     tot = s_rows[-1]
     top = ", ".join(f"{t} {tot[t]}" for t in s_cols[2:] if not t.startswith("Gb_") and t != "n_samples" and tot[t])
     summary("dist", [f"{len(rows)} 行 (TaxID × 数据类型), {len({r['TaxID'] for r in rows})} 个 TaxID, 样本 {tot['n_samples']}",
-                     f"样本数 (按类型): {top}", f"-> {path}"] + ([f"{cut} 个登录号单元格超 Excel 上限已截断, 全量见 dist.tsv"] if cut else []))
+                     f"样本数 (按类型): {top}", f"-> {path}"] + ([f"{cut} 个 Run 单元格超 Excel 上限已截断, 全量见 dist.tsv"] if cut else []))
     return 0

@@ -40,7 +40,7 @@ TOOL_KEYS = ("kingfisher", "iseq", "aria2c", "prefetch", "fasterq_dump", "ascp",
 FILE_TOOLS = ("ascp_key",)                         # 这些是文件 (不要求可执行)
 # 命令行名 -> 配置键 (config set / unset 接受的别名; 文件里只认规范键名)
 ALIASES = {"download_threads": "connections", "download_methods": "methods", "output_format": "formats",
-           "output_directory": "outdir"}
+           "output_directory": "outdir", "kingfisher_env": "conda_env"}
 
 
 def path():

@@ -39,7 +39,7 @@ def add_list_arguments(p):
     g.add_argument("--runs", help="run 或项目号清单 (一行一个, 有无表头均可); 或 TSV/CSV/xlsx 表, 配合 --column")
     g.add_argument("--column", help="--runs 为表格时, 号所在列 (列名或 1 起列号); 不给则自动识别")
     g.add_argument("--sheet", help="--runs 为 xlsx 时的工作表名 [第一个]")
-    g.add_argument("-r", "--run-identifiers", nargs="+", help="直接给 run 号 (SRR/ERR/DRR)")
+    g.add_argument("-r", "--run-identifiers", nargs="+", help="直接给 Run (SRR/ERR/DRR)")
     g.add_argument("-p", "--bioprojects", nargs="+", help="BioProject / SRA Study 号, 展开成其全部 run")
     g.add_argument("--max-runs", type=int, default=DEFAULT_MAX_RUNS,
                    help=f"单个项目展开的 run 数超过此值时停止, 防止误展开 [{DEFAULT_MAX_RUNS}]")
@@ -69,7 +69,7 @@ def check(a, need=False):
 
 
 def read_inputs(a):
-    """--runs 文件 + -r + -p 合并 -> Ids; 非法条目 UsageError (退出码 2), 清单文件不存在 DataError."""
+    """--runs 文件 + -r + -p 合并 -> Ids; 非法输入 UsageError (退出码 2), 清单文件不存在 DataError."""
     ids = Ids()
     if getattr(a, "runs", None):
         path = Path(a.runs)
@@ -81,7 +81,7 @@ def read_inputs(a):
     for x in (getattr(a, "run_identifiers", None) or []) + (getattr(a, "bioprojects", None) or []):
         classify(split_cell(x), ids)
     if ids.invalid:
-        raise UsageError(f"{len(ids.invalid)} 个条目不是 SRR/ERR/DRR 或 PRJ*/SRP/ERP/DRP/SAM*/SRS/ERS/DRS 号: "
+        raise UsageError(f"{len(ids.invalid)} 个输入不是 Run (SRR/ERR/DRR) 或 PRJ*/SRP/ERP/DRP/SAM*/SRS/ERS/DRS 号: "
                          + " ".join(ids.invalid[:10]) + (" ..." if len(ids.invalid) > 10 else ""))
     return ids
 

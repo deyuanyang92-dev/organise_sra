@@ -42,8 +42,31 @@ def conda_bases():
     return list(dict.fromkeys(out))
 
 
+_INFO_BASE = []  # type: list   # conda info --base 的结果缓存 (进程内只问一次)
+
+
+def conda_info_base():
+    """固定目录都找不到环境时的最后手段: 问 conda 本身 (`conda info --base`). 失败 / 超时 -> None, 不抛错."""
+    if _INFO_BASE:
+        return _INFO_BASE[0]
+    import subprocess
+    res = None
+    exes = [os.environ.get(k) for k in ("CONDA_EXE", "MAMBA_EXE")] + [shutil.which("conda"), shutil.which("mamba")]
+    for exe in dict.fromkeys(e for e in exes if e):
+        try:
+            r = subprocess.run([exe, "info", "--base"], capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        line = r.stdout.strip().splitlines()[-1].strip() if r.returncode == 0 and r.stdout.strip() else ""
+        if line and Path(line).is_dir():
+            res = Path(line)
+            break
+    _INFO_BASE.append(res)
+    return res
+
+
 def env_prefix(name):
-    """conda 环境名 -> 目录 (找不到返回 None). 名字含 / 时当作路径."""
+    """conda 环境名 -> 目录 (找不到返回 None). 名字含 / 时当作路径; 固定目录找不到再试 conda info --base."""
     if "/" in name:
         p = Path(name).expanduser()
         return p if p.is_dir() else None
@@ -51,6 +74,9 @@ def env_prefix(name):
         p = b / "envs" / name
         if (p / "bin").is_dir():
             return p
+    b = conda_info_base()
+    if b is not None and (b / "envs" / name / "bin").is_dir():
+        return b / "envs" / name
     return None
 
 

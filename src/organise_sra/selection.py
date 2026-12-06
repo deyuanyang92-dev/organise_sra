@@ -29,6 +29,7 @@ ORDERS = ("largest", "smallest", "random", "newest", "first")
 GROUP_BYS = ("species-project", "species", "project")
 
 DEFAULT_TYPES = "shallow_WGS,deep_WGS,bulk_RNA"
+UNLIMITED = 10 ** 9                      # --all / --top 0: 每组不限量 (_pick 里 n >= top 永不成立)
 POLICIES = ("strict", "fill", "each")
 SAMPLE_RUNS = ("all", "best")
 ALIASES_HELP = "; ".join(f"{k}={','.join(v)}" for k, v in TYPE_ALIASES.items())
@@ -154,7 +155,8 @@ def add_selection_options(p, skip=()):
                      f"select 默认 {DEFAULT_TYPES}, brief/result 默认全部")
     add("platform", help="只要这些测序平台 (逗号分隔, 如 ILLUMINA,DNBSEQ)")
     add("layout", default="PAIRED", choices=["PAIRED", "SINGLE", "ALL"], help="文库布局 [PAIRED]")
-    add("top", type=int, help="每个物种 × 类型取前 N 个样本 (--per run 时为 run) [3]")
+    add("top", type=int, help="每个物种 × 类型取前 N 个样本 (--per run 时为 run); 0 = 不限量 [select 默认 3; download 默认不限量]")
+    add("all", action="store_true", help="不限量, 等价 --top 0 (select 默认每个物种 × 类型取前 3 个)")
     add("per", default="sample", choices=["sample", "run"], help="按样本还是按 run 取前 N [sample]")
     add("min-gb", type=float, help="单个样本数据量下限 Gb (闭区间) [不限]")
     add("max-gb", type=float, help="单个样本数据量上限 Gb (闭区间) [不限]")
@@ -175,8 +177,8 @@ def add_selection_options(p, skip=()):
 
 def given(a):
     """用户是否显式给了任何筛选条件 (download <目录> 据此决定读默认清单还是现场筛选)."""
-    return any(getattr(a, f, None) not in (None, False) for f in
-               ("type", "platform", "top", "min_gb", "max_gb", "project_policy", "group_by", "sample_runs",
+    return any(getattr(a, f, None) is not None and getattr(a, f, None) is not False for f in
+               ("type", "platform", "top", "all", "min_gb", "max_gb", "project_policy", "group_by", "sample_runs",
                 "require_biosample", "max_per_project", "seed")) or getattr(a, "order", "largest") != "largest" \
         or getattr(a, "per", "sample") != "sample" or getattr(a, "layout", "PAIRED") != "PAIRED"
 
@@ -198,9 +200,15 @@ def params(a, default_types=DEFAULT_TYPES):
     lo, hi = getattr(a, "min_gb", None), getattr(a, "max_gb", None)
     if lo is not None and hi is not None and lo > hi:
         raise UsageError(f"--min-gb {lo} 大于 --max-gb {hi}")
-    top = getattr(a, "top", None) or 3
-    if top < 1:
-        raise UsageError("--top 必须 >= 1")
+    top = getattr(a, "top", None)
+    if top is not None and top < 0:
+        raise UsageError("--top 必须 >= 0 (0 = 不限量)")
+    if getattr(a, "all", False) and top:
+        raise UsageError(f"--all (不限量) 与 --top {top} 矛盾: 二选一")
+    if getattr(a, "all", False) or top == 0 or (top is None and getattr(a, "top_default_all", False)):
+        top = UNLIMITED
+    elif top is None:
+        top = 3
     order, seed = getattr(a, "order", "largest"), getattr(a, "seed", None)
     if order == "random" and seed is None:
         seed = random.SystemRandom().randrange(2 ** 31)
@@ -212,10 +220,14 @@ def params(a, default_types=DEFAULT_TYPES):
             "require_biosample": bool(getattr(a, "require_biosample", False)), "spec": a.type}
 
 
+def top_text(top):
+    return "不限量" if top >= UNLIMITED else f"前 {top} 个"
+
+
 def auto_tag(p):
     """没给 --tag 时按条件生成清单标签, 如 hifi_top3; 不同条件不互相覆盖."""
     t = "-".join(x.strip().lower().replace("_", "-") for x in (p["spec"] or "default").split(",") if x.strip())
-    tag = f"{t}_top{p['top']}" + ("_run" if p["per"] == "run" else "")
+    tag = f"{t}_" + ("all" if p["top"] >= UNLIMITED else f"top{p['top']}") + ("_run" if p["per"] == "run" else "")
     return "".join(c if c.isalnum() or c in "-_" else "-" for c in tag)[:60]
 
 
@@ -319,7 +331,7 @@ def run_ids(sel):
 def condition_text(p):
     rng = f"{'' if p['min_gb'] is None else p['min_gb']}~{'' if p['max_gb'] is None else p['max_gb']} Gb"
     unit = "样本" if p["per"] == "sample" else "run"
-    s = (f"类型 {','.join(p['types'])} | {p['layout']} | 每物种×类型前 {p['top']} 个{unit} | 区间 {rng} | order {p['order']}"
+    s = (f"类型 {','.join(p['types'])} | {p['layout']} | 每物种×类型{top_text(p['top'])}{unit} | 区间 {rng} | order {p['order']}"
          + (f" seed {p['seed']}" if p["order"] == "random" else "") + f" | 项目策略 {p['policy']}"
          + (f" (group-by {p['group_by']})" if p["policy"] == "each" else "")
          + (f" | sample-runs {p['sample_runs']}" if p["sample_runs"] != "all" else "")

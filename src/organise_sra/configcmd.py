@@ -60,6 +60,8 @@ def split_key(key):
     if sec not in ("download", "tools", "ncbi"):
         raise UsageError(f"未知配置段 {sec!r}; 键应写成 ncbi.<键>、tools.<名> 或 download.<键>")
     name = name.replace("-", "_")
+    if sec == "tools" and name == "kingfisher_env":          # tools.kingfisher_env = download.conda_env 的别名
+        sec = "download"
     if sec == "ncbi":
         if name not in config.NCBI_KEYS:
             raise UsageError(f"未知 ncbi 键 {name!r}; 可用: {', '.join(config.NCBI_KEYS)}")

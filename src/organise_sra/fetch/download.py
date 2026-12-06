@@ -65,17 +65,17 @@ DEFAULT_METHODS = ["aws-http", "prefetch", "ena-ftp"]      # 检查失败时的�
 OLD_METHODS = ["aws-http", "aws-cp", "gcp-cp", "ena-ascp", "ena-ftp", "prefetch"]   # 旧脚本默认
 METHODS = ["aws-http", "prefetch", "aws-cp", "gcp-cp", "ena-ascp", "ena-ftp", "ngdc-ascp", "ngdc-http"]
 FORMATS = ["sra", "fastq", "fastq.gz", "fasta", "fasta.gz"]
-CORE_DESTS = ("target", "taxon", "outdir", "formats", "type", "top", "worms", "merge", "head_gb", "dry_run", "force")   # -h 精简帮助里列出的参数
-SHORT_DESC = "下载 SRA 数据 (默认 fastq.gz). TARGET 自动识别: 单个 accession、run/项目/样本清单文件、已有项目目录."
+CORE_DESTS = ("target", "taxon", "outdir", "formats", "type", "top", "worms", "merge", "head_gb", "dry_run", "force", "use_kingfisher")   # -h 精简帮助里列出的参数
+SHORT_DESC = "下载 SRA 数据 (默认 fastq.gz). TARGET 自动识别: 单个 Run / BioProject 号、Run / 项目 / 样本清单文件、已有项目目录."
 EXAMPLES = """示例:
   organise-sra download SRR12118866                         单个 run -> ./fastq/
   organise-sra download PRJNA123456 -o data                 整个 BioProject (也可给 SAMN*/SRS* 样本号)
-  organise-sra download ids.txt --type hifi --merge sample  清单 (run / 项目 / 样本可混合), 只下 HiFi, 按样本合并
+  organise-sra download 1.txt --type hifi                   最简: Run 清单, 只下 HiFi, 默认输出 . 、不限量 (加 --kingfisher 用 kingfisher)
+  organise-sra download ids.txt --type hifi --merge sample  清单 (Run / 项目 / 样本可混合), 只下 HiFi, 按样本合并
   organise-sra download SRR12118866 --head-gb 1             只取前 1 Gb (快速测试 / 线粒体组装)
   organise-sra download failed_runs.txt                     重跑上次失败的 run
 默认零配置: 自动选下载引擎与数据源 (aria2c > curl > urllib, 缺 ENA 文件时回退 prefetch + fasterq-dump), 断点续传,
 失败的 run 不中断整批, 写入 <outdir>/failed_runs.txt. 默认值可写进 ~/.config/organise_sra/config.json (命令行优先)."""
-DEFAULT_MAX_GB = 20
 DEFAULT_CONFIRM_GB = 200
 
 
@@ -122,7 +122,7 @@ def short_help(parser):
 def add_arguments(p):
     p.conflict_handler = p._optionals.conflict_handler = "resolve"      # 自带 -h (精简帮助) 覆盖 argparse 默认的
     p.add_argument("target", nargs="?", metavar="TARGET",
-                   help="要下载的对象, 自动识别: run 号 (SRR/ERR/DRR)、BioProject (PRJ*/SRP/ERP/DRP)、BioSample (SAM*)、"
+                   help="要下载的对象, 自动识别: Run (SRR/ERR/DRR)、BioProject (PRJ*/SRP/ERP/DRP)、BioSample (SAM*)、"
                         "SRA 样本 (SRS/ERS/DRS); 或清单文件 (一行一个, 可混合, 非空非 # 行); 或已有项目目录 (如 Annelida_sra); - = 从标准输入读清单 (如 organise-sra select X --export-runs - | organise-sra download -)")
     p.add_argument("-h", "--help", action=HelpAction, help="显示这个精简帮助")
     p.add_argument("--full-help", action=HelpAction, full=True, help="显示全部参数")
@@ -144,8 +144,8 @@ def add_arguments(p):
                                        "PACBIO_SMRT OXFORD_NANOPORE ...; 与 --type 取交集, 单独给也可")
     lr.add_argument("--list-types", action="store_true", help="打印 --type 可用的全部预设 (名称 | 说明 | 筛选条件) 后退出")
     lr.add_argument("--max-project-gb", dest="max_gb", type=float,
-                    help=f"每个输入 BioProject 的总量上限 GiB, 可为小数; 与 --long-read 合用默认 {DEFAULT_MAX_GB:g}, "
-                         "与 --type 合用或单独使用时默认不限量; 超限按 0/1 背包挑 run (仅 -p / --runs 的 BioProject 模式)")
+                    help="每个输入 BioProject 的总量上限 GiB, 可为小数 [默认不限量, --long-read / --type 都一样]; "
+                         "超限按 0/1 背包挑 run (仅 -p / --runs 的 BioProject 模式)")
     lr.add_argument("--max-run-gb", type=float,
                     help="单个 run 的上限 GiB (SRA 大小), 超过的 run 不下载 (plan 里 reason=over_run_cap); "
                          "先于项目上限生效; 默认不限")
@@ -184,6 +184,9 @@ def add_arguments(p):
                     help="旧参数, 兼容 (iseq = 调用 iseq -i RUN -g, 路径可由 config 的 tools.iseq 指定): aria2 / axel / curl / wget = --source auto --downloader 该引擎; sra-tools = "
                          "--source sra-tools; kingfisher = 独立后端 (-m 选方法, 自动顺序 aws-http > prefetch > ena-ftp > "
                          "ena-ascp). 显式给出且与显式 --source / --downloader 冲突时报错 [auto]")
+    bk.add_argument("--kingfisher", dest="use_kingfisher", action="store_true",
+                    help="等价 --backend kingfisher (一次性使用; 长期用请 organise-sra config set backend kingfisher). "
+                         "与显式 --backend <其它> / --source / --downloader 同用报错; 找不到 kingfisher 直接报错, 不静默回退")
     kfo = p.add_argument_group("下载参数 (与 kingfisher 同名同义)")
     kfo.add_argument("-m", "--download-methods", dest="methods", nargs="+", choices=["auto", *METHODS],
                      help="依次尝试的 kingfisher 下载方法 [auto: 内置回退链, 不依赖 kingfisher; 给了具体方法才走 kingfisher]; "
@@ -251,7 +254,7 @@ def main(argv, eutils=None):
 
 
 def apply_target(a):
-    """位置参数 TARGET -> 现有输入选项: 已有目录 = 项目模式 (-o 指向它); 文件 = --runs; 单个 accession = -r / -p."""
+    """位置参数 TARGET -> 现有输入选项: 已有目录 = 项目模式 (-o 指向它); 文件 = --runs; 单个 Run = -r, 项目号 = -p."""
     t = getattr(a, "target", None)
     if not t:
         return
@@ -285,10 +288,25 @@ def apply_target(a):
             a.bioprojects = ids.projects
 
 
+def resolve_kingfisher_flag(a):
+    """--kingfisher = --backend kingfisher (幂等); 与显式 --backend <其它> / --source / --downloader 冲突 -> UsageError."""
+    if not getattr(a, "use_kingfisher", False):
+        return
+    if a.backend not in ("auto", "kingfisher"):
+        raise UsageError(f"--kingfisher 与 --backend {a.backend} 冲突")
+    for opt in ("source", "downloader"):
+        if getattr(a, opt, "auto") != "auto":
+            raise UsageError(f"--kingfisher 不能与 --{opt} {getattr(a, opt)} 同用 (kingfisher 自带数据源与下载方法, 见 -m)")
+    a.backend = "kingfisher"
+
+
 def prepare(a):
     """cli 与 run() 共用 (幂等): 展开 TARGET, 判定表模式并解释 --max-gb."""
+    resolve_kingfisher_flag(a)
     apply_target(a)
     tablemode.resolve(a)
+    if not a.table_mode and getattr(a, "top", None):
+        raise UsageError(f"--top {a.top} 只用于已盘点目录 / --taxon 的现场筛选; Run / 项目清单模式默认不限量, 要限量请用 --max-project-gb / --max-run-gb")
 
 
 def ensure_inventory(a):
@@ -436,7 +454,7 @@ def plan_long_read(a, eu):
         pl, sm = longread.plan_typed(groups, want, cap, a.over_limit or "skip", run_cap)
         return pl, sm, src
     groups.update(longread.gather(eu, rows, td))
-    cap = longread.cap_mib(DEFAULT_MAX_GB if a.max_gb is None else a.max_gb)
+    cap = None if a.max_gb is None else longread.cap_mib(a.max_gb)
     pl, sm = longread.plan(groups, a.long_read, cap, a.over_limit or "skip", a.include_unknown, run_cap, td)
     return pl, sm, src
 
@@ -560,7 +578,7 @@ def run(a, eutils=None):
         rc = tablemode.run_selection(a)
         if rc is not None:
             return rc
-    # 输入先解析: 非法条目 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
+    # 输入先解析: 非法 Run / 项目号 (退出码 2) 与找不到清单 (1) 都在建任何目录之前报错
     ids = None
     dec = plan_mod.Decision("none")
     inputs = {}
@@ -607,7 +625,7 @@ def run(a, eutils=None):
         from ..io.intable import read_ids
         got = read_ids(path, a.column, a.sheet)
         if got.invalid:
-            raise UsageError(f"{path} 有非法条目: " + " ".join(got.invalid[:10]))
+            raise UsageError(f"{path} 有非法 Run / 项目号: " + " ".join(got.invalid[:10]))
         runs, projects, srcs = got.runs, got.projects, [str(path)]
     proj_rows = []
     if dec.reused and dec.plan.get("runinfo_expanded"):
@@ -692,7 +710,8 @@ def run(a, eutils=None):
     if not a.check_only and a.backend_name == "kingfisher":
         if not kf:
             print("[06_download] 找不到 kingfisher. 安装: bash scripts/install_kingfisher.sh, 或 mamba create -n "
-                  "kingfisher -c conda-forge -c bioconda kingfisher; 已装在别处用 --conda-env / --kingfisher-bin, 或 organise-sra config set tools.kingfisher /path/to/kingfisher")
+                  "kingfisher -c conda-forge -c bioconda kingfisher; 已装在别处用 --conda-env / --kingfisher-bin, 或 organise-sra config set conda_env <环境名或路径> / "
+                  "organise-sra config set tools.kingfisher /path/to/kingfisher")
             return 1
         info = check(kf, probe=not a.no_check and not a.methods and not a.dry_run)
         env = info["_env"]

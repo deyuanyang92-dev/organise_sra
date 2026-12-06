@@ -92,7 +92,7 @@ def is_id(tok):
 
 @dataclass
 class Ids:
-    """读表的结果: run 号、项目号、非法条目 (均去重保序)."""
+    """读表的结果: Run 号、项目号、非法输入 (均去重保序)."""
 
     runs: List[str] = field(default_factory=list)
     projects: List[str] = field(default_factory=list)
@@ -100,7 +100,7 @@ class Ids:
 
 
 def classify(toks, ids=None):
-    """把号按类别并入 ids (去重保序); 返回 ids. 合法号转大写; 非法条目保留原样 (错误输出回显原话)."""
+    """把号按类别并入 ids (去重保序); 返回 ids. 合法号转大写; 非法输入保留原样 (错误输出回显原话)."""
     ids = ids or Ids()
     for raw in toks:
         u = raw.upper()
@@ -169,7 +169,7 @@ def read_ids(path, column=None, sheet=None):
 
 
 def runs_from_table(path, column=None, sheet=None):
-    """-> (合法 run 号去重保序, 非 run 号条目, 表头, 数据行, 列下标); 给 lineage 用 (项目号对它也算非法)."""
+    """-> (合法 run 号去重保序, 非 Run 号输入, 表头, 数据行, 列下标); 给 lineage 用 (项目号对它也算非法)."""
     header, rows, j = _scan(path, column, sheet, accept=lambda t: bool(ACC.match(t)))
     if j is None:
         j = pick_column(header, rows, None, accept=lambda t: bool(ACC.match(t)))

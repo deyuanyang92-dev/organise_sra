@@ -1,4 +1,4 @@
-"""brief: 精简登录号表 — 默认只有 科/属/种/数据类型/登录号 (一行一个 run).
+"""brief: 精简 Run 表 — 默认只有 科/属/种/数据类型/Run (一行一个 run).
 
 用法: organise-sra brief --name <项目名> [--type shallow_WGS,deep_WGS] [--add BioProject,Platform,geo_loc_name]
 输入: table.tsv (04 table)   输出: brief.tsv, <项目名>_brief_<date>.xlsx (--report-dir)

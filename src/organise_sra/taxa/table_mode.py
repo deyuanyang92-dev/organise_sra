@@ -86,6 +86,6 @@ def run(a, eutils=None):
     xl = write_xlsx(out / f"{stem}_lineage.xlsx", {"lineage": (cols, out_rows)})
     print(f"[lineage] {src.name}: 列 '{header[j]}', {len(runs)} 个 run; {found}/{len(rows)} 行取到阶元")
     if bad:
-        print(f"   忽略 {len(bad)} 个非 run 号条目, 如 {' '.join(bad[:3])}")
+        print(f"   忽略 {len(bad)} 个非 Run 号输入, 如 {' '.join(bad[:3])}")
     print(f"   -> {tsv}\n   -> {xl}")
     return 0 if found else 1

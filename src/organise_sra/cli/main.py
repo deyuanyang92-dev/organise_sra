@@ -4,8 +4,8 @@
   organise-sra inventory --runs list.txt             # SRR/ERR/DRR 列表
   organise-sra inventory --runinfo-file SraRunInfo.csv   # 网页导出的 RunInfo
   organise-sra fetch --taxon Polynoidae --out p.runinfo.tsv  # 只取 RunInfo 写到一个文件
-  organise-sra brief Polynoidae_sra --add BioProject,Platform   # 精简表: 科 属 种 数据类型 登录号 (inventory 已自动生成)
-  organise-sra dist Polynoidae_sra                       # 科×属×种×数据类型 分布 (样本数/run 数/登录号)
+  organise-sra brief Polynoidae_sra --add BioProject,Platform   # 精简表: 科 属 种 数据类型 Run (inventory 已自动生成)
+  organise-sra dist Polynoidae_sra                       # 科×属×种×数据类型 分布 (样本数/run 数/Run)
   organise-sra result temp/Nereididae --report-dir result --worms   # one deliverable table
   organise-sra clean Polynoidae_sra                      # 删可再生的中间文件 (inventory --clean 跑完自动清)
   organise-sra worms Polynoidae_sra                      # 按学名核对 WoRMS 科/属/种, 标出与 NCBI 不一致

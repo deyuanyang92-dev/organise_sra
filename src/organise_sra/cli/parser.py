@@ -25,7 +25,7 @@ HELPS = {
     "genome": "整理全基因组组装可用数据, 按物种",
     "runinfo": "取 RunInfo", "annotate": "补实验标题与样本属性", "taxonomy": "补门–种阶元",
     "table": "生成 Excel 总表并判别数据类型", "select": "按条件挑选 run 写下载清单",
-    "brief": "精简表: 科 属 种 数据类型 登录号", "dist": "科×属×种×数据类型 分布",
+    "brief": "精简表: 科 属 种 数据类型 Run", "dist": "科×属×种×数据类型 分布",
     "result": "一张交付表: family genus species category_derived Run Gb", "worms": "按学名核对 WoRMS",
     "download": "下载 SRA 数据 (run / 项目 / 样本 / 清单), 零配置, 可断点续跑", "tools": "检查下载软件与可用方法",
     "doctor": "环境体检: 下载用到的外部工具 (路径 / 版本 / 可用性) 与配置回显",
