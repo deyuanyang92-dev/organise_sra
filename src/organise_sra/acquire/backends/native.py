@@ -22,10 +22,11 @@ from ...core import progress as progress_mod
 from ...core.tool_env import subprocess_env
 from ..formats import plain_fastq, sra_only
 from ..sources import ena
-from ..sources.base import SOURCE_CHAIN
+from ..sources.base import SOURCE_CHAIN, effective_chain
 from ..sources.ncbi_sdl import SDL_API, sdl_sra
 from ..sources.sratools import finish_sra, run_sratools
-from ..transports.base import SIDECARS
+from ..sourcestate import is_slow_or_timeout
+from ..transports.base import SIDECARS, hit_slow
 from ..transports.external import EXE, engine_cmd
 from .base import FIXED, Capabilities, Outcome, Probe, log_pos, log_since, register
 
@@ -59,9 +60,14 @@ def prepare_file(path, md5, size, no_md5, gz_check):
     return "fresh"
 
 
-def ena_cmd(name, url, fq, connections, extra=(), max_rate=None):
+def speed_kw(a):
+    """--min-speed / --min-speed-time -> engine_cmd 的关键字参数 (没开就是 None)."""
+    return {"min_speed": getattr(a, "min_speed_bytes", None), "min_time": getattr(a, "min_speed_time", 30) or 30}
+
+
+def ena_cmd(name, url, fq, connections, extra=(), max_rate=None, **slow):
     """aria2 / axel / curl / wget 下载 url 到 fq/<网址文件名> 的完整命令; extra (--backend-args) 放在网址之前."""
-    return engine_cmd(name, url, Path(fq) / url.rsplit("/", 1)[1], connections, max_rate, extra)
+    return engine_cmd(name, url, Path(fq) / url.rsplit("/", 1)[1], connections, max_rate, extra, **slow)
 
 
 def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, gz_check=None):
@@ -71,21 +77,29 @@ def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, g
     state = prepare_file(dest, md5, size, a.no_md5, gz_check or (lambda p: True))
     if state == "done":
         return True, "", ""
-    cmd = engine_cmd(name, url, dest, a.connections, getattr(a, "max_rate_bytes", None), extra)
+    cmd = engine_cmd(name, url, dest, a.connections, getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
     cmd[0] = exe
     log.write(f"# {state}: {' '.join(cmd)}\n")
     log.flush()
-    rc = 1
+    rc, slow = 1, False
     pos = log_pos(log)
     for k in range(FILE_TRIES):
         rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
         if rc == 0 or procs.STOP.is_set():
+            break
+        if speed_kw(a)["min_speed"] and hit_slow(name, rc, log_since(log, pos)):
+            slow = True                    # 慢速熔断: 原地重试只会继续慢, 直接放弃这个源 (残留文件保留续传)
+            log.write("# slow_speed: 慢速熔断, 不原地重试, 换下一个源\n")
+            log.flush()
             break
         log.write(f"# 退出码 {rc}, 第 {k + 1}/{FILE_TRIES} 次\n")
         log.flush()
         sleep(RETRY_WAIT)
     if rc != 0:
         tail = progress_mod.summarize_error(log_since(log, pos))
+        if slow:
+            return False, (f"slow_speed: {name} 低于 {a.min_speed_bytes} B/s 持续 {speed_kw(a)['min_time']}s: {dest.name}"
+                           + (f" ({tail})" if tail else "")), " ".join(cmd)
         return False, f"{name} 退出码 {rc}: {dest.name}" + (f" ({tail})" if tail else ""), " ".join(cmd)
     got = dest.stat().st_size if dest.exists() else -1
     if size and got != size:
@@ -111,7 +125,7 @@ def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry
     for url, md5, size in files:
         path = fq / url.rsplit("/", 1)[1]
         if dry:
-            cmd = ena_cmd(name, url, fq, a.connections, extra, getattr(a, "max_rate_bytes", None))
+            cmd = ena_cmd(name, url, fq, a.connections, extra, getattr(a, "max_rate_bytes", None), **speed_kw(a))
             cmd[0] = exe
             cmds.append(" ".join(cmd))
             continue
@@ -140,7 +154,7 @@ def run_sra_http(src, name, run, a, tools, fq, log, locate, runner=None, dry=Fal
     method = f"{src}-{name}"
     exe = engine_exe(name, tools)
     if dry:
-        cmd = engine_cmd(name, url, sra, a.connections, getattr(a, "max_rate_bytes", None), extra)
+        cmd = engine_cmd(name, url, sra, a.connections, getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
         cmd[0] = exe
         conv = [tools["fasterq-dump"], *FIXED["fasterq-dump"], "-e", str(max(1, a.threads)), "-O", str(fq), str(sra)]
         return Outcome(True, "; ".join(" ".join(c) for c in (cmd, conv)), method=method)
@@ -158,10 +172,16 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
     .hops 记录被跳过的源. 最后一个源也没有时返回 missing=True 的 Outcome, why 汇总全部原因."""
     runner = runner or procs.run
     fetch = fetch or ena.http_text
-    src_opt = getattr(a, "source", "auto")
-    chain = SOURCE_CHAIN if src_opt == "auto" else [src_opt]
+    chain = effective_chain(a)
+    state = getattr(a, "source_state", None)           # 批内降级 (只在内存): 慢速 / 超时的源挪到队尾
+    if state:
+        chain = state.order(chain)
     hops, failed = [], set()
     out = Outcome(False, "没有可用数据源", missing=True)
+    debug.trace(
+        f"download route run={run} transport={name} sources={chain} "
+        f"min_speed={getattr(a, 'min_speed', None)} min_speed_time={getattr(a, 'min_speed_time', None)}"
+    )
     for src in chain:
         if src == "ena-fastq" and sra_only(a):
             out = Outcome(False, "ena-fastq: -f sra 只要 .sra, 该源只有 fastq.gz", missing=True)
@@ -183,6 +203,8 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
                                      "(--source sra-tools 或 --conda-env 指定所在环境)", missing=True)
             else:
                 out = run_sratools(run, a, tools, fq, log, runner, dry, extra=[])    # --backend-args 是给 HTTPS 引擎的
+        if state and not dry and not out.missing:
+            state.record(src, run, not out.ok and is_slow_or_timeout(out.why))
         if out.ok:
             if not dry and plain_fastq(a):
                 gunzip_outputs(run, fq, log)

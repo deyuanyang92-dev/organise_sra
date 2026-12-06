@@ -21,7 +21,7 @@ ENA_CHUNK = 50                                   # 一次 ENA 查询的 run 数 
 
 
 def http_text(url, timeout=60):
-    with network.opener().open(url, timeout=timeout) as r:
+    with network.open_url(url, timeout=timeout) as r:
         return r.read().decode("utf-8", errors="replace")
 
 

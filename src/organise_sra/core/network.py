@@ -1,10 +1,13 @@
 """Process-local proxy policy for urllib and child processes; never changes os.environ."""
+
 import os
 import socket
 import sys
 import time
 from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener, proxy_bypass
+
+from . import debug
 
 _POLICY = "auto"
 _PROBED = False
@@ -47,6 +50,8 @@ def _effective():
 
 def _preflight():
     global _PROBED, _PROBE, _POLICY, _WARNED
+    if _PROBED and _PROBE.startswith("unreachable") and _POLICY != "direct":
+        raise OSError(f"proxy unavailable: {_PROBE}")
     if _PROBED or _POLICY == "direct":
         return
     _PROBED = True
@@ -54,21 +59,28 @@ def _preflight():
     if not proxy:
         _PROBE = "no HTTP proxy"
         return
-    parsed = urlsplit(proxy)
-    if not parsed.hostname or parsed.port is None:
-        _PROBE = "proxy has no host/port"
+    try:
+        parsed = urlsplit(proxy)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        _PROBE = "invalid proxy address"
+        return
+    if not parsed.hostname:
+        _PROBE = "proxy has no host"
         return
     start = time.monotonic()
     try:
-        with socket.create_connection((parsed.hostname, parsed.port), timeout=0.5):
-            _PROBE = f"reachable {time.monotonic()-start:.3f}s"
+        with socket.create_connection((parsed.hostname, port), timeout=0.5):
+            _PROBE = f"reachable {time.monotonic() - start:.3f}s"
     except OSError as exc:
-        _PROBE = f"unreachable {type(exc).__name__}: {exc} ({time.monotonic()-start:.3f}s)"
+        _PROBE = f"unreachable {type(exc).__name__}: {exc} ({time.monotonic() - start:.3f}s)"
         if _POLICY == "auto":
             _POLICY = "direct"
             if not _WARNED:
-                print(f"[network] auto proxy unavailable at {parsed.hostname}:{parsed.port}; using direct for this process ({exc})",
-                      file=sys.stderr)
+                print(
+                    f"[network] auto proxy unavailable at {parsed.hostname}:{port}; using direct for this process ({exc})",
+                    file=sys.stderr,
+                )
                 _WARNED = True
         else:
             raise OSError(f"proxy unavailable: {_PROBE}") from exc
@@ -78,6 +90,26 @@ def opener():
     """Return a local urllib opener governed by current policy."""
     _preflight()
     return build_opener(ProxyHandler(_effective()))
+
+
+def open_url(url, data=None, timeout=60):
+    """Open an HTTP request through the process policy and trace connection setup."""
+    if not debug.ENABLED:
+        return opener().open(url, data=data, timeout=timeout)
+    req = url if isinstance(url, Request) else Request(url, data=data)
+    start = time.monotonic()
+    try:
+        client = opener()
+        proxy = _effective().get(req.type) if not proxy_bypass(req.host) else None
+        debug.trace(
+            f"HTTP {req.get_method()} {req.full_url} policy={_POLICY} route={proxy or 'direct'} timeout={timeout}s"
+        )
+        response = client.open(req, data=data, timeout=timeout)
+    except Exception:
+        debug.trace_exception(f"HTTP {req.full_url} failed elapsed={time.monotonic() - start:.3f}s")
+        raise
+    debug.trace(f"HTTP {req.full_url} status={response.status} elapsed={time.monotonic() - start:.3f}s")
+    return response
 
 
 def child_env(env=None):

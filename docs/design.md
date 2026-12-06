@@ -149,8 +149,15 @@ organise-sra runinfo|annotate|taxonomy|table|select|brief|dist|result|worms|clea
 organise-sra lineage TABLE [--column C] [--sheet S] [-o DIR] [--with-metadata]
 organise-sra genome [DIR | table.tsv | <输入源>] [--refresh] [...]
 organise-sra download [DIR | --taxon T | <输入源: --runs/-r/-p/--runinfo-file>] [--type T --top N --project-policy strict|fill|each --worms --max-gb G] [--long-read both|hifi|ont --max-project-gb 20 ...] [--source --downloader --max-rate --backend ...] [kingfisher 选项]
-organise-sra doctor [--no-probe --reprobe --json] (别名 tools) | clean
+organise-sra doctor [--no-probe --reprobe --json] [--benchmark [--apply --run SRR --mb N --timeout S]] (别名 tools) | clean
 ```
+
+**慢速熔断（0.7.4）**：配置键 `download.min_speed`（如 `200K`、`1M`，默认空 = 关）与 `download.min_speed_time`（默认 30 秒），命令行 `--min-speed` / `--min-speed-time` 临时覆盖。`core/speed.parse` 先把它解析成整数字节/秒再交给传输层：aria2c 用 `--lowest-speed-limit`（按连接数均分；aria2c 没有时间窗参数，所以 `min_speed_time` 对它不生效）、curl 用 `--speed-limit` + `--speed-time`、urllib 在读循环里用滑动窗口（窗口走满才判，整个窗口没数据也算慢）。**wget 与 axel 没有原生支持，不传任何慢速参数，熔断对它们不起作用**；kingfisher / sra-tools 同样忽略并在 stderr 提示。熔断后 `classify_failure` 归为 `slow_speed`（先于 network 匹配），`fetch_file` 跳过原地重试，直接换回退链下一个源。批内降级（`acquire/sourcestate.py`）：同一个源连续 2 个不同 Run 慢速熔断或超时，就在本次运行内把它挪到回退链队尾（注意：这是字面队尾，与 benchmark 推荐里 sra-tools 垫底的规则不同），stderr 说明；只在内存，从不改写 config.json，下次运行仍按配置顺序。同一 Run 被 `--retries` 重试只算一次，成功一次即清零。
+
+**doctor --benchmark（acquire/benchmark.py，只读，download 从不自动调用）**：默认测试 Run `SRR390728`（ENA 有 fastq.gz，NCBI SDL 有免费 S3 .sra；`--run` 可换）。每个 HTTP 源取该 Run 的真实文件，用 `Range: bytes=0-N-1` 经 urllib（遵循当前进程代理策略）读前 `--mb`（默认 8）MiB 到内存后丢弃，报 TTFB、MB/s、格式（fastq.gz / .sra 需转换）、状态 ok/timeout/blocked/unavailable。aria2c 经 `core/tool_env.find_tool` 查找（不安装），找到则在最快的源上各跑 5 s 对比单连接与 8 连接（落盘量按 st_blocks 计，临时目录用后清理，经 `core/procs`），增益 ≥ 1.3x 推荐 aria2，否则 curl；找不到就跳过并说明。排序规则：按实测有效速率降序，fastq.gz 源速率除以命名常量 `FASTQ_PREFERENCE = 0.70` 再比（不低于 .sra 源的 70% 即排前），不可用的排后，sra-tools 固定垫底。不加 `--apply` 配置不变；加 `--apply` 写 config.json 的 `native.sources`（回退链）、`kingfisher.methods`、`native.transport`（仅当多连接对比实测过）、`native.benchmark_at`，原来固定单源（`native.source` 非 auto）则重置为 auto 并提示。优先级：`native.source == auto` 时按 `native.sources`（未配置沿用默认 SOURCE_CHAIN），命令行 `--source X` 覆盖配置。不探测 ascp。
+
+**网络调试**：`--network-debug`（别名 `--debug`）把诊断写到 stderr，可用于 `doctor --benchmark` 和 `download`。记录 HTTP 方法、URL、代理选路、状态和建连耗时，以及 NCBI 重试等待时间和异常栈。下载还记录数据源顺序、慢速阈值、后端尝试耗时及回退原因。URL 中的代理凭据、NCBI 身份及常见签名参数在诊断中脱敏。代理策略来自 `--proxy` / `--no-proxy`、兼容参数 `--ncbi-proxy`、`network.proxy` 或默认 `auto`，按此顺序取值。
+
 
 输入源三类互斥：{`--taxon/--taxid/--query`}、{`--runinfo-file`}、{`--runs/-r/-p`，可叠加}；单独给 `--query` 退出码 2。同名异义已改名：`annotate --annotations`（原 `--kingfisher`）、`download/tools --kingfisher-bin`、`runinfo --runinfo-file`（原 `--runinfo`）、`lineage --with-metadata`（原 `--full`）。`all` 已删除（`organise-sra all Foo` 退出码 2，不建目录）。
 

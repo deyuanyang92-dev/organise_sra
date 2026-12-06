@@ -43,7 +43,7 @@ def environment(rec):
 def http_get(url, tries=3):
     for i in range(tries):
         try:
-            with network.opener().open(urllib.request.Request(url, headers={"Accept": "application/json"}),
+            with network.open_url(urllib.request.Request(url, headers={"Accept": "application/json"}),
                                         timeout=60) as r:
                 body = r.read().decode("utf-8")
                 return "[]" if r.status == 204 or not body.strip() else body

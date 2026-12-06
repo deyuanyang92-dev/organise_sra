@@ -3,18 +3,22 @@
   organise-sra doctor                 # 强制重测并打印; 配置只列非默认键
   organise-sra doctor --all-config    # 展开 download 段全部键 (含默认值)
   organise-sra doctor --conda-env kf2 # 到指定 conda 环境里找工具
+  organise-sra doctor --benchmark     # 实测各 HTTP 数据源速率与 aria2c 多连接增益, 打印推荐回退链 (不改配置)
+  organise-sra doctor --benchmark --apply   # 同上, 并把推荐写进 config.json (native.sources 等)
 下载命令也可用 download --check-env 做同样的检查. 结果缓存在 <缓存目录>/env_probe.json (6 小时).
 """
 import json
+import math
 import os
 from pathlib import Path
 from types import SimpleNamespace
 
 from ..core import config, debug, network, tool_env
 from ..core.args import parse_strict
+from ..core.exceptions import UsageError
 from ..core.tool_env import DOWNLOAD_DEFAULTS
 from ..ncbi.eutils import identity_sources, mask_key
-from . import envprobe
+from . import benchmark, envprobe
 from .backends import kingfisher
 from .registry import REGISTRY
 
@@ -26,6 +30,14 @@ def add_arguments(p):
     p.add_argument("--no-probe", action="store_true", help="不试下载 ascp (可用性未知时不启用 ena-ascp)")
     p.add_argument("--reprobe", action="store_true", help=f"忽略 {kingfisher.PROBE_HOURS} 小时内的 ascp 试下载结果, 重新测")
     p.add_argument("--json", action="store_true", help="以 JSON 输出下载方法检查结果 (不含配置回显)")
+    bm = p.add_argument_group("测速 (只在显式给 --benchmark 时联网, download 不会自动测速)")
+    bm.add_argument("--benchmark", action="store_true", help="实测 ena-fastq / aws-http / ena-sra 的真实吞吐 (Range 读入内存丢弃, 不写盘) "
+                    "与 aria2c 单 / 多连接增益, 打印排序与推荐回退链")
+    bm.add_argument("--apply", action="store_true", help="把测速推荐写进 config.json (native.sources / kingfisher.methods / "
+                    "native.transport / native.benchmark_at); 不加则只打印")
+    bm.add_argument("--run", default=benchmark.DEFAULT_RUN, metavar="SRR", help="测速用的 Run [%(default)s]")
+    bm.add_argument("--mb", type=float, default=benchmark.DEFAULT_MB, help="每个源读多少 MiB [%(default)s]")
+    bm.add_argument("--timeout", type=float, default=benchmark.DEFAULT_TIMEOUT, help="每个源的超时秒数 [%(default)s]")
 
 
 def config_lines(all_config=False):
@@ -122,7 +134,7 @@ def report(hint=None, all_config=False, refresh=True, conda_env=None, kingfisher
     configured_proxy = config.read().get("network", {}).get("proxy", "auto")
     lines.append(f"network.proxy: {debug.sanitize(configured_proxy)} [config/default]")
     if debug.ENABLED:
-        debug.emit(f"doctor network diagnostics: {debug.proxy_snapshot()}; NCBI toolkit proxy enabled={proxy_setting}")
+        debug.emit(f"doctor network diagnostics: {debug.proxy_snapshot(network.status())}; NCBI toolkit proxy enabled={proxy_setting}")
     return lines + backend_lines(conda_env, kingfisher_bin) + resolution_lines(conda_env, kingfisher_bin) + config_lines(all_config)
 
 
@@ -144,8 +156,31 @@ def has_download_means(info, env_info=None):
     return True                              # urllib 兜底引擎随 Python 自带
 
 
+def run_benchmark(a):
+    """doctor --benchmark: 测速 + 排序 (+ --apply 写回). 退出码: 至少一个 HTTP 源可用 0, 否则 1."""
+    if not all(math.isfinite(value) and value > 0 for value in (a.mb, a.timeout)):
+        raise UsageError("--mb 与 --timeout 必须为有限正数")
+    config.read()                                   # 配置文件有错先报 (退出码 2), 不白测
+    rows = benchmark.run_sources(a.run, a.mb, a.timeout)
+    comp = benchmark.compare_connections(rows)
+    rec = benchmark.recommend(rows, comp)
+    print("\n".join(benchmark.format_report(a.run, a.mb, a.timeout, rows, comp, rec)))
+    ok = any(r["status"] == "ok" for r in rows)
+    if a.apply and ok:
+        print("\n".join(benchmark.apply_recommendation(rec)))
+    elif a.apply:
+        print("没有可用的 HTTP 源, 不写配置")
+    else:
+        print("(未加 --apply, 配置未改动)")
+    return 0 if ok else 1
+
+
 def run(a):
     """体检 + 下载方法检查. 退出码: 有任一可用下载手段即 0 (kingfisher 只是可选后端)."""
+    if a.apply and not a.benchmark:
+        raise UsageError("--apply 只能与 --benchmark 同用")
+    if a.benchmark:
+        return run_benchmark(a)
     info = kingfisher.check(kingfisher.find_kingfisher(a.kingfisher_bin, a.conda_env),
                             probe=not a.no_probe, refresh=a.reprobe)
     ok = has_download_means(info, envprobe.probe(a.conda_env or a.kingfisher_bin))

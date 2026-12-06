@@ -132,6 +132,11 @@ def add_arguments(p):
                     help="HTTPS 下载引擎 [auto: aria2c > axel > curl > wget 取第一个装了的 (PATH 或 conda 环境); "
                          "kingfisher 排在 axel 之后, 给了 -m / --kingfisher-bin 时 kingfisher 优先]; 三个 HTTPS 数据源共用, "
                          "断点续传 (aria2 .aria2 / axel .st / curl -C - / wget -c), 完整但校验失败的文件删后重下")
+    bk.add_argument("--min-speed", default="", metavar="SPEED",
+                    help="慢速熔断: 低于此速率 (如 200K / 1M, 字节/秒) 持续 --min-speed-time 秒就放弃当前源, 立刻换回退链下一个源; "
+                         "空 = 关 [关]. aria2c / curl / 内置 urllib 生效 (aria2c 按连接计且无时间窗); wget / axel 无原生支持, 不生效")
+    bk.add_argument("--min-speed-time", type=int, default=dft["min_speed_time"], metavar="SEC",
+                    help=f"--min-speed 的时间窗 (秒) [{dft['min_speed_time']}]")
     bk.add_argument("--max-rate", help="每个下载进程的限速, 如 50M / 500K / 1G (字节/秒); 总限速约等于 -j x --max-rate; "
                                        "只对 aria2 / axel / curl / wget 生效 [不限]")
     bk.add_argument("--backend", choices=["auto", *BACKENDS], default="auto",

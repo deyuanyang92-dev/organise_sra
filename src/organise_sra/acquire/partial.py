@@ -156,7 +156,7 @@ def fetch_text(url):
 
 
 def open_url(url):
-    return network.opener().open(url, timeout=60)
+    return network.open_url(url, timeout=60)
 
 
 def run_cmd(cmd, log, env=None):

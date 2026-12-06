@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..core import config as cfgmod
-from ..core import network, runlog
+from ..core import debug, network, runlog
 from ..ncbi.parse import xml_root
 
 BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
@@ -83,7 +83,7 @@ def connection_mode(want=None):
 
 
 def _urlopen(url, data=None, mode=None):
-    with network.opener().open(url, data=data, timeout=180) as r:
+    with network.open_url(url, data=data, timeout=180) as r:
         return r.read().decode("utf-8", errors="replace")
 
 
@@ -161,20 +161,26 @@ class Eutils:
         last = None
         for i in range(self.retries):
             self._wait()
+            start = time.monotonic()
+            debug.trace(f"NCBI {'POST' if data else 'GET'} {url} attempt={i + 1}/{self.retries}")
             try:
                 if self.transport is _urlopen:
                     body = _urlopen(url, data)
                 else:
                     body = self.transport(url, data) if data else self.transport(url)
                 err = _error_in(body, expect)
+                debug.trace(f"NCBI {endpoint} attempt={i + 1} elapsed={time.monotonic() - start:.3f}s "
+                            f"bytes={len(body)} error={err}")
                 runlog.request("NCBI", endpoint, p, len(body), err, i + 1)
                 if err is None:
                     return body
                 last = err
             except Exception as e:  # network / HTTP status
+                debug.trace_exception(f"NCBI {endpoint} attempt={i + 1} elapsed={time.monotonic() - start:.3f}s")
                 last = f"{type(e).__name__}: {e}"
                 runlog.request("NCBI", endpoint, p, None, last, i + 1)
             if i < self.retries - 1:
+                debug.trace(f"NCBI {endpoint} retry delay={2 ** i}s")
                 self.sleep(2 ** i)
         raise EutilsError(f"{endpoint} 失败 {self.retries} 次: {last}")
 

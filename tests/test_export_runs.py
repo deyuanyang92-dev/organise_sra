@@ -37,6 +37,7 @@ def test_select_export_runs_dash_stdout_is_clean(proj, capsys):
 
 
 def test_download_dash_reads_stdin(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("organise_sra.acquire.sources.ena.http_text", lambda url: "")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.stdin", io.StringIO("SRR1\n# c\nSRR2\nSRR1\n"))
     assert cli.main(["download", "-", "--dry-run", "--no-log", "--no-live"]) in (0, 1)
@@ -53,6 +54,7 @@ def test_download_dash_empty_stdin_is_usage_error(tmp_path, monkeypatch):
 
 
 def test_download_export_runs_dry_run_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("organise_sra.acquire.sources.ena.http_text", lambda url: "")
     monkeypatch.chdir(tmp_path)
     assert cli.main(["download", "-r", "SRR5", "SRR6", "SRR5", "--dry-run", "--export-runs", "out.txt", "--no-log", "--no-live"]) in (0, 1)
     assert (tmp_path / "out.txt").read_text().split() == ["SRR5", "SRR6"]

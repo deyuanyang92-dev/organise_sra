@@ -1,5 +1,8 @@
 """sra 模块测试公共件: 假 HTTP 传输、按文件名加载步骤脚本、临时输出目录."""
 import importlib
+import ipaddress
+import os
+import socket
 import sys
 from pathlib import Path
 
@@ -71,3 +74,41 @@ def project(tmp_path, monkeypatch):
     """在临时目录运行; 步骤默认输出到 ./<taxon>_sra."""
     monkeypatch.chdir(tmp_path)
     return tmp_path / f"{TAXON}_sra"
+
+
+@pytest.fixture(autouse=True)
+def _offline_network(monkeypatch):
+    """Allow fixture servers on loopback and fail on external network access."""
+    from organise_sra.core import debug, network
+
+    connect = socket.socket.connect
+    resolve = socket.getaddrinfo
+
+    def local(host):
+        if host in (None, "", "localhost"):
+            return True
+        try:
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    def guarded_connect(sock, address):
+        if sock.family in (socket.AF_INET, socket.AF_INET6) and not local(address[0]):
+            pytest.fail(f"unexpected external connection to {address!r}")
+        return connect(sock, address)
+
+    def guarded_resolve(host, *args, **kwargs):
+        if not local(host):
+            pytest.fail(f"unexpected external DNS lookup for {host!r}")
+        return resolve(host, *args, **kwargs)
+
+    for name in list(os.environ):
+        if name.lower() in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_resolve)
+    network.configure("auto")
+    debug.enable(False)
+    yield
+    network.configure("auto")
+    debug.enable(False)

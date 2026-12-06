@@ -15,6 +15,7 @@ from organise_sra.core.exceptions import UsageError
 V1_DOWNLOAD_KEYS = {"source", "downloader", "backend", "conda_env", "kingfisher_bin", "methods", "jobs", "threads",
                     "connections", "retries", "max_rate", "min_free_gb", "backend_args", "fasterq_args", "outdir",
                     "formats"}
+V2_ONLY_KEYS = {"sources", "benchmark_at", "min_speed", "min_speed_time"}      # 0.7.4 起新增, 只存在于 v2 (v1 文件里没有)
 V1_TOOL_KEYS = {"kingfisher", "iseq", "aria2c", "prefetch", "fasterq_dump", "ascp", "ascp_key"}
 
 
@@ -60,9 +61,9 @@ def v1_full(tmp_path):
 
 
 def test_migration_table_covers_every_v1_key():
-    assert set(config.DOWNLOAD_KEYS) == V1_DOWNLOAD_KEYS and set(config.TOOL_KEYS) == V1_TOOL_KEYS
-    assert set(config.V2_PATHS) == V1_DOWNLOAD_KEYS                      # 每个 download 键都有 v2 位置
-    for flat in V1_DOWNLOAD_KEYS:
+    assert set(config.DOWNLOAD_KEYS) == V1_DOWNLOAD_KEYS | V2_ONLY_KEYS and set(config.TOOL_KEYS) == V1_TOOL_KEYS
+    assert set(config.V2_PATHS) == V1_DOWNLOAD_KEYS | V2_ONLY_KEYS       # 每个 download 键都有 v2 位置
+    for flat in V1_DOWNLOAD_KEYS | V2_ONLY_KEYS:
         assert config.v2_path(flat).split(".")[0] in config.V2_SECTIONS
 
 

@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import debug
@@ -94,7 +95,8 @@ def run(cmd, **kw):
 def capture(cmd, text=True, timeout=None, **kw):
     """跑一个短命令并取输出 -> CompletedProcess(stdout, stderr). 超时抛 subprocess.TimeoutExpired (进程组已杀);
     退出码非 0 不抛; env / cwd 等 Popen 参数照传."""
-    debug.trace(f"child start path={cmd[0] if cmd else ''} argv={cmd}")
+    start = time.monotonic()
+    debug.trace(f"child start path={cmd[0] if cmd else ''} timeout={timeout}s argv={cmd}")
     kw["stdout"] = subprocess.PIPE
     kw["stderr"] = subprocess.PIPE
     kw["universal_newlines"] = bool(text)
@@ -104,6 +106,7 @@ def capture(cmd, text=True, timeout=None, **kw):
     except BaseException:
         _killpg(p, signal.SIGKILL)
         p.communicate()
+        debug.trace_exception(f"child failed path={cmd[0]} timeout={timeout}s elapsed={time.monotonic() - start:.3f}s")
         raise
     finally:
         _forget(p)

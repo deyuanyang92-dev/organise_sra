@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..catalog import source, typedict
 from ..catalog.classify import empty_notice, split_empty
-from ..core import config, debug, layout, procs, progress, tool_env
+from ..core import config, debug, layout, procs, progress, speed, tool_env
 from ..core.exceptions import UsageError
 from ..core.io.intable import read_ids
 from ..core.io.tsv import columns, num, read_tsv, write_tsv
@@ -30,6 +30,7 @@ from .reporter import current as current_reporter
 from .reporter import start_run as reporter_start
 from .request import DEFAULT_METHODS, bioproject_runs, planned, read_exclude
 from .sources.ena import ENA_CHUNK, ena_batch
+from .sourcestate import SourceState
 from .transports.base import SIDECARS, parse_rate
 from .transports.external import ENGINES
 from .verify import check_files, gb, gz_ok, run_files
@@ -58,6 +59,8 @@ def run(a, eutils=None):
     a.backend_args_list = split_args(a.backend_args)       # 引号不匹配在这里就报 UsageError (退出码 2)
     a.fasterq_args_list = split_args(a.fasterq_args)
     a.max_rate_bytes = parse_rate(a.max_rate)
+    a.min_speed_bytes = speed.parse(getattr(a, "min_speed", ""), "--min-speed")   # 整数字节/秒; 空 = 不熔断
+    a.source_state = SourceState()                                    # 批内数据源降级 (只在内存)
     a.ena_sra_cache = {}
     a.ena_cache = {}
     a.confirmed_now = False
@@ -190,6 +193,8 @@ def run(a, eutils=None):
             print(f"[06_download] 失败回退顺序: {a.backend_name} -> {' -> '.join(a.fallbacks)}")
         if a.max_rate_bytes and a.backend_name in ("kingfisher", "sra-tools", "iseq"):
             print(f"[06_download] 后端 {a.backend_name} 忽略 --max-rate (只对 aria2 / axel / curl / wget 生效)", file=sys.stderr)
+        if a.min_speed_bytes and a.backend_name in ("kingfisher", "sra-tools", "iseq"):
+            print(f"[06_download] 后端 {a.backend_name} 忽略 --min-speed (只对 native 的 aria2 / curl / urllib 生效)", file=sys.stderr)
         if a.methods and a.backend_name != "kingfisher":
             print(f"[06_download] 后端 {a.backend_name} 忽略 -m {' '.join(a.methods)} (-m 只对 kingfisher 生效)", file=sys.stderr)
     if not a.check_only and a.backend_name == "kingfisher":
@@ -349,7 +354,10 @@ def _download_one(run, a, kf, env, fq, history):
             fh.flush()
             out = kfb.fetch(run, FetchContext(a=a, fq=fq, log=fh, tools=a.tools, kf=kf, env=env, extra=extra,
                                               force=force if attempt == 1 else True))   # 重试时清掉残留文件
-        sec = round(time.time() - t0)
+        elapsed = time.time() - t0
+        sec = round(elapsed)
+        debug.trace(f"download run={run} backend=kingfisher attempt={attempt}/{a.retries + 1} "
+                    f"elapsed={elapsed:.3f}s ok={out.ok} reason={out.why}")
         method = out.method
         files = run_files(fq, run, a.formats)
         ok, why = check_files(files) if out.ok else (False, out.why)
@@ -416,7 +424,10 @@ def download_backend(run, a, fq, history, row, files, done):
                         with LOCK:
                             word = "失败" if _src in out.failed else "无资源"
                             print(f"[06_download] {run}: {_src} {word} -> 回退 {nxt} ({why})")
-        sec = round(time.time() - t0)
+        elapsed = time.time() - t0
+        sec = round(elapsed)
+        debug.trace(f"download run={run} backend={name} attempt={attempt}/{a.retries + 1} "
+                    f"elapsed={elapsed:.3f}s ok={out.ok} reason={out.why}")
         if a.dry_run:
             row.update(status="dry_run", note=out.why)
             return row

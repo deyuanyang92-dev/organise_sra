@@ -152,7 +152,7 @@ def locate(explicit=None):
 
 
 def _download(url, dest):
-    with network.opener().open(url, timeout=120) as r, open(dest, "wb") as f:
+    with network.open_url(url, timeout=120) as r, open(dest, "wb") as f:
         while True:
             b = r.read(1 << 20)
             if not b:

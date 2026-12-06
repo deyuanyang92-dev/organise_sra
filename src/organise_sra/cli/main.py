@@ -97,15 +97,23 @@ def _run_ns(ns, argv):
         ns.taxon = ns.taxon_pos
     paths.check_target(ns)                                          # TARGET 不存在 / 类型不对: 不建任何文件
     cfg = Config.from_namespace(ns)
-    previous_policy = network.current_policy()
     stored_network = config_file.read().get("network", {})
     explicit_proxy = getattr(ns, "proxy", None)
     legacy_proxy = getattr(ns, "ncbi_proxy", None)
     policy = explicit_proxy if explicit_proxy is not None else legacy_proxy or stored_network.get("proxy", "auto")
     policy = config_file.check_proxy(policy)
+    previous_policy, previous_debug = network.current_policy(), debug.ENABLED
     network.configure(policy)
     debug.enable(getattr(ns, "debug", False))
-    proxy_before = debug.proxy_snapshot() if getattr(ns, "debug", False) else None
+    try:
+        return _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_network)
+    finally:
+        network.configure(previous_policy)
+        debug.enable(previous_debug)
+
+
+def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_network):
+    proxy_before = debug.proxy_snapshot(network.status()) if getattr(ns, "debug", False) else None
     if getattr(ns, "debug", False):
         debug.emit(f"network snapshot: {proxy_before}")
         source_name = "CLI" if explicit_proxy is not None or legacy_proxy else "config" if stored_network.get("proxy") else "default"
@@ -117,7 +125,13 @@ def _run_ns(ns, argv):
     if ns.cmd == "download":                                         # 长读长选项的用法错误同样不建任何文件
         tablemode.prepare(ns)
         tablemode.validate(ns)
-        rc = tablemode.ensure_inventory(ns, main)                                 # 表模式且还没盘点: 先 inventory
+        def inventory(args):
+            inherited = [f"--proxy={network.current_policy()}"]
+            if debug.ENABLED:
+                inherited.append("--network-debug")
+            return main([*args, *inherited])
+
+        rc = tablemode.ensure_inventory(ns, inventory)                            # 表模式且还没盘点: 先 inventory
         if rc:
             return rc
     out = outdir_of(ns)
@@ -134,11 +148,9 @@ def _run_ns(ns, argv):
         raise
     finally:
         if getattr(ns, "debug", False):
-            proxy_after = debug.proxy_snapshot()
+            proxy_after = debug.proxy_snapshot(network.status())
             debug.emit(f"proxy environment after command: {proxy_after}")
             debug.emit(f"proxy environment diff: {debug.proxy_diff(proxy_before, proxy_after)}")
-        network.configure(previous_policy)
-        debug.enable(False)
         paths.set_quiet(False)
         runlog.finish(rc)
 
