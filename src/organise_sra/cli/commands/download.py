@@ -22,10 +22,12 @@
 """
 import argparse
 
-from ...acquire import downloaders, merge, partial
-from ...acquire.backends import legacy as backends
+from ...acquire import merge, partial
+from ...acquire.choose import BACKENDS
 from ...acquire.engine import run
 from ...acquire.request import FORMATS, METHODS, OLD_METHODS
+from ...acquire.sources.base import SOURCES
+from ...acquire.transports.external import ENGINES
 from ...catalog.source import add_file_argument, add_list_arguments, add_taxon_arguments
 from ...core import config, tool_env
 from ...core.args import parse_strict
@@ -34,7 +36,7 @@ from ...curate import exportruns, selection
 from ...taxonomy.wormsmap import add_worms_argument
 
 DEFAULT_CONFIRM_GB = 200
-CORE_DESTS = ("target", "taxon", "outdir", "formats", "type", "top", "worms", "merge", "head_gb", "dry_run", "force", "use_kingfisher")   # -h 精简帮助里列出的参数
+CORE_DESTS = ("target", "taxon", "outdir", "formats", "type", "top", "worms", "merge", "head_gb", "dry_run", "force", "use_kingfisher", "use_native", "use_iseq")   # -h 精简帮助里列出的参数
 SHORT_DESC = "下载 SRA 数据 (默认 fastq.gz). TARGET 自动识别: 单个 Run / BioProject 号、Run / 项目 / 样本清单文件、已有项目目录."
 EXAMPLES = """示例:
   organise-sra download SRR12118866                         单个 run -> ./fastq/
@@ -121,21 +123,25 @@ def add_arguments(p):
     src.add_argument("--exclude", help="已下载 run 列表 (每行第一列), 跳过 (同旧脚本 --compared-files)")
     bk = p.add_argument_group("下载后端")
     dft = tool_env.DEFAULTS
-    bk.add_argument("--source", choices=backends.SOURCES, default="auto",
+    bk.add_argument("--source", choices=SOURCES, default="auto",
                     help="数据源 [auto: ena-fastq (ENA 的 fastq.gz) -> aws-http (NCBI SDL 的 S3 .sra, 官方 md5) -> ena-sra "
                          "(ENA 的 .sra) -> sra-tools (prefetch + fasterq-dump), 前一个没有该 run 才换下一个]. "
                          "aws-http / ena-sra 下完 .sra 用 fasterq-dump --split-3 + pigz 转 fastq.gz (显式指定而缺 "
                          "fasterq-dump 报错, auto 则跳过)")
-    bk.add_argument("--downloader", choices=["auto", *downloaders.ENGINES], default="auto",
+    bk.add_argument("--downloader", choices=["auto", *ENGINES], default="auto",
                     help="HTTPS 下载引擎 [auto: aria2c > axel > curl > wget 取第一个装了的 (PATH 或 conda 环境); "
                          "kingfisher 排在 axel 之后, 给了 -m / --kingfisher-bin 时 kingfisher 优先]; 三个 HTTPS 数据源共用, "
                          "断点续传 (aria2 .aria2 / axel .st / curl -C - / wget -c), 完整但校验失败的文件删后重下")
     bk.add_argument("--max-rate", help="每个下载进程的限速, 如 50M / 500K / 1G (字节/秒); 总限速约等于 -j x --max-rate; "
                                        "只对 aria2 / axel / curl / wget 生效 [不限]")
-    bk.add_argument("--backend", choices=["auto", *backends.BACKENDS], default="auto",
-                    help="旧参数, 兼容 (iseq = 调用 iseq -i RUN -g, 路径可由 config 的 tools.iseq 指定): aria2 / axel / curl / wget = --source auto --downloader 该引擎; sra-tools = "
+    bk.add_argument("--backend", choices=["auto", *BACKENDS], default="auto",
+                    help="公开参数 (--native / --kingfisher / --iseq 是它的快捷开关; 取值来自后端注册表) (iseq = 调用 iseq -i RUN -g, 路径可由 config 的 tools.iseq 指定): aria2 / axel / curl / wget = --source auto --downloader 该引擎; sra-tools = "
                          "--source sra-tools; kingfisher = 独立后端 (-m 选方法, 自动顺序 aws-http > prefetch > ena-ftp > "
                          "ena-ascp). 显式给出且与显式 --source / --downloader 冲突时报错 [auto]")
+    bk.add_argument("--native", dest="use_native", action="store_true",
+                    help="等价 --backend native (原生直连: --source 数据源链 + HTTPS 引擎; 与 --kingfisher / --iseq 互斥)")
+    bk.add_argument("--iseq", dest="use_iseq", action="store_true",
+                    help="等价 --backend iseq (调用 iseq -i RUN -g; 与 --native / --kingfisher 互斥)")
     bk.add_argument("--kingfisher", dest="use_kingfisher", action="store_true",
                     help="等价 --backend kingfisher (一次性使用; 长期用请 organise-sra config set backend kingfisher). "
                          "与显式 --backend <其它> / --source / --downloader 同用报错; 找不到 kingfisher 直接报错, 不静默回退")

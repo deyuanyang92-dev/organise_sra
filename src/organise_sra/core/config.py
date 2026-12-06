@@ -20,8 +20,8 @@ from .exceptions import UsageError
 
 ENV = "ORGANISE_SRA_CONFIG"
 SOURCES = ["auto", "ena-fastq", "aws-http", "ena-sra", "sra-tools"]
-DOWNLOADERS = ["auto", "aria2", "axel", "curl", "wget"]
-BACKENDS = ["auto", "aria2", "axel", "curl", "wget", "sra-tools", "kingfisher", "iseq"]
+DOWNLOADERS = ["auto", "aria2", "axel", "curl", "wget", "urllib"]
+BACKENDS = ["auto", "native", "aria2", "axel", "curl", "wget", "urllib", "sra-tools", "kingfisher", "iseq"]
 FORMATS = ["sra", "fastq", "fastq.gz", "fasta", "fasta.gz"]                # 与 download.FORMATS 一致 (有测试核对)
 # download 段: 键 -> (类型, 允许的取值或 None). 键名与命令行参数的 dest 相同.
 DOWNLOAD_KEYS = {

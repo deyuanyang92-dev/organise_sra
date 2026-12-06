@@ -1,23 +1,21 @@
-"""下载依赖的外部软件: 找 kingfisher 所在 conda 环境, 检查各下载方法要用的程序, 自动选可用方法.
+"""kingfisher 后端: 找 kingfisher 所在 conda 环境, 检查各下载方法要用的程序, 自动选可用方法, 并以 kingfisher get 下载一个 run.
 
-  organise-sra tools                          # 检查 (默认 conda 环境 kingfisher)
-  organise-sra tools --conda-env kf2          # 指定 conda 环境名
-  organise-sra tools --kingfisher-bin /path/to/env_or_bin/kingfisher
-  organise-sra tools --no-probe               # 不试 ascp 下载
-  organise-sra tools --reprobe                # 重新试 ascp (如刚打开代理 TUN 模式)
+kingfisher 自己按 -m 的方法链依次尝试 (ena-ascp / ena-ftp / aws-http / prefetch ...), 并用 --check-md5sums 校验.
+不能与 --source / --downloader 组合 (那两个只属于 native 后端). 软件检查命令是 organise-sra doctor.
 """
-import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from ..core import config
-from ..core.args import parse_strict
-from ..core.exceptions import UsageError
-from ..core.tool_env import ascp_key, conda_bases, env_prefix, find_tool
-from . import envprobe
+from ...core import procs, progress
+from ...core.exceptions import UsageError
+from ...core.tool_env import ascp_key, conda_bases, env_prefix, find_tool, subprocess_env
+from .. import envprobe
+from ..transports.base import MAX_CONNECTIONS
+from .base import FIXED, Capabilities, Outcome, Probe, log_pos, log_since, register, run_tmp
 
 ASCP_HOST = ("fasp.sra.ebi.ac.uk", 33001)          # ENA 官方 Aspera 端点
 # 方法 -> 需要的程序 (任一组满足即可)
@@ -51,21 +49,8 @@ def find_kingfisher(path=None, conda_env=None):
 
 
 def child_env(kf):
-    """相当于 conda activate: 环境 bin 放到 PATH 最前, 设 CONDA_PREFIX; ~/.aspera/sdk 加入 PATH (ascp);
-    去掉 aria2c 不支持的 socks 形式 all_proxy (http_proxy 保留)."""
-    env = dict(os.environ)
-    bin_dir = Path(kf).parent
-    extra = [str(bin_dir), *(d for d in config.tool_dirs() if d != str(bin_dir))]     # 配置过的 ascp 等工具的目录
-    for d in ("~/.aspera/sdk", "~/.aspera/connect/bin"):
-        d = Path(d).expanduser()
-        if (d / "ascp").exists():
-            extra.append(str(d))
-    env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
-    env["CONDA_PREFIX"] = str(bin_dir.parent)
-    for k in ("all_proxy", "ALL_PROXY"):
-        if env.get(k, "").lower().startswith("socks"):
-            env.pop(k)
-    return env
+    """kingfisher 的子进程环境 (见 tool_env.subprocess_env)."""
+    return subprocess_env(kf, conda_prefix=True)
 
 
 PROBE_FILE = ("/vol1/fastq/SRR121/066/SRR12118866/SRR12118866_1.fastq.gz", 4117481)   # ENA 上 4 MB 的小文件
@@ -85,9 +70,8 @@ def probe_ascp(ascp, key, tries=2, timeout=90, refresh=False):
     for _ in range(tries):
         with tempfile.TemporaryDirectory() as tmp:
             try:
-                subprocess.run([ascp, "-QT", "-l", "300m", "-P", str(ASCP_HOST[1]), "-i", key,
-                                f"era-fasp@{ASCP_HOST[0]}:{PROBE_FILE[0]}", tmp],
-                               capture_output=True, timeout=timeout)
+                procs.capture([ascp, "-QT", "-l", "300m", "-P", str(ASCP_HOST[1]), "-i", key,
+                               f"era-fasp@{ASCP_HOST[0]}:{PROBE_FILE[0]}", tmp], timeout=timeout)
             except (OSError, subprocess.TimeoutExpired):
                 pass
             f = Path(tmp) / Path(PROBE_FILE[0]).name
@@ -100,7 +84,7 @@ def probe_ascp(ascp, key, tries=2, timeout=90, refresh=False):
 
 def version(exe, env, args=("--version",)):
     try:
-        r = subprocess.run([exe, *args], capture_output=True, text=True, env=env, timeout=60)
+        r = procs.capture([exe, *args], env=env, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     lines = [x for x in (r.stdout + r.stderr).splitlines() if x.strip()]
@@ -141,23 +125,68 @@ def report(info):
     return lines
 
 
-def add_arguments(p):
-    p.add_argument("--conda-env", "--conda_env", help="kingfisher 所在 conda 环境名或目录 [自动: kingfisher]")
-    p.add_argument("--kingfisher-bin", help="kingfisher 可执行文件或其 conda 环境目录")
-    p.add_argument("--no-probe", action="store_true", help="不试下载 (ascp 可用性未知时不启用 ena-ascp)")
-    p.add_argument("--reprobe", action="store_true", help=f"忽略 {PROBE_HOURS} 小时内的 ascp 试下载结果, 重新测")
-    p.add_argument("--json", action="store_true", help="以 JSON 输出检查结果")
+
+def kingfisher_path(a):
+    return find_kingfisher(a.kingfisher_bin, a.conda_env)
 
 
-def main(argv):
-    """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
-    return run(parse_strict(argv, add_arguments, "kingfisher"))
+def kingfisher_cmd(kf, run, a, fq, force, extra=()):
+    cmd = [kf, "get", "-r", run, "-m", *a.methods, "-f", *a.formats, "--output-directory", str(fq),
+           "--download-threads", str(max(1, min(a.threads, MAX_CONNECTIONS))), "-t", str(a.threads),
+           *FIXED["kingfisher"]]
+    if not a.no_md5:
+        cmd.append("--check-md5sums")
+    if force:
+        cmd.append("--force")
+    if "ena-ascp" in a.methods and a.ascp_key and "--ascp-ssh-key" not in extra:
+        cmd += ["--ascp-ssh-key", a.ascp_key]
+    return cmd + list(extra)
 
 
-def run(a):
-    info = check(find_kingfisher(a.kingfisher_bin, a.conda_env), probe=not a.no_probe, refresh=a.reprobe)
-    if a.json:
-        print(json.dumps({k: v for k, v in info.items() if not k.startswith("_")}, ensure_ascii=False, indent=1))
-    else:
-        print("[tools] " + "\n   ".join(report(info)))
-    return 0 if info["kingfisher"] and info["methods_ok"] else 1
+class KingfisherBackend:
+    name = "kingfisher"
+
+    def capabilities(self):
+        return Capabilities(formats=frozenset({"sra", "fastq", "fastq.gz", "fasta", "fasta.gz"}), resume=False,
+                            rate_limit=False, connections=True, partial=False,
+                            sources=("ena-ascp", "ena-ftp", "aws-http", "prefetch", "aws-cp"), native_md5=True)
+
+    def probe(self, a, deep=False):
+        try:
+            kf = find_kingfisher(getattr(a, "kingfisher_bin", None), getattr(a, "conda_env", None))
+        except UsageError as e:
+            return Probe("kingfisher", False, "", "", [str(e)], [])
+        if not kf:
+            return Probe("kingfisher", False, "", "", [], ["bash scripts/install_kingfisher.sh",
+                                                           "mamba create -n kingfisher -c conda-forge -c bioconda kingfisher"])
+        info = check(kf, probe=deep)
+        return Probe("kingfisher", bool(info["methods_ok"]), kf, info["kingfisher_version"], report(info), [])
+
+    def check(self, a):
+        kf = find_kingfisher(getattr(a, "kingfisher_bin", None), getattr(a, "conda_env", None))
+        return report(check(kf, probe=False))
+
+    def fetch(self, run, ctx):
+        """单次尝试: kingfisher get -r <run> ...; 读本次尝试写入日志的部分, 解析 'Method X worked'. 重试由 engine 负责."""
+        cmd = kingfisher_cmd(ctx.kf, run, ctx.a, ctx.fq, ctx.force, ctx.extra)
+        if ctx.dry:
+            return Outcome(True, " ".join(cmd), method="kingfisher")
+        pos = log_pos(ctx.log)
+        ctx.log.write("# " + " ".join(cmd) + "\n")
+        ctx.log.flush()
+        with run_tmp(ctx.fq, run) as tmp:
+            rc = (ctx.runner or procs.run)(cmd, stdout=ctx.log, stderr=subprocess.STDOUT,
+                                           env={**(ctx.env or os.environ), "TMPDIR": str(tmp)}).returncode
+        text = log_since(ctx.log, pos)
+        used = re.findall(r"Method (\S+) worked", text)
+        method = used[-1] if used else ""
+        if rc != 0:
+            tail = progress.summarize_error(text)
+            return Outcome(False, f"kingfisher 退出码 {rc}" + (f": {tail}" if tail else ""), method=method)
+        return Outcome(True, method=method)
+
+    def dry_run_cmd(self, run, ctx):
+        return " ".join(kingfisher_cmd(ctx.kf, run, ctx.a, ctx.fq, ctx.force, ctx.extra))
+
+
+register(KingfisherBackend())

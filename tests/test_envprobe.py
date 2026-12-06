@@ -9,7 +9,7 @@ from conftest import REAL_PREFLIGHT
 
 from organise_sra.acquire import doctor, envprobe, summary
 from organise_sra.cli.commands import download
-from organise_sra.core import paths, tool_env
+from organise_sra.core import paths, procs, tool_env
 from organise_sra.core.args import namespace_for
 
 ALL = {t: f"/fake/bin/{t}" for t in ("aria2c", "curl", "wget", "prefetch", "fasterq-dump", "pigz", "gzip")}
@@ -61,13 +61,13 @@ def test_ttl_expiry_and_refresh(fakes):
 def test_version_timeout_does_not_crash(monkeypatch):
     def boom(*a, **k):
         raise subprocess.TimeoutExpired("x", 5)
-    monkeypatch.setattr(subprocess, "run", boom)
+    monkeypatch.setattr(procs, "capture", boom)
     assert envprobe.tool_version("/fake/bin/curl") == (False, "")
 
 
 def test_version_number_extracted(monkeypatch):
     out = subprocess.CompletedProcess([], 0, "/x/prefetch : 3.4.1\n", "")
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: out)
+    monkeypatch.setattr(procs, "capture", lambda *a, **k: out)
     assert envprobe.tool_version("/fake/bin/prefetch") == (True, "3.4.1")
 
 
@@ -182,7 +182,7 @@ def test_find_kingfisher_matches_doctor_lookup(monkeypatch, tmp_path):
     import os
     import shutil
 
-    from organise_sra.acquire import kingfisher
+    from organise_sra.acquire.backends import kingfisher
     from organise_sra.core import config
     base = tmp_path / "conda"
     exe = base / "envs" / "srabench" / "bin" / "kingfisher"
@@ -204,7 +204,7 @@ def test_doctor_kingfisher_consistent_with_fake_path_and_srabench(monkeypatch, t
     """假 PATH (无 kingfisher) + srabench 环境: 真实 locate/probe/doctor/find_kingfisher/check 对 kingfisher 口径一致."""
     import shutil
 
-    from organise_sra.acquire import kingfisher
+    from organise_sra.acquire.backends import kingfisher
     from organise_sra.core import config
     base = tmp_path / "conda"
     bindir = base / "envs" / "srabench" / "bin"
@@ -246,15 +246,15 @@ def test_doctor_found_but_not_runnable_not_reported_as_missing(monkeypatch, caps
     assert "已找到但无法运行" in line and "/fake/bin/kingfisher" in line and "未找到" not in line
 
 
-def test_probe_timeout_is_15_and_passed_to_subprocess(monkeypatch):
-    """kingfisher 冷启动 --version 约 6 秒: 默认超时必须 >= 15, 且真的传给 subprocess.run."""
+def test_probe_timeout_is_15_and_passed_to_capture(monkeypatch):
+    """kingfisher 冷启动 --version 约 6 秒: 默认超时必须 >= 15, 且真的传给 procs.capture."""
     assert envprobe.PROBE_TIMEOUT == 15
     seen = {}
 
     def run(*a, **k):
         seen["timeout"] = k.get("timeout")
         return subprocess.CompletedProcess([], 0, "0.5.0\n", "")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(procs, "capture", run)
     assert envprobe.tool_version("/fake/bin/kingfisher") == (True, "0.5.0")
     assert seen["timeout"] == envprobe.PROBE_TIMEOUT
 

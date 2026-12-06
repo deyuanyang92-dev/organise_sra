@@ -7,7 +7,7 @@ import pytest
 from conftest import TAXON
 
 from organise_sra.acquire import engine
-from organise_sra.acquire import kingfisher as tools
+from organise_sra.acquire.backends import kingfisher as tools
 from organise_sra.cli.commands import download
 from organise_sra.core import tool_env
 from organise_sra.core.exceptions import DataError, UsageError

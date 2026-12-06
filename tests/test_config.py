@@ -10,8 +10,10 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
-from organise_sra.acquire import engine, kingfisher
-from organise_sra.acquire.backends import legacy as backends
+from organise_sra.acquire import choose as choose_mod
+from organise_sra.acquire import engine
+from organise_sra.acquire.backends import iseq as iseq_mod
+from organise_sra.acquire.backends import kingfisher
 from organise_sra.cli.commands import download
 from organise_sra.cli.main import main
 from organise_sra.cli.parser import build_parser
@@ -175,7 +177,7 @@ def test_find_tool_prefers_config_over_path(cfg, tmp_path, monkeypatch):
     cfg.parent.mkdir(parents=True)
     cfg.write_text(json.dumps({"tools": {"iseq": mine}}))
     assert tool_env.find_tool("iseq", None) == mine
-    env = tool_env.env_for("/x/other/curl")
+    env = tool_env.subprocess_env("/x/other/curl")
     assert env["PATH"].split(":")[:2] == ["/x/other", str(Path(mine).parent)]    # 配置过的工具目录进子进程 PATH
     cfg.write_text(json.dumps({"tools": {"fasterq_dump": mine}}))
     assert tool_env.find_tool("fasterq-dump", None) == mine                     # 连字符名映射到下划线键
@@ -224,29 +226,29 @@ def ns_iseq(**kw):
 
 def test_iseq_command_assembly():
     # 注意: -g (输出 fastq.gz) 是默认加的; 未对照真实 iseq 验证, 仅按其文档的 -i/-o/-t/-g 参数组装
-    cmd = backends.iseq_cmd("/b/iseq", "SRR1", ns_iseq(), Path("/o"), ["-p", "8"])
+    cmd = iseq_mod.iseq_cmd("/b/iseq", "SRR1", ns_iseq(), Path("/o"), ["-p", "8"])
     assert cmd == ["/b/iseq", "-i", "SRR1", "-o", "/o", "-t", "4", "-g", "-p", "8"]
-    assert "-g" not in backends.iseq_cmd("/b/iseq", "SRR1", ns_iseq(formats=["fastq"]), Path("/o"))
+    assert "-g" not in iseq_mod.iseq_cmd("/b/iseq", "SRR1", ns_iseq(formats=["fastq"]), Path("/o"))
 
 
 def test_iseq_rejects_sra_and_dry_run(tmp_path):
     a = ns_iseq(formats=["sra"])
-    out = backends.run_iseq("SRR1", a, {"iseq": "/b/iseq"}, tmp_path, io.StringIO())
+    out = iseq_mod.run_iseq("SRR1", a, {"iseq": "/b/iseq"}, tmp_path, io.StringIO())
     assert out.missing and not out.ok and "-f sra" in out.why
-    out = backends.run_iseq("SRR1", ns_iseq(), {"iseq": "/b/iseq"}, tmp_path, io.StringIO(), dry=True)
+    out = iseq_mod.run_iseq("SRR1", ns_iseq(), {"iseq": "/b/iseq"}, tmp_path, io.StringIO(), dry=True)
     assert out.ok and out.why.startswith("/b/iseq -i SRR1")
 
 
 def test_choose_iseq_conflicts_and_hint():
     t = dict.fromkeys(tool_env.TOOLS)
     with pytest.raises(UsageError, match="config set tools.iseq"):
-        backends.choose(ns_iseq(), t, None)
+        choose_mod.choose(ns_iseq(), t, None)
     t["iseq"] = "/b/iseq"
-    assert backends.choose(ns_iseq(), t, None)[0] == "iseq"
+    assert choose_mod.choose(ns_iseq(), t, None)[0] == "iseq"
     with pytest.raises(UsageError, match="不能与"):
-        backends.choose(ns_iseq(source="aws-http"), t, None)
+        choose_mod.choose(ns_iseq(source="aws-http"), t, None)
     with pytest.raises(UsageError, match="config set tools.kingfisher"):
-        backends.choose(ns_iseq(backend="kingfisher"), t, None)
+        choose_mod.choose(ns_iseq(backend="kingfisher"), t, None)
 
 
 FAKE_ISEQ = f"""#!{sys.executable}
@@ -282,16 +284,16 @@ def test_fallbacks_only_in_auto_mode():
     t = dict.fromkeys(tool_env.TOOLS)
     t.update(iseq="/b/iseq", prefetch="/b/p", **{"fasterq-dump": "/b/f"})
     a = ns_iseq(backend="auto")
-    assert backends.fallbacks(a, t, "/b/kf", "curl") == ["kingfisher", "iseq", "sra-tools"]
-    assert backends.fallbacks(a, t, None, "curl") == ["iseq", "sra-tools"]
-    assert backends.fallbacks(a, t, "/b/kf", "kingfisher") == ["iseq", "sra-tools"]
+    assert choose_mod.fallbacks(a, t, "/b/kf", "curl") == ["kingfisher", "iseq", "sra-tools"]
+    assert choose_mod.fallbacks(a, t, None, "curl") == ["iseq", "sra-tools"]
+    assert choose_mod.fallbacks(a, t, "/b/kf", "kingfisher") == ["iseq", "sra-tools"]
     for k, v in (("backend", "curl"), ("source", "aws-http"), ("downloader", "wget")):
-        assert backends.fallbacks(ns_iseq(**{**dict(backend="auto"), k: v}), t, "/b/kf", "curl") == []
+        assert choose_mod.fallbacks(ns_iseq(**{**dict(backend="auto"), k: v}), t, "/b/kf", "curl") == []
 
 
 def test_auto_order_native_first():
-    assert backends.AUTO_ORDER.index("wget") < backends.AUTO_ORDER.index("kingfisher") \
-        < backends.AUTO_ORDER.index("iseq") < backends.AUTO_ORDER.index("sra-tools")
+    assert choose_mod.AUTO_ORDER.index("wget") < choose_mod.AUTO_ORDER.index("kingfisher") \
+        < choose_mod.AUTO_ORDER.index("iseq") < choose_mod.AUTO_ORDER.index("sra-tools")
 
 
 def test_download_one_falls_back_in_order(monkeypatch, tmp_path):

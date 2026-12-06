@@ -5,10 +5,7 @@ monkeypatch 目标即 organise_sra.acquire.engine.X.
 """
 import copy
 import datetime
-import os
-import re
 import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -22,16 +19,21 @@ from ..core.io.tsv import columns, num, read_tsv, write_tsv
 from ..core.paths import data_dir, outdir_of
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.options import identity
-from . import doctor, downloaders, merge, partial, status, tablemode
+from . import choose as choose_mod
+from . import doctor, merge, partial, status, tablemode
 from . import plan as plan_mod
 from . import summary as summary_mod
-from .backends import legacy as backends
-from .kingfisher import auto_methods, check, child_env, report
+from .backends.base import FetchContext, split_args
+from .backends.kingfisher import auto_methods, check, child_env, kingfisher_path, report
 from .longread import confirm_long_read, confirm_reused, export_plan, plan_stem, run_long_read, save_plan
 from .plan import print_types
 from .pool import LOCK, read_done, run_pool, target_text, write_done
+from .registry import REGISTRY
 from .reporter import Reporter
 from .request import DEFAULT_METHODS, bioproject_runs, planned, read_exclude
+from .sources.ena import ENA_CHUNK, ena_batch
+from .transports.base import SIDECARS, parse_rate
+from .transports.external import ENGINES
 from .verify import check_files, gb, gz_ok, run_files
 
 
@@ -55,9 +57,9 @@ def run(a, eutils=None):
     for k in config.LIST_KEYS:                                       # 命令行给了就整体替换配置里的值
         if getattr(a, k) is None:
             setattr(a, k, cfg.get(k, []))
-    a.backend_args_list = backends.split_args(a.backend_args)       # 引号不匹配在这里就报 UsageError (退出码 2)
-    a.fasterq_args_list = backends.split_args(a.fasterq_args)
-    a.max_rate_bytes = downloaders.parse_rate(a.max_rate)
+    a.backend_args_list = split_args(a.backend_args)       # 引号不匹配在这里就报 UsageError (退出码 2)
+    a.fasterq_args_list = split_args(a.fasterq_args)
+    a.max_rate_bytes = parse_rate(a.max_rate)
     a.ena_sra_cache = {}
     a.ena_cache = {}
     a.confirmed_now = False
@@ -178,15 +180,15 @@ def run(a, eutils=None):
         a.backend_name, a.tools = "partial", tool_env.discover(a.conda_env or a.kingfisher_bin)
         print(f"[06_download] 部分下载: {a.partial.label}, 模式 {a.partial.mode} (不校验官方 MD5)")
     elif not a.check_only:
-        kf = backends.kingfisher_path(a)
+        kf = kingfisher_path(a)
         a.tools = tool_env.discover(a.conda_env or a.kingfisher_bin)
         try:
-            a.backend_name, how = backends.choose(a, a.tools, kf)
+            a.backend_name, how = choose_mod.choose(a, a.tools, kf)
         except UsageError as e:
             print(f"[06_download] {e}")
             return 1
         print(f"[06_download] 下载后端: {a.backend_name} ({how}); 数据源: {a.source}")
-        a.fallbacks = backends.fallbacks(a, a.tools, kf, a.backend_name)
+        a.fallbacks = choose_mod.fallbacks(a, a.tools, kf, a.backend_name)
         if a.fallbacks:
             print(f"[06_download] 失败回退顺序: {a.backend_name} -> {' -> '.join(a.fallbacks)}")
         if a.max_rate_bytes and a.backend_name in ("kingfisher", "sra-tools", "iseq"):
@@ -219,18 +221,18 @@ def run(a, eutils=None):
             fh.write(f"{datetime.datetime.now():%F %T}\t{run}\t{event}\t{method}\t{sec}\t{note}\n")
 
     ran_batch = False
-    if a.backend_name in downloaders.ENGINES and a.source in ("auto", "ena-fastq", "ena-sra") and not a.check_only:
+    if a.backend_name in ENGINES and a.source in ("auto", "ena-fastq", "ena-sra") and not a.check_only:
         # ENA 文件信息在并发池之前批量查好
         need = [r for r in todo if (a.force or not (fq / ".done" / f"{r}.json").exists()) and r not in a.ena_cache]
         ran_batch = bool(need)
         try:
-            nchunk = -(-len(need) // backends.ENA_CHUNK)
+            nchunk = -(-len(need) // ENA_CHUNK)
             cb, close = progress.query_progress("ENA 批量查询", nchunk)
             try:
-                a.ena_cache.update(backends.ena_batch(need, sra=a.ena_sra_cache, progress=cb) if need else {})
+                a.ena_cache.update(ena_batch(need, sra=a.ena_sra_cache, progress=cb) if need else {})
             finally:
                 close()
-            print(f"[06_download] ENA 批量查询 {len(need)} 个 run (每批 {backends.ENA_CHUNK})")
+            print(f"[06_download] ENA 批量查询 {len(need)} 个 run (每批 {ENA_CHUNK})")
         except OSError as e:
             print(f"[06_download] ENA 批量查询失败 ({e}); 改为每个 run 单独查询", file=sys.stderr)
     sizes = plan_mod.sizes_of(dec.plan) if dec.reused else {}
@@ -256,10 +258,6 @@ def run(a, eutils=None):
                                      max_fail=a.max_consecutive_failures, state=pool_state, flush=flush_status)
     return status.finalize(a, d, fq, rows, runs, excl, src_desc, merge_key, merge_meta, interrupted,
                            pool_state.get("breaker"))
-
-
-def build_cmd(kf, run, a, fq, force):
-    return backends.kingfisher_cmd(kf, run, a, fq, force, a.backend_args_list)
 
 
 def _rep(a):
@@ -349,28 +347,25 @@ def _download_one(run, a, kf, env, fq, history):
     if free < a.min_free_gb:
         row.update(status="skipped", note=f"磁盘剩余 {free:.0f} GB < --min-free-gb {a.min_free_gb}")
         return row
-    cmd = build_cmd(kf, run, a, fq, force)
+    kfb = REGISTRY["kingfisher"]
+    extra = tuple(a.backend_args_list)
     if a.dry_run:
-        row.update(status="dry_run", note=" ".join(cmd))
+        row.update(status="dry_run", note=kfb.dry_run_cmd(run, FetchContext(a=a, fq=fq, log=None, tools=a.tools, kf=kf,
+                                                                           force=force, extra=extra)))
         return row
-    text, sec, why = "", 0, ""
+    sec, why = 0, ""
     _start(a, run, ",".join(a.methods[:3]) if a.methods else "auto", "kingfisher")
     for attempt in range(1, a.retries + 2):
         t0 = time.time()
-        start = log.stat().st_size if log.exists() else 0      # 本次尝试之前的日志长度
         with open(log, "a", encoding="utf-8") as fh:
-            fh.write(f"\n# {datetime.datetime.now():%F %T} attempt {attempt}: {' '.join(cmd)}\n")
+            fh.write(f"\n# {datetime.datetime.now():%F %T} attempt {attempt}: backend kingfisher\n")
             fh.flush()
-            with backends.run_tmp(fq, run) as tmp:         # 每个 run 独占 TMPDIR, 并发互不踩
-                rc = procs.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env={**(env or os.environ), "TMPDIR": str(tmp)}
-                               ).returncode
+            out = kfb.fetch(run, FetchContext(a=a, fq=fq, log=fh, tools=a.tools, kf=kf, env=env, extra=extra,
+                                              force=force if attempt == 1 else True))   # 重试时清掉残留文件
         sec = round(time.time() - t0)
-        text = log.read_bytes()[start:].decode("utf-8", errors="replace")   # 只看本次尝试写入的部分
-        used = re.findall(r"Method (\S+) worked", text)
-        method = used[-1] if used else ""
+        method = out.method
         files = run_files(fq, run, a.formats)
-        tail = progress.summarize_error(text)
-        ok, why = check_files(files) if rc == 0 else (False, f"kingfisher 退出码 {rc}" + (f": {tail}" if tail else ""))
+        ok, why = check_files(files) if out.ok else (False, out.why)
         if ok:
             write_done(done, run, method, files, sec)
             row.update(status="done", method=method, seconds=sec, size_Gb=gb(files), verify="gzip ok",
@@ -380,7 +375,6 @@ def _download_one(run, a, kf, env, fq, history):
         history(run, "failed", method, sec, why)
         if procs.STOP.is_set():
             break
-        cmd = build_cmd(kf, run, a, fq, True)          # 重试时清掉残留文件
     row.update(status="failed", seconds=sec, note=why[:300] + f" (见 logs/{run}.log)")
     return row
 
@@ -406,7 +400,7 @@ def download_backend(run, a, fq, history, row, files, done):
             row.update(status="missing")
         return row
     if a.force:                                     # --force: 清掉本 run 的文件与残留再下
-        for p in [*files, *(q for s in downloaders.SIDECARS for q in fq.glob(f"{run}*{s}"))]:
+        for p in [*files, *(q for s in SIDECARS for q in fq.glob(f"{run}*{s}"))]:
             p.unlink()
     free = shutil.disk_usage(fq).free / 1e9
     if free < a.min_free_gb:
@@ -423,12 +417,9 @@ def download_backend(run, a, fq, history, row, files, done):
         with open(log, "a", encoding="utf-8") as fh:
             fh.write(f"\n# {datetime.datetime.now():%F %T} attempt {attempt}: backend {name}\n")
             fh.flush()
-            if name == "sra-tools":
-                out = backends.run_sratools(run, a, tools, fq, fh, dry=a.dry_run, extra=extra)
-            elif name == "iseq":
-                out = backends.run_iseq(run, a, tools, fq, fh, dry=a.dry_run, extra=extra)
-            else:
-                out = backends.run_http(name, run, a, tools, fq, fh, gz_ok, dry=a.dry_run, extra=extra)
+            out = REGISTRY["iseq" if name == "iseq" else "native"].fetch(
+                run, FetchContext(a=a, fq=fq, log=fh, tools=tools, gz_check=gz_ok, dry=a.dry_run, extra=extra))
+            if name not in ("sra-tools", "iseq"):
                 for k, (_src, why) in enumerate(out.hops):
                     nxt = out.hops[k + 1][0] if k + 1 < len(out.hops) else (out.method or "下一个源")
                     history(run, "fallback", name, 0, f"{why}; 改用 {nxt}")

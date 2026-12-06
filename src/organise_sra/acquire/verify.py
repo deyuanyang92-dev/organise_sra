@@ -2,7 +2,8 @@
 import gzip
 import re
 import shutil
-import subprocess
+
+from ..core import procs
 
 
 def run_files(d, run, formats):
@@ -16,7 +17,7 @@ def gz_ok(p):
     """gzip 完整性: 优先 pigz/gzip -t, 否则 Python 流式解压."""
     for tool in ("pigz", "gzip"):
         if shutil.which(tool):
-            return subprocess.run([tool, "-t", str(p)], capture_output=True).returncode == 0
+            return procs.capture([tool, "-t", str(p)], text=False).returncode == 0
     try:
         with gzip.open(p, "rb") as f:
             while f.read(1 << 24):

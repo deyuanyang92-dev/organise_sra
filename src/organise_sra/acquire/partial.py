@@ -21,7 +21,8 @@ from pathlib import Path
 
 from ..core import procs, tool_env
 from ..core.exceptions import DataError, UsageError
-from .backends import legacy as backends
+from .backends.base import run_tmp
+from .sources import ena
 
 MODES = ["auto", "ena-stream", "sra-chunks"]
 META_API = ("https://www.ebi.ac.uk/ena/portal/api/filereport?accession={run}&result=read_run"
@@ -153,7 +154,7 @@ def verify(paths):
 # ---- 数据源 -------------------------------------------------------------------------------------------
 
 def fetch_text(url):
-    return backends.http_text(url)
+    return ena.http_text(url)
 
 
 def open_url(url):
@@ -166,7 +167,7 @@ def run_cmd(cmd, log, env=None):
 
 def run_meta(run):
     """ENA filereport -> {'files': [(url, 文件名)], 'spots': int, 'bases': int}; 查不到的字段为空/0."""
-    rows = backends.parse_rows(fetch_text(META_API.format(run=run)))
+    rows = ena.parse_rows(fetch_text(META_API.format(run=run)))
     row = rows[0] if rows else {}
     urls = [u for u in row.get("fastq_ftp", "").split(";") if u]
     return {"files": [("https://" + u.split("://", 1)[-1], u.rsplit("/", 1)[-1]) for u in urls],
@@ -309,7 +310,7 @@ def chunks_one(run, spec, meta, fq, exe, env, log):
     n = target_spots(spec, meta)
     rngs = chunk_ranges(meta["spots"], n, spec.chunks)
     parts = []
-    with backends.run_tmp(fq, run) as tmp:
+    with run_tmp(fq, run) as tmp:
         for i, (s, x) in enumerate(rngs):
             d = tmp / f"c{i}"
             d.mkdir()

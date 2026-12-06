@@ -65,16 +65,25 @@ def apply_target(a):
             a.bioprojects = ids.projects
 
 
-def resolve_kingfisher_flag(a):
-    """--kingfisher = --backend kingfisher (幂等); 与显式 --backend <其它> / --source / --downloader 冲突 -> UsageError."""
-    if not getattr(a, "use_kingfisher", False):
+SHORTCUTS = {"native": "use_native", "kingfisher": "use_kingfisher", "iseq": "use_iseq"}
+
+
+def resolve_backend_flags(a):
+    """--native / --kingfisher / --iseq = --backend 该后端 (幂等, 三者互斥); 与显式 --backend <其它> 冲突 -> UsageError.
+    kingfisher / iseq 自带数据源, 不能与 --source / --downloader 同用; native 可以 (它们就是 native 的参数)."""
+    given = [n for n, dest in SHORTCUTS.items() if getattr(a, dest, False)]
+    if not given:
         return
-    if a.backend not in ("auto", "kingfisher"):
-        raise UsageError(f"--kingfisher 与 --backend {a.backend} 冲突")
-    for opt in ("source", "downloader"):
-        if getattr(a, opt, "auto") != "auto":
-            raise UsageError(f"--kingfisher 不能与 --{opt} {getattr(a, opt)} 同用 (kingfisher 自带数据源与下载方法, 见 -m)")
-    a.backend = "kingfisher"
+    if len(given) > 1:
+        raise UsageError("--" + " / --".join(given) + " 互斥, 只能选一个")
+    name = given[0]
+    if a.backend not in ("auto", name):
+        raise UsageError(f"--{name} 与 --backend {a.backend} 冲突")
+    if name != "native":
+        for opt in ("source", "downloader"):
+            if getattr(a, opt, "auto") != "auto":
+                raise UsageError(f"--{name} 不能与 --{opt} {getattr(a, opt)} 同用 ({name} 自带数据源与下载方法)")
+    a.backend = name
 
 
 def planned(a):

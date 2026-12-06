@@ -6,7 +6,8 @@ import pytest
 from test_select import COLS, r
 
 from organise_sra import configcmd
-from organise_sra.acquire import doctor, kingfisher, request
+from organise_sra.acquire import doctor, request
+from organise_sra.acquire.backends import kingfisher
 from organise_sra.cli import main as cli
 from organise_sra.cli.commands import download
 from organise_sra.core import config, tool_env
@@ -133,14 +134,14 @@ def _ns(**kw):
 
 def test_kingfisher_flag_sets_backend():
     a = _ns(use_kingfisher=True)
-    request.resolve_kingfisher_flag(a)
+    request.resolve_backend_flags(a)
     assert a.backend == "kingfisher"
 
 
 @pytest.mark.parametrize("kw", [{"backend": "aria2"}, {"source": "aws-http"}, {"downloader": "curl"}])
 def test_kingfisher_flag_conflicts(kw):
     with pytest.raises(UsageError):
-        request.resolve_kingfisher_flag(_ns(use_kingfisher=True, **kw))
+        request.resolve_backend_flags(_ns(use_kingfisher=True, **kw))
 
 
 def test_kingfisher_missing_is_error_with_hint(tmp_path, monkeypatch, capsys):

@@ -13,7 +13,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from ..core.tool_env import TOOLS, ascp_key, env_for, find_tool
+from ..core import procs
+from ..core.tool_env import TOOLS, ascp_key, find_tool, subprocess_env
 
 SCHEMA = 1
 TTL_HOURS = 6
@@ -96,8 +97,7 @@ def fingerprint(paths, key):
 def tool_version(exe, timeout=PROBE_TIMEOUT):
     """-> (ready, 版本首行). 超时 / 无法执行 -> (False, "")."""
     try:
-        r = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=timeout,
-                           env=env_for(exe))
+        r = procs.capture([exe, "--version"], timeout=timeout, env=subprocess_env(exe))
     except (OSError, subprocess.TimeoutExpired):
         return False, ""
     lines = [x.strip() for x in (r.stdout + r.stderr).splitlines() if x.strip()]

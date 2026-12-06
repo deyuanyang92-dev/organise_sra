@@ -44,7 +44,7 @@ def fake_eutils(rules):
     return Eutils(transport=t, sleep=lambda s: None), t
 
 
-import organise_sra.acquire.kingfisher as _tools  # noqa: E402
+import organise_sra.acquire.backends.kingfisher as _tools  # noqa: E402
 
 REAL_PROBE_ASCP = _tools.probe_ascp
 import organise_sra.acquire.summary as _summary  # noqa: E402

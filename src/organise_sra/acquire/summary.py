@@ -4,7 +4,8 @@ import os
 from ..core.paths import emit
 from ..ncbi.eutils import load_identity
 from . import envprobe
-from .backends import legacy as backends
+from .formats import sra_only
+from .sources.base import SOURCE_CHAIN
 
 ENGINE_EXE = (("aria2", "aria2c"), ("axel", "axel"), ("curl", "curl"), ("wget", "wget"))
 
@@ -15,9 +16,9 @@ def _ready(info, name):
 
 def source_chain(a, info):
     """-> (可用数据源, [(被跳过的源, 原因)])."""
-    names = backends.SOURCE_CHAIN if a.source == "auto" else [a.source]
+    names = SOURCE_CHAIN if a.source == "auto" else [a.source]
     engine = any(_ready(info, e) for e in ("aria2c", "axel", "curl", "wget"))
-    need_fq = not backends.sra_only(a)
+    need_fq = not sra_only(a)
     use, skip = [], []
     for s in names:
         miss = []

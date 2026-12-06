@@ -149,7 +149,7 @@ def run_selection(a):
 
 def prepare(a):
     """cli 与 engine.run 共用 (幂等): 展开 TARGET, 判定表模式并解释 --max-gb."""
-    request.resolve_kingfisher_flag(a)
+    request.resolve_backend_flags(a)
     request.apply_target(a)
     resolve(a)
     if not a.table_mode and getattr(a, "top", None):

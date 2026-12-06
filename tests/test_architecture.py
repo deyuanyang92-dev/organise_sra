@@ -225,8 +225,8 @@ def test_no_noqa_f401_reexports():
 
 
 def test_module_size_limits():
-    """规则 8: 单文件 ≤450 行 (engine ≤500; backends/legacy 为 P4 前的临时豁免)."""
-    exempt = {"acquire/backends/legacy.py": 700}
+    """规则 8: 单文件 ≤450 行 (engine ≤500)."""
+    exempt = {}
     bad = []
     for p in py_files():
         rel = p.relative_to(SRC).as_posix()
@@ -248,3 +248,58 @@ def test_package_data_resolves():
     from importlib import resources
     for f in ("rules.json", "typedict.json"):
         assert resources.files("organise_sra.catalog").joinpath(f).is_file(), f
+
+
+# ---- P4 规则 6 / 7 / 10 / 11 ----
+SPAWNERS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"}
+URLLIB_OK = {"ncbi/eutils.py", "taxonomy/worms.py", "taxonomy/dump.py", "acquire/sources/ena.py", "acquire/partial.py"}
+
+
+def test_subprocess_only_via_procs():
+    """规则 6: 起子进程只经 core/procs.py (subprocess.PIPE/STDOUT/DEVNULL 常量和异常类可以用)."""
+    bad = []
+    for p in py_files():
+        rel = p.relative_to(SRC).as_posix()
+        if rel == "core/procs.py":
+            continue
+        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "subprocess" and n.attr in SPAWNERS:
+                bad.append(f"{rel}:{n.lineno} subprocess.{n.attr}")
+            if isinstance(n, ast.ImportFrom) and n.module == "subprocess" and any(a.name in SPAWNERS for a in n.names):
+                bad.append(f"{rel}:{n.lineno} from subprocess import ...")
+    assert bad == [], bad
+
+
+def test_urllib_request_only_in_allowed_modules():
+    """规则 7: urllib.request 只在 ncbi/eutils、taxonomy/worms、taxonomy/dump、acquire/sources/ena、acquire/partial 导入."""
+    bad = [f"{p.relative_to(SRC).as_posix()}:{ln}" for p in py_files() for m, ln in imports(p)
+           if m.startswith("urllib.request") and p.relative_to(SRC).as_posix() not in URLLIB_OK]
+    assert bad == [], bad
+
+
+def test_backends_registry_and_protocol():
+    """规则 10: REGISTRY 恰为 native / kingfisher / iseq; backends/ 下每个后端一个文件, 实现完整协议."""
+    import inspect
+    sys.path.insert(0, str(SRC.parent))
+    from organise_sra.acquire import registry
+    from organise_sra.acquire.backends import base
+    assert set(registry.REGISTRY) == {"native", "kingfisher", "iseq"}
+    for name, be in registry.REGISTRY.items():
+        assert be.name == name
+        for meth in ("capabilities", "probe", "check", "fetch", "dry_run_cmd"):
+            assert callable(getattr(be, meth, None)), f"{name}.{meth}"
+        assert isinstance(be.capabilities(), base.Capabilities)
+        assert inspect.getmodule(type(be)).__name__.endswith(f"backends.{name}")
+    files = {p.stem for p in (SRC / "acquire" / "backends").glob("*.py")} - {"__init__", "base"}
+    assert files == set(registry.REGISTRY)
+
+
+def test_config_choices_match_cli():
+    """规则 11 (D9): config 的 source / downloader / backend 取值 = 命令行 choices (后者来自 choose / sources / transports)."""
+    sys.path.insert(0, str(SRC.parent))
+    from organise_sra.acquire import choose
+    from organise_sra.acquire.sources.base import SOURCES
+    from organise_sra.core import config
+    assert config.SOURCES == ["auto", *[s for s in SOURCES if s != "auto"]] or config.SOURCES == list(SOURCES)
+    assert config.DOWNLOADERS == ["auto", *choose.ENGINES]
+    assert config.BACKENDS == ["auto", *choose.BACKENDS]

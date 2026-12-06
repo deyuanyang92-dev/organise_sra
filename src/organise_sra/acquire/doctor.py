@@ -7,12 +7,15 @@
 """
 import json
 import os
+from types import SimpleNamespace
 
 from ..core import config, tool_env
 from ..core.args import parse_strict
 from ..core.tool_env import DOWNLOAD_DEFAULTS
 from ..ncbi.eutils import identity_sources, mask_key
-from . import envprobe, kingfisher
+from . import envprobe
+from .backends import kingfisher
+from .registry import REGISTRY
 
 
 def add_arguments(p):
@@ -73,13 +76,26 @@ def resolution_lines(conda_env=None, kingfisher_bin=None):
     return lines
 
 
+def backend_lines(conda_env=None, kingfisher_bin=None):
+    """三个下载后端 (native / kingfisher / iseq) 并排: 遍历注册表, 每个后端一段. 原生 ascp 传输只预留接口: 未启用."""
+    a = SimpleNamespace(conda_env=conda_env, kingfisher_bin=kingfisher_bin, tools=tool_env.discover(conda_env or kingfisher_bin))
+    lines = ["下载后端 (--backend / --native / --kingfisher / --iseq):"]
+    for name in ("native", "kingfisher", "iseq", *sorted(set(REGISTRY) - {"native", "kingfisher", "iseq"})):
+        p = REGISTRY[name].probe(a)
+        lines.append(f"  {'✓' if p.ok else '✗'} {name:<10} {p.path or '未找到'}  {p.version}".rstrip())
+        lines += [f"      {d}" for d in p.detail]
+        lines += [f"      安装: {h}" for h in p.hints]
+    lines.append("  · native 原生 ascp 传输: 未启用 (只预留接口, 现用 kingfisher 的 ascp)")
+    return lines
+
+
 def report(hint=None, all_config=False, refresh=True, conda_env=None, kingfisher_bin=None):
     info = envprobe.probe(hint, refresh=refresh)
     lines = [f"环境体检 (缓存 {envprobe.cache_path()})", *envprobe.tool_lines(info), envprobe.ascp_line(info)]
     miss = sorted({envprobe.HINTS[n] for n, v in info["tools"].items() if not v["ready"] and n in envprobe.HINTS})
     if miss:
         lines.append("安装缺失: mamba install -c bioconda -c conda-forge " + " ".join(miss))
-    return lines + resolution_lines(conda_env, kingfisher_bin) + config_lines(all_config)
+    return lines + backend_lines(conda_env, kingfisher_bin) + resolution_lines(conda_env, kingfisher_bin) + config_lines(all_config)
 
 
 def main(argv):

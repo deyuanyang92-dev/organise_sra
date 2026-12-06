@@ -9,8 +9,11 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
+from organise_sra.acquire import choose as choose_mod
 from organise_sra.acquire import engine
-from organise_sra.acquire.backends import legacy as backends
+from organise_sra.acquire.backends import base, native
+from organise_sra.acquire.backends import kingfisher as kf_mod
+from organise_sra.acquire.sources import ena
 from organise_sra.cli.commands import download
 from organise_sra.core import tool_env
 from organise_sra.core.exceptions import UsageError
@@ -84,7 +87,7 @@ def fake(tmp_path, monkeypatch):
         (b / n).chmod(0o755 | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{b}:/usr/bin:/bin")
     monkeypatch.setenv("FAKE_DIR", str(tmp_path / "fakedir"))
-    monkeypatch.setattr(backends, "RETRY_WAIT", 0)
+    monkeypatch.setattr(native, "RETRY_WAIT", 0)
     for n, data in FILES.items():
         (tmp_path / "fakedir" / "src" / n).write_bytes(data)
 
@@ -96,7 +99,7 @@ def fake(tmp_path, monkeypatch):
         def lines(self):
             return self.calls.read_text().splitlines() if self.calls.exists() else []
     f = F()
-    monkeypatch.setattr(backends, "http_text", lambda url, timeout=60: (f.queries.append(url), f.ena)[1])
+    monkeypatch.setattr(ena, "http_text", lambda url, timeout=60: (f.queries.append(url), f.ena)[1])
     return f
 
 
@@ -111,12 +114,12 @@ def fq(project):
 # ---- 单元: ENA 解析 / 选择 ----------------------------------------------------------------------------
 
 def test_ena_files_https_md5_bytes():
-    got = backends.ena_files(RUN, lambda url: ena_tsv())
+    got = ena.ena_files(RUN, lambda url: ena_tsv())
     assert [g[0] for g in got] == [f"https://ftp.sra.ebi.ac.uk/vol1/fastq/{n}" for n in FILES]
     assert [g[2] for g in got] == [len(GZ1), len(GZ2)]
     assert got[0][1] == hashlib.md5(GZ1).hexdigest()
-    assert backends.ena_files(RUN, lambda url: ena_tsv(files={})) == []
-    assert "accession=SRR100" in backends.ENA_API.format(run=RUN)
+    assert ena.ena_files(RUN, lambda url: ena_tsv(files={})) == []
+    assert "accession=SRR100" in ena.ENA_API.format(run=RUN)
 
 
 def tools(**have):
@@ -131,15 +134,15 @@ def ns(backend="auto", methods=None, kb=None):
 
 def test_auto_order_aria2_kingfisher_wget_sratools():
     allt = tools(aria2c=1, wget=1, prefetch=1, fasterq_dump=1)
-    assert backends.choose(ns(), allt, "/kf")[0] == "aria2"
-    assert backends.choose(ns(), tools(wget=1, prefetch=1, fasterq_dump=1), "/kf")[0] == "wget"      # 原生下载在前, kingfisher 作回退
-    assert backends.choose(ns(), tools(prefetch=1, fasterq_dump=1), "/kf")[0] == "kingfisher"
-    assert backends.choose(ns(), tools(wget=1, prefetch=1, fasterq_dump=1), None)[0] == "wget"
-    assert backends.choose(ns(), tools(prefetch=1, fasterq_dump=1), None)[0] == "sra-tools"
-    assert backends.choose(ns(methods=["aws-http"]), allt, "/kf")[0] == "kingfisher"     # -m 让 kingfisher 优先
-    assert backends.choose(ns(), tools(), None)[0] == "urllib"      # 什么工具都没装: 纯标准库兜底, 不再报错
+    assert choose_mod.choose(ns(), allt, "/kf")[0] == "aria2"
+    assert choose_mod.choose(ns(), tools(wget=1, prefetch=1, fasterq_dump=1), "/kf")[0] == "wget"      # 原生下载在前, kingfisher 作回退
+    assert choose_mod.choose(ns(), tools(prefetch=1, fasterq_dump=1), "/kf")[0] == "kingfisher"
+    assert choose_mod.choose(ns(), tools(wget=1, prefetch=1, fasterq_dump=1), None)[0] == "wget"
+    assert choose_mod.choose(ns(), tools(prefetch=1, fasterq_dump=1), None)[0] == "sra-tools"
+    assert choose_mod.choose(ns(methods=["aws-http"]), allt, "/kf")[0] == "kingfisher"     # -m 让 kingfisher 优先
+    assert choose_mod.choose(ns(), tools(), None)[0] == "urllib"      # 什么工具都没装: 纯标准库兜底, 不再报错
     with pytest.raises(UsageError, match="aria2c"):
-        backends.choose(ns("aria2"), tools(wget=1), None)
+        choose_mod.choose(ns("aria2"), tools(wget=1), None)
 
 
 def test_find_tool_looks_in_conda_env(tmp_path, monkeypatch):
@@ -157,20 +160,20 @@ def test_prepare_file_cases(tmp_path):
     p = tmp_path / "a.fastq.gz"
     md5 = hashlib.md5(GZ1).hexdigest()
     ok = lambda f: True  # noqa: E731
-    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "fresh"
+    assert native.prepare_file(p, md5, len(GZ1), False, ok) == "fresh"
     p.write_bytes(GZ1[:10])
-    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "resume" and p.exists()     # 未达 bytes: 保留
+    assert native.prepare_file(p, md5, len(GZ1), False, ok) == "resume" and p.exists()     # 未达 bytes: 保留
     p.write_bytes(GZ1)
     (tmp_path / "a.fastq.gz.aria2").write_bytes(b"c")
-    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "resume"                    # 有 .aria2: 保留
+    assert native.prepare_file(p, md5, len(GZ1), False, ok) == "resume"                    # 有 .aria2: 保留
     (tmp_path / "a.fastq.gz.aria2").unlink()
-    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "done"
+    assert native.prepare_file(p, md5, len(GZ1), False, ok) == "done"
     p.write_bytes(b"x" * len(GZ1))
-    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "fresh" and not p.exists()  # 已满但 md5 坏: 删
+    assert native.prepare_file(p, md5, len(GZ1), False, ok) == "fresh" and not p.exists()  # 已满但 md5 坏: 删
     p.write_bytes(GZ1 + b"extra")
-    assert backends.prepare_file(p, md5, len(GZ1), False, ok) == "fresh" and not p.exists()  # 超长: 删
+    assert native.prepare_file(p, md5, len(GZ1), False, ok) == "fresh" and not p.exists()  # 超长: 删
     p.write_bytes(b"y" * len(GZ1))
-    assert backends.prepare_file(p, md5, len(GZ1), True, lambda f: False) == "fresh"        # --no-md5 退回 gzip 检查
+    assert native.prepare_file(p, md5, len(GZ1), True, lambda f: False) == "fresh"        # --no-md5 退回 gzip 检查
 
 
 # ---- 整条流程 -----------------------------------------------------------------------------------------
@@ -300,7 +303,7 @@ def multi(fake, tmp_path, monkeypatch, runs, broken=()):
             n = {f"{r}_1.fastq.gz": GZ1, f"{r}_2.fastq.gz": GZ2}
             out.append(ena_tsv(r, n).splitlines()[1])
         return "\n".join(out) + "\n"
-    monkeypatch.setattr(backends, "http_text", http)
+    monkeypatch.setattr(ena, "http_text", http)
 
 
 RUNS8 = [f"SRR1{i:02d}" for i in range(1, 9)]
@@ -351,12 +354,12 @@ def test_run_pool_exception_isolated_and_interrupt():
 
 
 def test_split_args_shlex_safe():
-    assert backends.split_args(["--a 'b c' d", '--e="f g"', "x"]) == ["--a", "b c", "d", "--e=f g", "x"]
+    assert base.split_args(["--a 'b c' d", '--e="f g"', "x"]) == ["--a", "b c", "d", "--e=f g", "x"]
     # 不经 shell 执行: 命令替换、分号、重定向都只是普通字符
-    assert backends.split_args(["--x=$(touch /tmp/pwn); y > z"]) == ["--x=$(touch", "/tmp/pwn);", "y", ">", "z"]
+    assert base.split_args(["--x=$(touch /tmp/pwn); y > z"]) == ["--x=$(touch", "/tmp/pwn);", "y", ">", "z"]
     with pytest.raises(UsageError):
-        backends.split_args(["--a 'unclosed"])
-    assert backends.split_args(None) == [] and backends.split_args([]) == []
+        base.split_args(["--a 'unclosed"])
+    assert base.split_args(None) == [] and base.split_args([]) == []
 
 
 def test_threads_connections_backend_args_in_commands(project, fake):
@@ -364,9 +367,9 @@ def test_threads_connections_backend_args_in_commands(project, fake):
                         "--backend-args=--header='X-A: a b'"]) == 0
     c = fake.lines()[0]
     assert "-x 6 -s 6" in c and "--max-overall-download-limit=1M" in c and "--header=X-A: a b" in c
-    cmd = backends.ena_cmd("aria2", "https://h/x_1.fastq.gz", Path("/q"), 99, ["--header=X-A: a b"])
+    cmd = native.ena_cmd("aria2", "https://h/x_1.fastq.gz", Path("/q"), 99, ["--header=X-A: a b"])
     assert cmd[cmd.index("-x") + 1] == "16" and "--header=X-A: a b" in cmd and cmd[-1].endswith("x_1.fastq.gz")
-    assert backends.ena_cmd("wget", "https://h/x", Path("/q"), 4, ["--limit-rate=1m"])[:4] == ["wget", "-c", "-nv", "--limit-rate=1m"]
+    assert native.ena_cmd("wget", "https://h/x", Path("/q"), 4, ["--limit-rate=1m"])[:4] == ["wget", "-c", "-nv", "--limit-rate=1m"]
 
 
 def test_sratools_threads_and_fasterq_args(project, fake):
@@ -379,7 +382,7 @@ def test_sratools_threads_and_fasterq_args(project, fake):
 
 def test_kingfisher_cmd_threads_and_extra():
     a = argparse.Namespace(methods=["ena-ftp"], formats=["fastq.gz"], threads=40, no_md5=False, ascp_key=None)
-    cmd = backends.kingfisher_cmd("/kf", "SRR1", a, Path("/q"), False, ["--allow-paid"])
+    cmd = kf_mod.kingfisher_cmd("/kf", "SRR1", a, Path("/q"), False, ["--allow-paid"])
     assert cmd[cmd.index("--download-threads") + 1] == "16" and cmd[cmd.index("-t") + 1] == "40"
     assert cmd[-1] == "--allow-paid" and "--check-md5sums" in cmd and "--hide-download-progress" in cmd
 
@@ -399,8 +402,8 @@ def test_ena_lookup_one_request_fills_both_caches():
     def fetch(u):
         urls.append(u)
         return ena_tsv()
-    assert [x[0] for x in backends.ena_lookup(RUN, a, "fastq", fetch)] == [f"https://ftp.sra.ebi.ac.uk/vol1/fastq/{n}" for n in FILES]
-    assert backends.ena_lookup(RUN, a, "sra", fetch) == [] and backends.ena_lookup(RUN, a, "fastq", fetch)
+    assert [x[0] for x in ena.ena_lookup(RUN, a, "fastq", fetch)] == [f"https://ftp.sra.ebi.ac.uk/vol1/fastq/{n}" for n in FILES]
+    assert ena.ena_lookup(RUN, a, "sra", fetch) == [] and ena.ena_lookup(RUN, a, "fastq", fetch)
     assert len(urls) == 1 and RUN in a.ena_cache and RUN in a.ena_sra_cache
 
 
@@ -410,8 +413,8 @@ def test_ena_lookup_error_not_cached():
     def bad(u):
         raise OSError("boom")
     with pytest.raises(OSError):
-        backends.ena_lookup(RUN, a, "fastq", bad)
-    assert a.ena_cache == {} and backends.ena_lookup(RUN, a, "fastq", lambda u: ena_tsv())
+        ena.ena_lookup(RUN, a, "fastq", bad)
+    assert a.ena_cache == {} and ena.ena_lookup(RUN, a, "fastq", lambda u: ena_tsv())
 
 
 def test_batch_fails_each_run_queried_once_across_retries(project, fake, monkeypatch):
@@ -421,7 +424,7 @@ def test_batch_fails_each_run_queried_once_across_retries(project, fake, monkeyp
         if "portal/api/search" in url:
             raise OSError("batch down")
         return fake.ena
-    monkeypatch.setattr(backends, "http_text", http)
+    monkeypatch.setattr(ena, "http_text", http)
     monkeypatch.setenv("FAKE_MODE", "partial")
     assert go(project, ["--backend", "aria2", "--source", "ena-fastq", "--retries", "2"]) == 1
     singles = [q for q in fake.queries if "portal/api/filereport" in q]
