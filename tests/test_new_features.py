@@ -7,10 +7,10 @@ from test_classify import R, run
 from test_table import setup
 from xlsx_read import Book
 
-from organise_sra.classify import classify_runs, id_level
+from organise_sra.catalog.classify import classify_runs, id_level
 from organise_sra.cli import main as cli
-from organise_sra.reports import worms
-from organise_sra.reports.dist import dist_rows
+from organise_sra.curate.reports.dist import dist_rows
+from organise_sra.taxonomy import worms
 
 
 def test_wga_same_thresholds_as_wgs():
@@ -82,8 +82,8 @@ def test_dist_groups_by_taxid(project):
 
 
 def test_dist_splits_long_reads():
-    from organise_sra.classify import add_long_type
-    from organise_sra.reports.dist import dist_type, summary_table
+    from organise_sra.catalog.classify import add_long_type
+    from organise_sra.curate.reports.dist import dist_type, summary_table
     base = {"family": "F", "genus": "G", "TaxID": "1", "LibraryStrategy": "WGS", "LibrarySource": "GENOMIC",
             "category_derived": "long_read_WGS", "bases": "2000000000"}
     rows = add_long_type([
@@ -105,7 +105,7 @@ def test_dist_splits_long_reads():
 
 
 def test_dist_splits_rna_and_drops_empty(project, capsys):
-    from organise_sra.reports.dist import dist_type
+    from organise_sra.curate.reports.dist import dist_type
     r = {"category_derived": "RNA-Seq", "rna_type_derived": "scRNA"}
     assert dist_type(r) == "scRNA" and dist_type({**r, "rna_type_derived": "bulk_RNA"}) == "bulk_RNA"
     assert dist_type({"category_derived": "long_read_RNA", "rna_type_derived": "long_RNA"}) == "long_RNA"

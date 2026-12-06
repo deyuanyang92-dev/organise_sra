@@ -1,6 +1,7 @@
 """--worms 下游 (brief / dist / result) 套用 worms.tsv: 异名合并、回退、不改默认输出 (离线)."""
-from organise_sra import wormsmap
-from organise_sra.reports import brief, dist, result, worms
+from organise_sra.curate import pipeline
+from organise_sra.curate.reports import brief, dist, result
+from organise_sra.taxonomy import worms, wormsmap
 
 
 def row(tid, genus, species, level="species", run="SRR1", fam="NcbiFam"):
@@ -98,6 +99,6 @@ def test_inventory_runs_worms_before_table(project, monkeypatch):
 
     from organise_sra.cli import main as cli
     seen = []
-    monkeypatch.setattr(cli, "run_step", lambda name, ns, out, argv=(): seen.append(name) or 0)
+    monkeypatch.setattr(pipeline, "run_step", lambda name, ns, out, argv=(): seen.append(name) or 0)
     assert cli.main(["inventory", "--name", TAXON, "--runinfo-file", "x.csv", "--worms"]) == 0
     assert seen == ["runinfo", "annotate", "taxonomy", "worms", "table", "select", "brief", "dist"]

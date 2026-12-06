@@ -1,8 +1,8 @@
 """单细胞判别 (typedict.json single_cell): 级联 source > text > attribute, 词边界, 占位符, 字典覆盖重判."""
 import pytest
 
-from organise_sra import typedict
-from organise_sra.classify import add_rna_type, rna_type
+from organise_sra.catalog import typedict
+from organise_sra.catalog.classify import add_rna_type, rna_type
 from organise_sra.core.exceptions import UsageError
 
 
@@ -51,7 +51,7 @@ def test_override_rejudges_even_with_cached_column():
 def test_presets_use_rna_type():
     td = typedict.load()
     rows = add_rna_type([r(study_title="single-cell atlas"), r(), r(Platform="OXFORD_NANOPORE")])
-    from organise_sra.classify import classify_runs, load_rules
+    from organise_sra.catalog.classify import classify_runs, load_rules
     rows = [{**x, "platform_type_derived": y["platform_type_derived"]} for x, y in zip(rows, classify_runs(rows, load_rules()))]
     sc = typedict.matcher(typedict.resolve_presets("sc-rna", td))
     sh = typedict.matcher(typedict.resolve_presets("short-rna", td))
@@ -92,7 +92,7 @@ def test_gather_fetches_annotations_only_for_rna_rows():
 
 
 def test_long_rna_excludes_scrna():
-    from organise_sra.classify import classify_runs, load_rules
+    from organise_sra.catalog.classify import classify_runs, load_rules
     td = typedict.load()
     rows = add_rna_type([r(Platform="PACBIO_SMRT", study_title="Kinnex single-cell"), r(Platform="OXFORD_NANOPORE")])
     rows = [{**x, "platform_type_derived": y["platform_type_derived"]} for x, y in zip(rows, classify_runs(rows, load_rules()))]
@@ -105,7 +105,7 @@ def test_long_rna_excludes_scrna():
 def test_table_fingerprint_tracks_single_cell_dict(tmp_path):
     import copy
 
-    from organise_sra.steps.table import fingerprint
+    from organise_sra.catalog.table import fingerprint
     td = typedict.load()
     td2 = copy.deepcopy(td)
     td2["single_cell"]["patterns"].append("foo")

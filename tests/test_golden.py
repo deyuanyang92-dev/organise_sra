@@ -12,8 +12,9 @@ from xlsx_read import Book
 sys.path.insert(0, str(Path(__file__).resolve().parent / "golden"))
 import compare  # noqa: E402
 
+from organise_sra.catalog import annotate
+from organise_sra.catalog import taxonomy_step as taxonomy  # noqa: E402
 from organise_sra.cli import main as cli  # noqa: E402
-from organise_sra.steps import annotate, taxonomy  # noqa: E402
 
 GOLD = FIX / "golden"
 DROP = compare.DROP + ["rna_type_derived", "rna_type_rule_derived", "assay_type_derived", "assay_type_rule_derived", "long_type_derived", "long_type_rule_derived"]    # 0.7.0 之后新增的派生列

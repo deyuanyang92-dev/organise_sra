@@ -2,11 +2,11 @@
 import pytest
 from test_select import COLS, r
 
-from organise_sra import selection
 from organise_sra.cli import main as cli
 from organise_sra.cli.parser import build_parser, command_module
 from organise_sra.core.exceptions import UsageError
 from organise_sra.core.io.tsv import read_tsv, write_list, write_tsv
+from organise_sra.curate import selection
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ def test_download_dir_without_table_and_taxon_is_usage_error(tmp_path, monkeypat
         dl = command_module("download")
         dl.prepare(ns)
         dl.check_long_read(ns)
-        dl.ensure_inventory(ns)
+        dl.ensure_inventory(ns, lambda argv: 0)
 
 
 def test_max_gb_is_per_sample_in_table_mode_and_deprecated_alias_elsewhere(proj, capsys):

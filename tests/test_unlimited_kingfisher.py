@@ -5,12 +5,13 @@ import stat
 import pytest
 from test_select import COLS, r
 
-from organise_sra import configcmd, selection
+from organise_sra import configcmd
 from organise_sra.cli import main as cli
 from organise_sra.core import config, tool_env
 from organise_sra.core.args import namespace_for
 from organise_sra.core.exceptions import UsageError
 from organise_sra.core.io.tsv import write_list, write_tsv
+from organise_sra.curate import selection
 from organise_sra.fetch import doctor, download, kingfisher
 
 

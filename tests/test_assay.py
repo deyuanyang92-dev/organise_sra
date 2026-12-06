@@ -1,8 +1,8 @@
 """spatial_RNA / methylation / RAD-seq 判别 (typedict.json spatial_rna / methylation / rad_seq), 字典驱动."""
 import pytest
 
-from organise_sra import typedict
-from organise_sra.classify import add_assay_type, assay_type, rna_type
+from organise_sra.catalog import typedict
+from organise_sra.catalog.classify import add_assay_type, assay_type, rna_type
 
 
 def r(**kw):
@@ -76,7 +76,7 @@ def test_presets():
     assert [bool(typedict.matcher(typedict.resolve_presets("rad-seq", td))(x)) for x in rows] == [True, False, False]
     assert [bool(typedict.matcher(typedict.resolve_presets("methylation", td))(x)) for x in rows] == [False, True, False]
     sp = add_assay_type([r()])  # noqa: F841
-    from organise_sra.classify import add_rna_type
+    from organise_sra.catalog.classify import add_rna_type
     rr = add_rna_type([rn(study_title="Visium"), rn(study_title="single cell"), rn()])
     rr = [{**x, "platform_type_derived": "short"} for x in rr]
     got = lambda n: [bool(typedict.matcher(typedict.resolve_presets(n, td))(x)) for x in rr]  # noqa: E731
@@ -89,7 +89,7 @@ def test_presets():
 
 
 def test_dist_type():
-    from organise_sra.reports.dist import dist_order, dist_type
+    from organise_sra.curate.reports.dist import dist_order, dist_type
     assert dist_type({"category_derived": "shallow_WGS", "assay_type_derived": "RAD-seq"}) == "RAD-seq"
     assert dist_type({"category_derived": "Bisulfite-Seq", "assay_type_derived": "methylation"}) == "methylation"
     assert dist_type({"category_derived": "RNA-Seq", "rna_type_derived": "spatial_RNA"}) == "spatial_RNA"

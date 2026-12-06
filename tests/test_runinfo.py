@@ -165,7 +165,7 @@ def test_truncated_runinfo_page_is_retried():
 
 
 def test_runs_mode_batches_in_parallel(project, tmp_path):
-    from organise_sra.steps.runinfo import ACC_BATCH
+    from organise_sra.catalog.runinfo import ACC_BATCH
     lst = tmp_path / "runs.txt"
     lst.write_text("".join(f"SRR{i}\n" for i in range(1, ACC_BATCH * 2 + 2)))
     rc, t = run01(["--name", TAXON, "--runs", str(lst)], [("efetch", RUNINFO)])

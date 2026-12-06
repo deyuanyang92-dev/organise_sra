@@ -2,12 +2,12 @@
 import pytest
 from conftest import FIX
 
-from organise_sra import classify
+from organise_sra.catalog import classify
 from organise_sra.core.exceptions import UsageError
 from organise_sra.core.io.tsv import write_list
+from organise_sra.curate.reports import genome
 from organise_sra.fetch import longread
 from organise_sra.ncbi.parse import parse_runinfo, parse_sra_packages
-from organise_sra.reports import genome
 
 PB = {"LibraryStrategy": "WGS", "LibrarySource": "GENOMIC", "LibrarySelection": "RANDOM", "Platform": "PACBIO_SMRT"}
 
@@ -488,7 +488,7 @@ def test_type_no_match_writes_no_list(tmp_path, monkeypatch, capsys):
 
 
 def test_presets_resolve_from_dictionary():
-    from organise_sra import typedict
+    from organise_sra.catalog import typedict
     td = typedict.load()
     got = typedict.resolve_presets("rna, Hi-C", td)
     assert got[0] == ("rna", {"LibraryStrategy": ["RNA-Seq"]})
@@ -500,7 +500,7 @@ def test_presets_resolve_from_dictionary():
 
 def test_wgs_rna_presets_are_orthogonal_to_category():
     """bases=0 的二代 WGS 照选; 长读长不进 wgs; 宏基因组排除; 单细胞不进 short-rna; 旧造词已删."""
-    from organise_sra import typedict
+    from organise_sra.catalog import typedict
     td = typedict.load()
 
     def sel(t, platform=None, **r):
@@ -555,8 +555,8 @@ def test_list_types_width_alignment():
 
 
 def test_every_preset_is_valid():
-    from organise_sra import typedict
-    from organise_sra.classify import CATEGORY_ORDER
+    from organise_sra.catalog import typedict
+    from organise_sra.catalog.classify import CATEGORY_ORDER
     td = typedict.load()
     for name, p in td["presets"].items():
         for col, vals in p.items():
@@ -569,8 +569,8 @@ def test_every_preset_is_valid():
 
 
 def test_user_dict_deep_merge_and_null(tmp_path):
-    from organise_sra import typedict
-    from organise_sra.classify import long_type
+    from organise_sra.catalog import typedict
+    from organise_sra.catalog.classify import long_type
     f = tmp_path / "mine.json"
     f.write_text('{"long_read": {"models": {"Revio SPRQ": "HiFi", "vega": null}}, "presets": {"wgs": null, '
                  '"mine": {"LibraryStrategy": ["WGS"]}}}')
@@ -585,7 +585,7 @@ def test_user_dict_deep_merge_and_null(tmp_path):
 
 
 def test_bad_dict_is_rejected(tmp_path):
-    from organise_sra import typedict
+    from organise_sra.catalog import typedict
     f = tmp_path / "bad.json"
     f.write_text('{"long_read": {"modles": {}, "models": {"x": "HIFI"}}, "presets": {"p": {"Colour": ["a"]}}, "zzz": 1}')
     with pytest.raises(UsageError) as e:

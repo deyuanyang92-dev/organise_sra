@@ -5,7 +5,7 @@ import urllib.parse
 from conftest import TAXON
 
 from organise_sra.core import runlog
-from organise_sra.reports import worms
+from organise_sra.taxonomy import worms
 
 
 def fetch(url):

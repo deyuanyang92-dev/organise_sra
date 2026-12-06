@@ -5,6 +5,7 @@ DEFAULTS / DOWNLOAD_DEFAULTS: 下载命令行参数的内置默认值 (可被 co
 """
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 from . import config
@@ -49,7 +50,6 @@ def conda_info_base():
     """固定目录都找不到环境时的最后手段: 问 conda 本身 (`conda info --base`). 失败 / 超时 -> None, 不抛错."""
     if _INFO_BASE:
         return _INFO_BASE[0]
-    import subprocess
     res = None
     exes = [os.environ.get(k) for k in ("CONDA_EXE", "MAMBA_EXE")] + [shutil.which("conda"), shutil.which("mamba")]
     for exe in dict.fromkeys(e for e in exes if e):

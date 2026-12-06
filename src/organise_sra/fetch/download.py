@@ -27,14 +27,24 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from .. import exportruns, selection, source, typedict
-from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
+from ..catalog import source, typedict
+from ..catalog.classify import (
+    add_assay_type,
+    add_long_type,
+    add_rna_type,
+    classify_runs,
+    empty_notice,
+    load_rules,
+    split_empty,
+)
+from ..catalog.source import add_file_argument, add_list_arguments, add_taxon_arguments
 from ..core import config, layout, progress
 from ..core.args import parse_strict
 from ..core.exceptions import DataError, NotConfirmed, UsageError
 from ..core.io.intable import classify, split_cell
 from ..core.io.tsv import columns, num, read_tsv, write_list, write_tsv
 from ..core.paths import add_common, data_dir, outdir_of
+from ..curate import exportruns, selection
 from ..fetch import backends, doctor, downloaders, longread, merge, partial, status, tablemode
 from ..fetch import plan as plan_mod
 from ..fetch import summary as summary_mod
@@ -57,8 +67,7 @@ from ..fetch.status import BAD_STATUS, EXIT_BREAKER, STATUS_COLS, run_merge  # n
 from ..ncbi.eutils import Eutils, EutilsError
 from ..ncbi.options import identity
 from ..ncbi.parse import parse_runinfo
-from ..source import add_file_argument, add_list_arguments, add_taxon_arguments
-from ..wormsmap import add_worms_argument
+from ..taxonomy.wormsmap import add_worms_argument
 
 # 不给 -m 时自动: 检查各方法所需程序 (tools.py), 按 ena-ascp > aws-http > prefetch > ena-ftp 取可用的;
 # ena-ascp 只在 ascp + 可用密钥 + EBI 33001 可达时加入. 2026-10-28 本机实测 (SRR12118866, 经 http 代理):
@@ -311,8 +320,8 @@ def prepare(a):
         raise UsageError(f"--top {a.top} 只用于已盘点目录 / --taxon 的现场筛选; Run / 项目清单模式默认不限量, 要限量请用 --max-project-gb / --max-run-gb")
 
 
-def ensure_inventory(a):
-    return tablemode.ensure_inventory(a)
+def ensure_inventory(a, run):
+    return tablemode.ensure_inventory(a, run)
 
 
 def planned(a):

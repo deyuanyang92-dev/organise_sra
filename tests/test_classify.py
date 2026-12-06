@@ -1,4 +1,4 @@
-from organise_sra.classify import classify_runs, load_rules, summarize_samples, summarize_species
+from organise_sra.catalog.classify import classify_runs, load_rules, summarize_samples, summarize_species
 
 R = load_rules()
 
@@ -71,7 +71,7 @@ def test_no_low_data_class():
 
 
 def test_split_empty_uses_bases_only():
-    from organise_sra.classify import empty_notice, split_empty
+    from organise_sra.catalog.classify import empty_notice, split_empty
     rows = [dict(run(run="A", gb=0), size_MB="0"), dict(run(run="B"), bases=""),
             dict(run(run="C", gb=0.0004), size_MB="0"), dict(run(run="D", bp="P2", gb=0), size_MB="5")]
     ok, empty = split_empty(rows)

@@ -25,15 +25,16 @@ inventory = runinfo annotate taxonomy table select brief dist (不下载); 每�
 lineage = 只跑 runinfo+taxonomy, 把阶元写回用户自己的表.
 选项一律不接受缩写; --no-log -q -v 放在命令前后都行.
 """
-import argparse
 import contextlib
 import sys
 
-from .. import __version__, source
+from .. import __version__
+from ..catalog import source
 from ..core import paths, runlog
 from ..core.args import Config
 from ..core.exceptions import OrganiseSraError, UsageError
-from .parser import INVENTORY_STEPS, build_parser, command_module
+from ..curate import pipeline
+from .parser import build_parser, command_module
 
 
 def outdir_of(ns):
@@ -43,7 +44,9 @@ def outdir_of(ns):
     return None
 
 
-def run_step(name, ns, out, argv=()):
+def run_command(name, ns, out, argv=()):
+    if name in pipeline.STEP:
+        return pipeline.run_step(name, ns, out, argv)
     with runlog.Step(name, list(argv), out):
         return command_module(name).run(ns)
 
@@ -93,7 +96,7 @@ def _run_ns(ns, argv):
         dl = command_module("download")
         dl.prepare(ns)
         dl.check_long_read(ns)
-        rc = dl.ensure_inventory(ns)                                 # 表模式且还没盘点: 先 inventory
+        rc = dl.ensure_inventory(ns, main)                                 # 表模式且还没盘点: 先 inventory
         if rc:
             return rc
     out = outdir_of(ns)
@@ -115,19 +118,5 @@ def _run_ns(ns, argv):
 
 def _dispatch(ns, out, argv):
     if ns.cmd != "inventory":
-        return run_step(ns.cmd, ns, out, argv)
-    for name in INVENTORY_STEPS:
-        if name == "table" and getattr(ns, "worms", False):     # worms 读 taxonomy.tsv, 须先于 brief / dist
-            rc = run_step("worms", ns, out, argv)
-            if rc:
-                print(f"[worms] 失败 (exit {rc}); 修复后可单独重跑: organise-sra worms -o {out}")
-                return rc
-        # select 的 --type 不属于 brief / dist: 给它们 ns 拷贝并清空 type (否则 inventory --type RNA 得到空 brief)
-        sub = argparse.Namespace(**{**vars(ns), "type": None}) if name in ("brief", "dist") else ns
-        rc = run_step(name, sub, out, argv)
-        if rc:
-            print(f"[{name}] 失败 (exit {rc}); 修复后可单独重跑: organise-sra {name} -o {out}")
-            return rc
-    if ns.clean:
-        return run_step("clean", argparse.Namespace(**vars(ns), dry_run=False), out, argv)
-    return 0
+        return run_command(ns.cmd, ns, out, argv)
+    return pipeline.run_inventory(ns, out, argv)

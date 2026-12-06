@@ -7,8 +7,8 @@ from organise_sra.core.io import intable
 from organise_sra.core.io.intable import Ids, read_ids
 from organise_sra.core.io.tsv import read_tsv
 from organise_sra.core.io.xlsx import write_xlsx
-from organise_sra.reports import lineage
-from organise_sra.taxa import command as taxa_cmd
+from organise_sra.curate.reports import lineage
+from organise_sra.curate.taxa import command as taxa_cmd
 
 TAXXML = (FIX / "taxonomy.xml").read_text(encoding="utf-8")
 RUNINFO = (FIX / "runinfo.csv").read_text(encoding="utf-8-sig").replace("46593.0", "46594") \

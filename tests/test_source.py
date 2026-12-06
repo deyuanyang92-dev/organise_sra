@@ -4,9 +4,9 @@ from pathlib import Path
 
 from conftest import FIX, TAXON, fake_eutils
 
+from organise_sra.catalog import runinfo as step
 from organise_sra.cli import main as cli
 from organise_sra.core.io.intable import Ids, read_ids
-from organise_sra.steps import runinfo as step
 
 ENA = (FIX / "ena" / "PRJEB53560.ena.tsv").read_text(encoding="utf-8")
 RUNINFO53559 = (FIX / "runinfo_PRJEB53559.csv").read_text(encoding="utf-8")
@@ -95,7 +95,7 @@ def test_max_runs_guard(project, monkeypatch, capsys):
 
 
 def test_srp_filtered_by_study(project, monkeypatch):
-    from organise_sra.source import expand_projects
+    from organise_sra.catalog.source import expand_projects
     eu, t = fake_eutils([("esearch", esearch_json(4)), ("efetch", RUNINFO53559)])
     rows, by, empty = expand_projects(eu, ["ERP1"])
     assert len(rows) == 4 and empty == [] and "ERP1" in t.urls[0] and "%5BBioProject" not in t.urls[0]

@@ -39,7 +39,7 @@ def test_download_defaults_match_parser():
 
 def test_core_modules_do_not_import_fetch():
     """共享核心 (config / tool_env / wormsmap / configcmd / ncbi) 不得反向依赖 fetch 或 reports (无环)."""
-    core = ["core/config.py", "core/tool_env.py", "wormsmap.py", "configcmd.py", "ncbi/eutils.py"]
+    core = ["core/config.py", "core/tool_env.py", "taxonomy/wormsmap.py", "configcmd.py", "ncbi/eutils.py"]
     bad = [f for f in core if re.search(r"^\s*(from\s+\.+(fetch|reports)\b|import\s+organise_sra\.(fetch|reports))",
                                         (SRC / f).read_text(encoding="utf-8"), re.M)]
     assert bad == []

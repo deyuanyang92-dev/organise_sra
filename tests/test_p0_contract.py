@@ -4,10 +4,10 @@ import argparse
 import pytest
 from test_select import COLS, r
 
-from organise_sra import contract
 from organise_sra.cli import main as cli
 from organise_sra.core.exceptions import DataError
 from organise_sra.core.io.tsv import read_tsv, write_tsv
+from organise_sra.curate import contract, pipeline
 
 TAX = {"family": "F", "genus": "G", "species": "G s", "id_level_derived": "species"}
 
@@ -77,8 +77,8 @@ def test_file_target_rejected_for_dir_only_cmds(proj, capsys):
 
 
 def test_brief_result_types_share_select_vocabulary(proj):
-    from organise_sra.reports.brief import brief_rows
-    from organise_sra.reports.result import result_rows
+    from organise_sra.curate.reports.brief import brief_rows
+    from organise_sra.curate.reports.result import result_rows
     t = read_tsv(proj / "table.tsv")[1]
     got = lambda *ty: sorted(x["accession"] for x in brief_rows(t, list(ty))[1])  # noqa: E731
     assert got("RNA") == ["R2", "R3"] and got("bulk_RNA") == ["R2"] and got("scRNA") == ["R3"]
@@ -97,7 +97,7 @@ def test_inventory_type_does_not_leak_into_brief_dist(monkeypatch):
     def fake_step(name, ns, out, argv=()):
         seen[name] = getattr(ns, "type", "UNSET")
         return 0
-    monkeypatch.setattr(cli, "run_step", fake_step)
+    monkeypatch.setattr(pipeline, "run_step", fake_step)
     ns = argparse.Namespace(cmd="inventory", type="RNA", worms=False, clean=False)
     assert cli._dispatch(ns, ".", []) == 0
     assert seen["select"] == "RNA" and seen["brief"] is None and seen["dist"] is None

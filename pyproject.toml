@@ -32,7 +32,7 @@ Homepage = "https://github.com/deyuanyang92-dev/organise_sra"
 Issues = "https://github.com/deyuanyang92-dev/organise_sra/issues"
 
 [tool.setuptools.package-data]
-organise_sra = ["rules.json", "typedict.json"]
+"organise_sra.catalog" = ["rules.json", "typedict.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

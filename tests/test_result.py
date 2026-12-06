@@ -1,5 +1,5 @@
 """result: TaxID 浮点写法 (11.0) 与 worms.tsv 的 11 要对得上."""
-from organise_sra.reports import dist, result
+from organise_sra.curate.reports import dist, result
 
 
 def test_result_norm_taxid():

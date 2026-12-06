@@ -63,7 +63,7 @@
 | `lists/selected_<tag>.tsv` / `lists/run_list_<tag>.txt` | 一个样本 / 一个 run | 筛选结果（select 读 `table.tsv`；`category_derived` 为 dist 细分类，如 bulk_RNA、HiFi）；run 清单一行一个，直接给 `kingfisher get --run-identifiers-list` |
 | `reports/*.xlsx` | — | Summary / Samples / shallow_WGS / deep_WGS / long_read_WGS / RNA-Seq / Hi-C / Other / Runs / QC / Query |
 
-### 3.1 分类阶元解析（`taxa/`）
+### 3.1 分类阶元解析（`taxonomy/` 与 `curate/taxa/`）
 
 - 唯一入口 `taxa.lineage.Resolver`：taxdump（SQLite 索引）→ 缓存（`taxa.sqlite`，90 天）→ NCBI efetch（每批 100，批间并行）。`taxonomy` 步骤与 `taxa` 命令共用，`taxonomy.tsv` 仍是 8 列（TaxID, rank_derived, phylum…species），只取 Resolver 记录里的这几个字段。
 - taxdump 不设默认路径：`--taxdump`、`ORGANISE_SRA_TAXDUMP` / `TAXONKIT_DB`、`taxa update-taxdump` 维护的副本（下载 → md5 校验 → 建索引 → 原子替换）。显式给的路径不存在即报错。
@@ -158,7 +158,7 @@ organise-sra doctor [--no-probe --reprobe --json] (别名 tools) | clean
 
 ### 6.0 统一筛选引擎与 download 表模式
 
-`selection.py` 是 `select` 与 `download` 共用的筛选引擎：`params(a)` → `select_units(table, cols, p, worms)`。`--type` 一套词表，不分大小写、`-` 与 `_` 等价。物种键默认 TaxID；`--worms` 时复用 `reports/wormsmap.py` 的合并键（种及种下按 valid_AphiaID）。`--project-policy`：`strict`（默认，每物种锁定最优 BioProject，不跨项目补）、`fill`（不足 N 时由次优项目补，标 `fill_from_other_project`）、`each`（每物种×每项目各取 N；给了 `--group-by` 即此策略）。最优项目得分 `(min(候选数,N), 总Gb, 发布日期, BioProject)`。无 BioSample 的记录保留，`sample_key_kind=run_fallback`；`--require-biosample` 排除。`--sample-runs all|best`，输出列 `runs_in_sample`。显式 `select` 不给 `--tag` 时自动命名（如 `hifi_top3`）；inventory 的清单仍是 `default`。
+`selection.py` 是 `select` 与 `download` 共用的筛选引擎：`params(a)` → `select_units(table, cols, p, worms)`。`--type` 一套词表，不分大小写、`-` 与 `_` 等价。物种键默认 TaxID；`--worms` 时复用 `taxonomy/wormsmap.py` 的合并键（种及种下按 valid_AphiaID）。`--project-policy`：`strict`（默认，每物种锁定最优 BioProject，不跨项目补）、`fill`（不足 N 时由次优项目补，标 `fill_from_other_project`）、`each`（每物种×每项目各取 N；给了 `--group-by` 即此策略）。最优项目得分 `(min(候选数,N), 总Gb, 发布日期, BioProject)`。无 BioSample 的记录保留，`sample_key_kind=run_fallback`；`--require-biosample` 排除。`--sample-runs all|best`，输出列 `runs_in_sample`。显式 `select` 不给 `--tag` 时自动命名（如 `hifi_top3`）；inventory 的清单仍是 `default`。
 
 `download` 表模式（`fetch/tablemode.py`）：没有 `-r/-p/--runs/--runinfo-file/--long-read`，已知项目目录（位置参数、`-o`、`--name`、`--taxon`），且给了 `--taxon/--taxid` 或任一筛选条件时触发。无 `table.tsv` 且给了 `--taxon` 先自动跑 `inventory`（透传 `--worms` 与 NCBI 身份），终端标「盘点 → 筛选 → 下载」；`--dry-run` 只打印 物种 | BioProject | 类型 | 样本 | Run | Gb 预览；没有筛选条件时读 `lists/run_list_default.txt` 并提示。确认总量沿用 `--confirm-gb` 与 `--yes`（非交互须 `--yes`，否则退出码 3）。表模式里 `--max-gb` 是单样本上限；`--max-project-gb`、`--long-read`、`--max-run-gb`、`--over-limit`、`--include-unknown`、`--runinfo-file` 与之互斥（退出码 2）。
 
@@ -218,18 +218,18 @@ organise-sra doctor [--no-probe --reprobe --json] (别名 tools) | clean
 | F14 | download 记录日志起始 offset，只解析本次尝试新增的部分 |
 | 其他 | table 指纹补全；annotate 补取失败写日志；空清单不写；非 run 号条目非零退出；lineage 补公共参数；`--dry-run` 不要求 kingfisher；`lineage` 的 `--ncbi-proxy`；genome 不再用 argparse 旧入口 |
 
-### 7.2 模块结构（0.7.0）
+### 7.2 模块结构（1.0 重构进行中: P1–P2 已落地）
 
 ```
-src/organise_sra/
-  cli/        main.py (入口、退出码) parser.py (子命令工厂, 严格解析)
-  source.py   输入源参数组与解析     project.py 项目目录推断     layout.py 目录分层
-  steps/      runinfo annotate taxonomy table select     每步 run(project, cfg), 抛领域异常, 只有 cli 转退出码
-  reports/    brief dist result worms genome lineage
-  fetch/      download backends (--source 回退链、--backend 解析) downloaders (HTTPS 引擎) sources (SDL/ENA 解析) config (config.json) kingfisher longread (long-read 选择) runinfo_file
-  ncbi/       eutils (唯一的 NCBI 出口) parse
-  io/         tsv xlsx intable
-  classify.py rules.json  runlog.py (RunLogger 实例, contextvars 传递, 取代全局状态)  exceptions.py  clean.py
+src/organise_sra/            层级: 只允许 import 更低层 (tests/test_architecture.py 强制 L0–L4)
+  core/      L0  args config exceptions io/(tsv xlsx intable sheets) layout paths procs progress project runlog tool_env
+  ncbi/      L1  eutils (唯一的 NCBI 出口) parse options
+  taxonomy/  L2  cache dump lineage options names worms wormsmap
+  catalog/   L3  runinfo annotate taxonomy_step table classify typedict source runinfo_file categories rules.json typedict.json
+  curate/    L4  pipeline (run_step / run_inventory) select selection contract exportruns clean reports/(brief dist result genome lineage) taxa/(command inputs table_mode)
+  fetch/     L5  download backends downloaders sources config kingfisher longread tablemode (P3/P4 再拆)
+  cli/       L6  main.py (入口、退出码) parser.py (子命令工厂, 严格解析); configcmd.py
+  旧路径垫片 (steps/ reports/ taxa/ 及顶层旧文件) 仅供测试过渡, P6 删除
 ```
 
 ## 8. 路线图

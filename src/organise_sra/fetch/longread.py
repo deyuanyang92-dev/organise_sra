@@ -6,13 +6,13 @@ lists/longread_summary.tsv、lists/run_list_longread.txt (没选中任何 run �
 import math
 from pathlib import Path
 
-from .. import typedict
-from ..classify import add_long_type, assay_needs_text
+from ..catalog import typedict
+from ..catalog.classify import add_long_type, assay_needs_text
+from ..catalog.source import ACC_BATCH
 from ..core.io.tsv import write_list, write_tsv
 from ..core.paths import emit
+from ..curate.selection import cap_mib, knapsack, plan_budget  # noqa: F401  (限量纯函数在 selection, 此处保留旧名)
 from ..ncbi.parse import parse_sra_packages
-from ..selection import cap_mib, knapsack, plan_budget  # noqa: F401  (限量纯函数在 selection, 此处保留旧名)
-from ..source import ACC_BATCH
 
 WANT = {"both": ("HiFi", "ONT"), "hifi": ("HiFi",), "ont": ("ONT",)}
 PLAN_COLS = ["input_bioproject", "Run", "long_type_derived", "size_MB", "selected", "reason"]

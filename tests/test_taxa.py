@@ -8,8 +8,8 @@ from conftest import FIX, fake_eutils
 
 from organise_sra.cli import main as cli
 from organise_sra.core.exceptions import DataError
-from organise_sra.taxa import dump
-from organise_sra.taxa.lineage import Resolver
+from organise_sra.taxonomy import dump
+from organise_sra.taxonomy.lineage import Resolver
 
 XML = (FIX / "taxonomy.xml").read_text(encoding="utf-8")
 NODES = [  # id parent rank gc mgc
@@ -157,7 +157,7 @@ ENA_PRJ = ("run_accession\ttax_id\tscientific_name\tstudy_accession\n"
 
 
 def run_taxa(args, rules, tmp_path, capsys=None):
-    from organise_sra.taxa import command
+    from organise_sra.curate.taxa import command
     eu, t = fake_eutils(rules)
     out = tmp_path / "t.tsv"
     rc = command.main([*args, "--out", str(out)], eutils=eu)
@@ -180,7 +180,7 @@ def test_taxa_project_and_taxids(tmp_path):
 
 
 def test_taxa_taxid_source_ncbi_skips_ena(tmp_path, monkeypatch):
-    from organise_sra import source
+    from organise_sra.catalog import source
     monkeypatch.setattr(source, "_runinfo_rows", lambda eu, runs: [{"Run": "SRR1", "TaxID": "46594.0",
                                                                       "BioProject": "PRJNA1"}])
     rc, rows, t = run_taxa(["-r", "SRR1", "--taxid-source", "ncbi"], [("efetch", XML)], tmp_path)
@@ -188,7 +188,7 @@ def test_taxa_taxid_source_ncbi_skips_ena(tmp_path, monkeypatch):
 
 
 def test_taxa_ena_miss_falls_back_to_ncbi(tmp_path, monkeypatch):
-    from organise_sra import source
+    from organise_sra.catalog import source
     monkeypatch.setattr(source, "_runinfo_rows", lambda eu, runs: [{"Run": "SRR1", "TaxID": "46594",
                                                                       "BioProject": "PRJNA1"}])
     rc, rows, _ = run_taxa(["-r", "SRR1"], [("ena/portal/api/search", "run_accession\ttax_id\n"), ("efetch", XML)],

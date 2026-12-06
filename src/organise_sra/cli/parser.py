@@ -5,16 +5,16 @@
 import importlib
 
 from ..core.args import StrictParser, shared_options, subparser
+from ..curate.pipeline import INVENTORY_STEPS
 
 # 子命令 -> 模块 (相对 organise_sra); 顺序即帮助里的顺序
 COMMANDS = [
-    ("inventory", None), ("fetch", "fetch.runinfo_file"), ("lineage", "reports.lineage"), ("genome", "reports.genome"),
-    ("runinfo", "steps.runinfo"), ("annotate", "steps.annotate"), ("taxonomy", "steps.taxonomy"),
-    ("table", "steps.table"), ("select", "steps.select"), ("brief", "reports.brief"), ("dist", "reports.dist"),
-    ("result", "reports.result"), ("worms", "reports.worms"), ("download", "fetch.download"),
-    ("tools", "fetch.doctor"), ("doctor", "fetch.doctor"), ("config", "configcmd"), ("clean", "clean"), ("taxa", "taxa.command"),
+    ("inventory", None), ("fetch", "catalog.runinfo_file"), ("lineage", "curate.reports.lineage"), ("genome", "curate.reports.genome"),
+    ("runinfo", "catalog.runinfo"), ("annotate", "catalog.annotate"), ("taxonomy", "catalog.taxonomy_step"),
+    ("table", "catalog.table"), ("select", "curate.select"), ("brief", "curate.reports.brief"), ("dist", "curate.reports.dist"),
+    ("result", "curate.reports.result"), ("worms", "taxonomy.worms"), ("download", "fetch.download"),
+    ("tools", "fetch.doctor"), ("doctor", "fetch.doctor"), ("config", "configcmd"), ("clean", "curate.clean"), ("taxa", "curate.taxa.command"),
 ]
-INVENTORY_STEPS = ["runinfo", "annotate", "taxonomy", "table", "select", "brief", "dist"]
 HELPS = {
     "inventory": "盘点一个类群的 SRA: runinfo→annotate→taxonomy→table→select→brief→dist (不下载; --worms 时 taxonomy 后加 worms)",
     "fetch": "只取 RunInfo 写到一个文件, 不建项目目录、不写 run.log",

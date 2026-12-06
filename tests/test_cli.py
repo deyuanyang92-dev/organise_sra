@@ -3,12 +3,13 @@ from conftest import FIX, TAXON
 
 from organise_sra.cli import main as cli
 from organise_sra.core.exceptions import UsageError
+from organise_sra.curate import pipeline
 
 
 def test_inventory_runs_seven_steps_offline(project, monkeypatch):
     """--runinfo-file 模式下调度顺序: runinfo annotate taxonomy table select brief dist."""
     seen = []
-    monkeypatch.setattr(cli, "run_step", lambda name, ns, out, argv=(): seen.append((name, ns.name, ns.runinfo_file)) or 0)
+    monkeypatch.setattr(pipeline, "run_step", lambda name, ns, out, argv=(): seen.append((name, ns.name, ns.runinfo_file)) or 0)
     assert cli.main(["inventory", "--name", TAXON, "--runinfo-file", str(FIX / "runinfo.csv")]) == 0
     assert [n for n, _, _ in seen] == ["runinfo", "annotate", "taxonomy", "table", "select", "brief", "dist"]
     assert all(t == TAXON and f == str(FIX / "runinfo.csv") for _, t, f in seen)
@@ -16,7 +17,7 @@ def test_inventory_runs_seven_steps_offline(project, monkeypatch):
 
 def test_inventory_stops_at_failed_step(project, monkeypatch, capsys):
     seen = []
-    monkeypatch.setattr(cli, "run_step", lambda name, ns, out, argv=(): seen.append(name) or (1 if name == "annotate" else 0))
+    monkeypatch.setattr(pipeline, "run_step", lambda name, ns, out, argv=(): seen.append(name) or (1 if name == "annotate" else 0))
     assert cli.main(["inventory", "--taxon", TAXON]) == 1
     assert seen == ["runinfo", "annotate"]
     assert f"organise-sra annotate -o {TAXON}_sra" in capsys.readouterr().out

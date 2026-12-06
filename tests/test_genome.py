@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from conftest import TAXON, fake_eutils
 
 from organise_sra.core.io.tsv import read_tsv, write_tsv
-from organise_sra.reports import genome
+from organise_sra.curate.reports import genome
 
 
 def run(**kw):
@@ -97,7 +97,8 @@ def test_genome_no_argv(project, monkeypatch):
         raise AssertionError("argparse used")
     monkeypatch.setattr(argparse.ArgumentParser, "parse_args", boom)
     calls = []
-    from organise_sra.steps import annotate, runinfo, table, taxonomy
+    from organise_sra.catalog import annotate, runinfo, table
+    from organise_sra.catalog import taxonomy_step as taxonomy
     for mod in (runinfo, annotate, taxonomy, table):
         monkeypatch.setattr(mod, "run", lambda sub, eutils=None, _m=mod.__name__: calls.append((_m, sub)) or 0)
     d = project
@@ -106,7 +107,7 @@ def test_genome_no_argv(project, monkeypatch):
     write_tsv(d / "table.tsv", list(rows[0]), rows)
     (d / "state").mkdir(exist_ok=True)
     assert genome.run(a) == 0
-    assert [c[0].rsplit(".", 1)[1] for c in calls] == ["runinfo", "annotate", "taxonomy", "table"]
+    assert [c[0].rsplit(".", 1)[1] for c in calls] == ["runinfo", "annotate", "taxonomy_step", "table"]
     assert calls[0][1].taxid == "6340" and calls[0][1].name == TAXON
 
 

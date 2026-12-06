@@ -9,12 +9,12 @@
 """
 import copy
 
-from .. import selection
 from ..core import layout
 from ..core.exceptions import UsageError
 from ..core.io.intable import read_ids
 from ..core.io.tsv import num, read_tsv
 from ..core.paths import data_dir, outdir_of
+from ..curate import selection
 
 
 def sel_ns(a):
@@ -60,7 +60,7 @@ def check(a):
     selection.params(sel_ns(a))
 
 
-def ensure_inventory(a):
+def ensure_inventory(a, run):
     """cli 在建日志前调用: 表模式且无 table.tsv 时先盘点. -> 退出码 (0 = 可继续)."""
     if not a.table_mode:
         return 0
@@ -71,7 +71,6 @@ def ensure_inventory(a):
         return 0
     if not (a.taxon or a.taxid):
         raise UsageError(f"{d} 里没有 table.tsv: 先运行 organise-sra inventory <类群名>, 或用 download --taxon <类群名> ... 自动盘点")
-    from ..cli.main import main as cli_main
     argv = ["inventory"] + (["--taxon", a.taxon] if a.taxon else ["--taxid", str(a.taxid)]) + ["-o", str(d)]
     for flag, val in (("--query", a.query), ("--name", a.name), ("--email", a.email), ("--api-key", a.api_key),
                       ("--ncbi-proxy", a.ncbi_proxy)):
@@ -80,7 +79,7 @@ def ensure_inventory(a):
     if a.worms:
         argv.append("--worms")
     print(f"[1/3 盘点] organise-sra {' '.join(argv)}")
-    rc = cli_main(argv)
+    rc = run(argv)
     if rc:
         print(f"[1/3 盘点] 失败 (exit {rc}), 未筛选也未下载; 修复后重跑同一命令即可")
     return rc
@@ -107,7 +106,7 @@ def _compressed_mib(d, runs, gb):
 
 def run_selection(a):
     """download.run 调用: 筛选 (或取默认清单), 预览 / 确认. -> None = 继续下载 (a.tag 已指向 run 清单), 否则退出码."""
-    from ..steps import select as select_step
+    from ..curate import select as select_step
     from . import download
     d = data_dir(a)
     sa = sel_ns(a)

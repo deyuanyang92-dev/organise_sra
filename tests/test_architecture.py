@@ -6,6 +6,33 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src" / "organise_sra"
 PKG = "organise_sra"
 SHIMS = {  # 旧路径 -> 新路径 (P6 删除)
+    "steps.runinfo": "catalog.runinfo",
+    "steps.annotate": "catalog.annotate",
+    "steps.taxonomy": "catalog.taxonomy_step",
+    "steps.table": "catalog.table",
+    "classify": "catalog.classify",
+    "typedict": "catalog.typedict",
+    "source": "catalog.source",
+    "fetch.runinfo_file": "catalog.runinfo_file",
+    "taxa.cache": "taxonomy.cache",
+    "taxa.dump": "taxonomy.dump",
+    "taxa.lineage": "taxonomy.lineage",
+    "taxa.options": "taxonomy.options",
+    "wormsmap": "taxonomy.wormsmap",
+    "reports.worms": "taxonomy.worms",
+    "selection": "curate.selection",
+    "contract": "curate.contract",
+    "exportruns": "curate.exportruns",
+    "clean": "curate.clean",
+    "steps.select": "curate.select",
+    "reports.brief": "curate.reports.brief",
+    "reports.dist": "curate.reports.dist",
+    "reports.result": "curate.reports.result",
+    "reports.genome": "curate.reports.genome",
+    "reports.lineage": "curate.reports.lineage",
+    "taxa.command": "curate.taxa.command",
+    "taxa.inputs": "curate.taxa.inputs",
+    "taxa.table_mode": "curate.taxa.table_mode",
     "exceptions": "core.exceptions", "layout": "core.layout", "project": "core.project", "runlog": "core.runlog",
     "progress": "core.progress", "paths": "core.paths", "config": "core.config", "tool_env": "core.tool_env",
     "io.tsv": "core.io.tsv", "io.xlsx": "core.io.xlsx", "io.intable": "core.io.intable",
@@ -96,3 +123,109 @@ def test_shims_are_same_module_object():
         a = importlib.import_module(f"{PKG}.{old}")
         b = importlib.import_module(f"{PKG}.{new}")
         assert a is b, old
+
+
+LAYER = {"core": 0, "ncbi": 1, "taxonomy": 2, "catalog": 3, "curate": 4, "fetch": 5, "cli": 6}
+TOP_LEVEL_LAYER = {"configcmd": 6, "__main__": 6, "__init__": 0}     # 顶层单文件模块; 旧路径垫片不在此列
+
+
+def layer_of(mod):
+    parts = mod.split(".")
+    if parts[0] != PKG or len(parts) < 2:
+        return None
+    return LAYER.get(parts[1], TOP_LEVEL_LAYER.get(parts[1]))
+
+
+def shim_files():
+    return {SRC / f"{k.replace('.', '/')}.py" for k in SHIMS}
+
+
+def test_layers_import_only_downward():
+    """规则 1: 一层只 import 更低层 (同层允许; 同层环由下一条查). 当前强制 L0–L4; fetch / cli 在 P3 后加."""
+    bad = []
+    for p in py_files():
+        if p in shim_files():
+            continue
+        me = layer_of(modname(p))
+        if me is None or me > 4:
+            continue
+        for m, ln in imports(p):
+            lo = layer_of(m)
+            if lo is not None and lo > me:
+                bad.append(f"{p.relative_to(SRC)}:{ln} (L{me}) -> {m} (L{lo})")
+    assert bad == [], "\n".join(bad)
+
+
+def _lower_files():
+    for p in py_files():
+        if p in shim_files():
+            continue
+        me = layer_of(modname(p))
+        if me is not None and me <= 4:
+            yield p
+
+
+def test_no_module_cycles_in_l0_l4():
+    """规则 1b: L0–L4 的模块级 import 图无环 (Tarjan SCC)."""
+    mods = {modname(p): p for p in _lower_files()}
+    g = {}
+    for name, p in mods.items():
+        deps = set()
+        for m, _ in imports(p):
+            while m and m not in mods and "." in m:
+                m = m.rsplit(".", 1)[0]
+            if m in mods and m != name:
+                deps.add(m)
+        g[name] = deps
+    idx, low, stack, on, sccs, n = {}, {}, [], set(), [], [0]
+
+    def strong(v):
+        idx[v] = low[v] = n[0]
+        n[0] += 1
+        stack.append(v)
+        on.add(v)
+        for w in g[v]:
+            if w not in idx:
+                strong(w)
+                low[v] = min(low[v], low[w])
+            elif w in on:
+                low[v] = min(low[v], idx[w])
+        if low[v] == idx[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                on.discard(w)
+                comp.append(w)
+                if w == v:
+                    break
+            if len(comp) > 1:
+                sccs.append(sorted(comp))
+    for v in g:
+        if v not in idx:
+            strong(v)
+    assert sccs == [], sccs
+
+
+def test_no_lazy_imports_in_l0_l4():
+    """规则 2: L0–L4 不在函数体内 import (导入全部在模块顶部)."""
+    bad = []
+    for p in _lower_files():
+        for fn in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for n in ast.walk(fn):
+                    if isinstance(n, (ast.Import, ast.ImportFrom)):
+                        bad.append(f"{p.relative_to(SRC)}:{n.lineno}")
+    assert sorted(set(bad)) == [], bad
+
+
+def test_sample_cols_contract():
+    from organise_sra.catalog.classify import LINEAGE, SAMPLE_COLS
+    for c in ("ScientificName", "category_derived", "BioSample", "n_runs", "total_Gb"):
+        assert c in SAMPLE_COLS, c
+    assert "family" in LINEAGE
+
+
+def test_package_data_resolves():
+    from importlib import resources
+    for f in ("rules.json", "typedict.json"):
+        assert resources.files("organise_sra.catalog").joinpath(f).is_file(), f

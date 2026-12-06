@@ -12,8 +12,8 @@ sys.path.insert(0, str(HERE.parent / "src"))       # 未安装时也能跑测试
 TAXON = "_test_sra"
 
 
-STEP = {"01_runinfo": "steps.runinfo", "02_annotate": "steps.annotate", "03_taxonomy": "steps.taxonomy",
-        "04_table": "steps.table", "05_select": "steps.select"}
+STEP = {"01_runinfo": "catalog.runinfo", "02_annotate": "catalog.annotate", "03_taxonomy": "catalog.taxonomy_step",
+        "04_table": "catalog.table", "05_select": "curate.select"}
 
 
 def load_step(name):
