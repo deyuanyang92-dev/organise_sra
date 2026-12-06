@@ -10,11 +10,13 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
+from organise_sra.acquire import engine, kingfisher
+from organise_sra.acquire.backends import legacy as backends
+from organise_sra.cli.commands import download
 from organise_sra.cli.main import main
 from organise_sra.cli.parser import build_parser
-from organise_sra.core import config
+from organise_sra.core import config, tool_env
 from organise_sra.core.exceptions import UsageError
-from organise_sra.fetch import backends, download, kingfisher
 
 
 @pytest.fixture
@@ -169,14 +171,14 @@ def test_find_tool_prefers_config_over_path(cfg, tmp_path, monkeypatch):
     on_path = fake_exe(tmp_path / "pathbin" / "iseq")
     mine = fake_exe(tmp_path / "mine" / "iseq")
     monkeypatch.setenv("PATH", str(Path(on_path).parent) + ":/usr/bin:/bin")
-    assert backends.find_tool("iseq", None) == on_path
+    assert tool_env.find_tool("iseq", None) == on_path
     cfg.parent.mkdir(parents=True)
     cfg.write_text(json.dumps({"tools": {"iseq": mine}}))
-    assert backends.find_tool("iseq", None) == mine
-    env = backends.env_for("/x/other/curl")
+    assert tool_env.find_tool("iseq", None) == mine
+    env = tool_env.env_for("/x/other/curl")
     assert env["PATH"].split(":")[:2] == ["/x/other", str(Path(mine).parent)]    # 配置过的工具目录进子进程 PATH
     cfg.write_text(json.dumps({"tools": {"fasterq_dump": mine}}))
-    assert backends.find_tool("fasterq-dump", None) == mine                     # 连字符名映射到下划线键
+    assert tool_env.find_tool("fasterq-dump", None) == mine                     # 连字符名映射到下划线键
 
 
 def test_configured_tool_removed_is_usage_error(cfg, tmp_path):
@@ -236,7 +238,7 @@ def test_iseq_rejects_sra_and_dry_run(tmp_path):
 
 
 def test_choose_iseq_conflicts_and_hint():
-    t = dict.fromkeys(backends.TOOLS)
+    t = dict.fromkeys(tool_env.TOOLS)
     with pytest.raises(UsageError, match="config set tools.iseq"):
         backends.choose(ns_iseq(), t, None)
     t["iseq"] = "/b/iseq"
@@ -277,7 +279,7 @@ def test_download_with_fake_iseq_end_to_end(cfg, project, tmp_path):
 
 # ---------- auto 回退: 原生失败 -> kingfisher / iseq / sra-tools ----------
 def test_fallbacks_only_in_auto_mode():
-    t = dict.fromkeys(backends.TOOLS)
+    t = dict.fromkeys(tool_env.TOOLS)
     t.update(iseq="/b/iseq", prefetch="/b/p", **{"fasterq-dump": "/b/f"})
     a = ns_iseq(backend="auto")
     assert backends.fallbacks(a, t, "/b/kf", "curl") == ["kingfisher", "iseq", "sra-tools"]
@@ -300,19 +302,19 @@ def test_download_one_falls_back_in_order(monkeypatch, tmp_path):
         ok = a.backend_name == "iseq"
         return {"Run": run, "status": "done" if ok else "failed", "note": "" if ok else f"{a.backend_name} 坏了"}
 
-    monkeypatch.setattr(download, "_download_one", fake)
+    monkeypatch.setattr(engine, "_download_one", fake)
     a = argparse.Namespace(backend_name="curl", fallbacks=["kingfisher", "iseq", "sra-tools"], dry_run=False,
                            check_only=False, partial=None)
     ev = []
-    row = download.download_one("SRR1", a, None, {}, tmp_path, lambda *x: ev.append(x[1:3]))
+    row = engine.download_one("SRR1", a, None, {}, tmp_path, lambda *x: ev.append(x[1:3]))
     assert calls == ["curl", "kingfisher", "iseq"] and a.backend_name == "curl"      # 共享的 a 不被改
     assert row["status"] == "done" and "回退 iseq 成功" in row["note"] and "curl: curl 坏了" in row["note"]
     assert ev == [("fallback_backend", "kingfisher"), ("fallback_backend", "iseq")]
     calls.clear()
     a.fallbacks = ["kingfisher"]
-    row = download.download_one("SRR1", a, None, {}, tmp_path, lambda *x: None)
+    row = engine.download_one("SRR1", a, None, {}, tmp_path, lambda *x: None)
     assert row["status"] == "failed" and "kingfisher: kingfisher 坏了" in row["note"]
     calls.clear()
     a.dry_run = True                                                                # dry-run 不回退
-    download.download_one("SRR1", a, None, {}, tmp_path, lambda *x: None)
+    engine.download_one("SRR1", a, None, {}, tmp_path, lambda *x: None)
     assert calls == ["curl"]

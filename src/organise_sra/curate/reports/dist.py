@@ -12,7 +12,7 @@ bases=0 (或空) 的 run 不进统计 (只看 bases, 不看 size_MB), 终端提�
 """
 import math
 
-from ...catalog.classify import DIST_ORDER, LONG_GENOMIC, dist_type, empty_notice, split_empty  # noqa: F401
+from ...catalog.classify import DIST_ORDER, dist_type, empty_notice, split_empty
 from ...core.args import parse_strict
 from ...core.io.sheets import write_report
 from ...core.io.tsv import num, write_tsv

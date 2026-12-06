@@ -78,7 +78,7 @@ def test_unknown_platform_warns(capsys):
 def test_gather_fetches_annotations_only_for_rna_rows():
     from conftest import FIX, fake_eutils
 
-    from organise_sra.fetch import longread
+    from organise_sra.acquire import longread
     xml = (FIX / "golden" / "sra_pkg.xml").read_text(encoding="utf-8")
     eu, t = fake_eutils([("efetch", xml)])
     rows = [{"Run": "SRR1", "LibraryStrategy": "WGS", "Platform": "ILLUMINA", "input_bioproject": "P"},

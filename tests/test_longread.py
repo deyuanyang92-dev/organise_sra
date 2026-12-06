@@ -2,11 +2,12 @@
 import pytest
 from conftest import FIX
 
+from organise_sra.acquire import engine, longread
 from organise_sra.catalog import classify
 from organise_sra.core.exceptions import UsageError
 from organise_sra.core.io.tsv import write_list
+from organise_sra.curate import selection
 from organise_sra.curate.reports import genome
-from organise_sra.fetch import longread
 from organise_sra.ncbi.parse import parse_runinfo, parse_sra_packages
 
 PB = {"LibraryStrategy": "WGS", "LibrarySource": "GENOMIC", "LibrarySelection": "RANDOM", "Platform": "PACBIO_SMRT"}
@@ -135,7 +136,7 @@ def load_groups():
 
 def run_config(name, tmp_path):
     lr, gb, over, unk = CONFIGS[name]
-    pl, sm = longread.plan(load_groups(), lr, longread.cap_mib(gb), over, unk)
+    pl, sm = longread.plan(load_groups(), lr, selection.cap_mib(gb), over, unk)
     info = longread.write(tmp_path, pl, sm)
     return pl, sm, info, tmp_path / "lists"
 
@@ -191,7 +192,7 @@ def _tsv(path):
 
 def test_knapsack_beats_greedy():
     items = _tsv(LR / "knap5.tsv")["PRJEB57261"]
-    sel = longread.knapsack(items, CAP)
+    sel = selection.knapsack(items, CAP)
     assert sel == ["ERR10462069", "ERR10462070"]
     assert sum(s for r, s in items if r in sel) == 16709
     g, gt = _greedy(items, CAP)
@@ -204,7 +205,7 @@ def test_knapsack_vs_greedy_values():
     data = _tsv(LR / "knap5.tsv")
     assert set(data) == set(want)
     for bp, (g, k) in want.items():
-        sel = longread.knapsack(data[bp], CAP)
+        sel = selection.knapsack(data[bp], CAP)
         assert _greedy(data[bp], CAP)[1] == g, bp
         assert sum(s for r, s in data[bp] if r in sel) == k, bp
 
@@ -251,8 +252,8 @@ def test_zero_selection_total(tmp_path):
 
 
 def test_knapsack_tie_break():
-    assert longread.knapsack([("SRR2", 5), ("SRR1", 5), ("SRR3", 10)], 10) == ["SRR3"]
-    assert longread.knapsack([("SRR2", 5), ("SRR1", 5)], 5) == ["SRR1"]
+    assert selection.knapsack([("SRR2", 5), ("SRR1", 5), ("SRR3", 10)], 10) == ["SRR3"]
+    assert selection.knapsack([("SRR2", 5), ("SRR1", 5)], 5) == ["SRR1"]
 
 
 def test_no_selected_no_runlist(tmp_path):
@@ -269,7 +270,7 @@ def test_no_selected_no_runlist(tmp_path):
 
 
 def test_cap_is_gib():
-    assert longread.cap_mib(1.5) == 1536 and longread.cap_mib(20) == 20480
+    assert selection.cap_mib(1.5) == 1536 and selection.cap_mib(20) == 20480
 
 
 def test_empty_project_has_summary_row(tmp_path):
@@ -283,7 +284,6 @@ def _fake_ncbi(monkeypatch, bps):
     """假传输: esearch 给 1 条, efetch runinfo / xml 返回各夹具; 返回传输对象 (可查请求)."""
     from conftest import fake_eutils
 
-    from organise_sra.fetch import download
     csv_all = "".join((LR / f"{bp}.runinfo.csv").read_text(encoding="utf-8") for bp in bps)
     header, *_ = csv_all.splitlines()
     body = header + "\n" + "".join(ln + "\n" for bp in bps
@@ -296,7 +296,8 @@ def _fake_ncbi(monkeypatch, bps):
         ("rettype=runinfo", body),
         ("efetch.fcgi", xml),
     ])
-    monkeypatch.setattr(download, "Eutils", lambda *a, **k: eu)
+    monkeypatch.setattr(engine, "Eutils", lambda *a, **k: eu)
+    monkeypatch.setattr(longread, "Eutils", lambda *a, **k: eu)
     return t
 
 
@@ -389,10 +390,9 @@ def test_summary_warns_zero(tmp_path, monkeypatch, capsys):
 def test_plain_download_unchanged(tmp_path, monkeypatch):
     from test_download import fake_kf
 
-    from organise_sra.fetch import download
     kf = fake_kf(tmp_path)
-    monkeypatch.setattr(download, "bioproject_runs", lambda eu, accs, *_, **kw: ([], {a: ["SRR5", "SRR1"] for a in accs}))
-    monkeypatch.setattr(download, "Eutils", lambda *a, **k: None)
+    monkeypatch.setattr(engine, "bioproject_runs", lambda eu, accs, *_, **kw: ([], {a: ["SRR5", "SRR1"] for a in accs}))
+    monkeypatch.setattr(engine, "Eutils", lambda *a, **k: None)
     out = tmp_path / "o"
     assert _cli("download", "-p", "PRJEB1", "-o", str(out), "--kingfisher-bin", kf, "--no-check") == 0
     assert sorted((out / "fastq").glob("*_1.fastq.gz"))[0].name == "SRR1_1.fastq.gz"
@@ -548,7 +548,7 @@ def test_list_types_in_empty_dir(tmp_path, monkeypatch):
 
 
 def test_list_types_width_alignment():
-    from organise_sra.fetch.download import _fit, _wid
+    from organise_sra.acquire.plan import _fit, _wid
     assert _wid("名称") == 4 and _wid("ab") == 2
     assert _wid(_fit("说明" * 40, 20)) <= 20
     assert _fit("short", 20) == "short"

@@ -25,9 +25,9 @@ def test_nineteen_commands():
 
 def test_download_defaults_match_parser():
     """tool_env.DOWNLOAD_DEFAULTS 与 download 解析器默认值一致 (configcmd 不再靠构建解析器取默认值)."""
+    from organise_sra.cli.commands import download
     from organise_sra.core import config, tool_env
     from organise_sra.core.args import namespace_for
-    from organise_sra.fetch import download
     ns = namespace_for(download.add_arguments, "download")
     def norm(v):
         return None if v == [] else v           # append 型选项: 解析器默认 None, 配置里的空值是 []

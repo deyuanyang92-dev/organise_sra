@@ -16,7 +16,7 @@ from pathlib import Path
 from ..core import config
 from ..core.args import parse_strict
 from ..core.exceptions import UsageError
-from ..core.tool_env import ASCP_KEYS, ascp_key, conda_bases, env_prefix, find_tool  # noqa: F401
+from ..core.tool_env import ascp_key, conda_bases, env_prefix, find_tool
 from . import envprobe
 
 ASCP_HOST = ("fasp.sra.ebi.ac.uk", 33001)          # ENA 官方 Aspera 端点
@@ -110,9 +110,6 @@ def version(exe, env, args=("--version",)):
 def check(kf, probe=True, refresh=False):
     """-> dict: kingfisher, env, programs{名: 路径}, ascp_key, ascp_reachable, methods_ok[]."""
     env = child_env(kf) if kf else dict(os.environ)
-    from .backends import (
-        find_tool,  # 延迟导入; 与 doctor / envprobe 同一套查找 (config > PATH > kingfisher 所在环境 > 其余环境)
-    )
     progs = {p: find_tool(p, kf) or shutil.which(p, path=env["PATH"]) for p in
              ("fasterq-dump", "prefetch", "aria2c", "curl", "pigz", "aws", "ascp")}
     key = ascp_key()

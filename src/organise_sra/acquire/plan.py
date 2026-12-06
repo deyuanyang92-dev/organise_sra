@@ -10,6 +10,8 @@ import datetime
 import hashlib
 import json
 import os
+import shutil
+import unicodedata
 from pathlib import Path
 
 from ..core import layout
@@ -217,3 +219,41 @@ def confirmed_ok(plan, remaining):
     """已确认且剩余体积没超过当时确认的总量 (1 MiB 容差) -> 免 [y/N]."""
     cg = plan.get("confirmed_total_gb")
     return bool(plan.get("confirmed")) and cg is not None and remaining <= cg + TOL_GB
+
+
+def _wid(s):
+    """终端显示宽度: 东亚全角/宽字符算 2 列."""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+
+
+def _fit(s, width):
+    """按显示宽度截断到 width 列, 超出加 …"""
+    if _wid(s) <= width:
+        return s
+    out, w = "", 0
+    for c in s:
+        cw = _wid(c)
+        if w + cw > width - 1:
+            break
+        out, w = out + c, w + cw
+    return out + "…"
+
+
+def _pad(s, width):
+    return s + " " * (width - _wid(s))
+
+
+def print_types(rows, verbose=False):
+    """--list-types: 默认两列 (名称 + 说明, 单行不折行); verbose 才附底层条件, 条目间空行."""
+    cols = min(shutil.get_terminal_size((100, 24)).columns, 100)
+    head, body = rows[0], rows[1:]
+    w = max(_wid(r[0]) for r in rows)
+    room = max(cols - w - 2, 20)
+    if not verbose:
+        for n, desc, _ in [head] + body:
+            print(f"{_pad(n, w)}  {_fit(desc, room)}")
+        return
+    for i, (n, desc, cond) in enumerate(body):
+        if i:
+            print()
+        print(f"{n}  {desc}\n    {cond}")

@@ -8,8 +8,10 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
+from organise_sra.acquire import engine, partial
+from organise_sra.cli.commands import download
+from organise_sra.core import tool_env
 from organise_sra.core.exceptions import DataError, UsageError
-from organise_sra.fetch import backends, download, partial
 
 RUN = "ERR100"
 
@@ -206,7 +208,7 @@ def test_sra_chunks_head_gb_without_totals_errors_clearly(project, env, capsys):
 
 def test_sra_chunks_missing_fastq_dump(project, env, monkeypatch):
     env.meta = meta_tsv([f"{RUN}.fastq.gz"], 1000, 10000)
-    monkeypatch.setattr(backends, "find_tool", lambda name, hint=None: None)
+    monkeypatch.setattr(tool_env, "find_tool", lambda name, hint=None: None)
     assert go(["--max-spots", "10", "--partial-mode", "sra-chunks"]) == 1
     assert "fastq-dump" in (Path.cwd() / "download_status.tsv").read_text()
 
@@ -269,7 +271,7 @@ def test_partial_then_full_download_does_not_reuse_partial_file(project, env, mo
         seen["done_exists"] = done.exists()
         row.update(status="done")
         return row
-    monkeypatch.setattr(download, "download_backend", fake_backend)
+    monkeypatch.setattr(engine, "download_backend", fake_backend)
     assert go(["--backend", "curl"]) == 0
     assert seen == {"files_left": [], "done_exists": False}                           # 部分文件和标记都已清掉
 

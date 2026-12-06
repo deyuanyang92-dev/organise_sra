@@ -1,9 +1,9 @@
 """下载 / 查询阶段的终端进度与报错输出 (离线)."""
 import io
 
+from organise_sra.acquire import engine
+from organise_sra.acquire.reporter import STREAK, Reporter, split_method
 from organise_sra.core import progress
-from organise_sra.fetch import download
-from organise_sra.fetch.reporter import STREAK, Reporter, split_method
 
 
 class Out(io.StringIO):
@@ -221,7 +221,7 @@ def test_run_pool_uses_reporter_and_isolates_exceptions(tmp_path):
         if run == "ERR2":
             raise ValueError("boom")
         return {"Run": run, "status": "done", "method": "ena-aria2", "seconds": 1, "size_Gb": 1}
-    rows, interrupted = download.run_pool(["ERR1", "ERR2"], work, 1, r)
+    rows, interrupted = engine.run_pool(["ERR1", "ERR2"], work, 1, r)
     assert not interrupted and [x["status"] for x in rows] == ["done", "failed"]
     t = o.getvalue()
     assert "[1/2] ERR1 |" in t and "[2/2] ERR2 failed | 异常 ValueError: boom" in t

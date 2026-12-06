@@ -3,7 +3,8 @@ import os
 
 from ..core.paths import emit
 from ..ncbi.eutils import load_identity
-from . import backends, envprobe
+from . import envprobe
+from .backends import legacy as backends
 
 ENGINE_EXE = (("aria2", "aria2c"), ("axel", "axel"), ("curl", "curl"), ("wget", "wget"))
 

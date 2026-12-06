@@ -13,7 +13,6 @@ SHIMS = {  # 旧路径 -> 新路径 (P6 删除)
     "classify": "catalog.classify",
     "typedict": "catalog.typedict",
     "source": "catalog.source",
-    "fetch.runinfo_file": "catalog.runinfo_file",
     "taxa.cache": "taxonomy.cache",
     "taxa.dump": "taxonomy.dump",
     "taxa.lineage": "taxonomy.lineage",
@@ -36,7 +35,7 @@ SHIMS = {  # 旧路径 -> 新路径 (P6 删除)
     "exceptions": "core.exceptions", "layout": "core.layout", "project": "core.project", "runlog": "core.runlog",
     "progress": "core.progress", "paths": "core.paths", "config": "core.config", "tool_env": "core.tool_env",
     "io.tsv": "core.io.tsv", "io.xlsx": "core.io.xlsx", "io.intable": "core.io.intable",
-    "io.sheets": "core.io.sheets", "fetch.procs": "core.procs",
+    "io.sheets": "core.io.sheets",
 }
 DYNAMIC_WHITELIST = {"cli/parser.py"}      # P5 前 command_module 仍用 importlib
 STDLIB = set(sys.stdlib_module_names) if hasattr(sys, "stdlib_module_names") else None
@@ -125,7 +124,7 @@ def test_shims_are_same_module_object():
         assert a is b, old
 
 
-LAYER = {"core": 0, "ncbi": 1, "taxonomy": 2, "catalog": 3, "curate": 4, "fetch": 5, "cli": 6}
+LAYER = {"core": 0, "ncbi": 1, "taxonomy": 2, "catalog": 3, "curate": 4, "acquire": 5, "cli": 6}
 TOP_LEVEL_LAYER = {"configcmd": 6, "__main__": 6, "__init__": 0}     # 顶层单文件模块; 旧路径垫片不在此列
 
 
@@ -141,13 +140,13 @@ def shim_files():
 
 
 def test_layers_import_only_downward():
-    """规则 1: 一层只 import 更低层 (同层允许; 同层环由下一条查). 当前强制 L0–L4; fetch / cli 在 P3 后加."""
+    """规则 1: 一层只 import 更低层 (同层允许; 同层环由下一条查). 强制 L0–L5; cli 在 P5 后加."""
     bad = []
     for p in py_files():
         if p in shim_files():
             continue
         me = layer_of(modname(p))
-        if me is None or me > 4:
+        if me is None or me > 5:
             continue
         for m, ln in imports(p):
             lo = layer_of(m)
@@ -161,12 +160,12 @@ def _lower_files():
         if p in shim_files():
             continue
         me = layer_of(modname(p))
-        if me is not None and me <= 4:
+        if me is not None and me <= 5:
             yield p
 
 
 def test_no_module_cycles_in_l0_l4():
-    """规则 1b: L0–L4 的模块级 import 图无环 (Tarjan SCC)."""
+    """规则 1b: L0–L5 的模块级 import 图无环 (Tarjan SCC)."""
     mods = {modname(p): p for p in _lower_files()}
     g = {}
     for name, p in mods.items():
@@ -207,7 +206,7 @@ def test_no_module_cycles_in_l0_l4():
 
 
 def test_no_lazy_imports_in_l0_l4():
-    """规则 2: L0–L4 不在函数体内 import (导入全部在模块顶部)."""
+    """规则 2: L0–L5 不在函数体内 import (导入全部在模块顶部)."""
     bad = []
     for p in _lower_files():
         for fn in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
@@ -216,6 +215,26 @@ def test_no_lazy_imports_in_l0_l4():
                     if isinstance(n, (ast.Import, ast.ImportFrom)):
                         bad.append(f"{p.relative_to(SRC)}:{n.lineno}")
     assert sorted(set(bad)) == [], bad
+
+
+def test_no_noqa_f401_reexports():
+    """规则 4: 不靠 noqa F401 做再导出."""
+    bad = [f"{p.relative_to(SRC)}:{i}" for p in py_files() if p not in shim_files()
+           for i, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if "noqa" in ln and "F401" in ln]
+    assert bad == [], bad
+
+
+def test_module_size_limits():
+    """规则 8: 单文件 ≤450 行 (engine ≤500; backends/legacy 为 P4 前的临时豁免)."""
+    exempt = {"acquire/backends/legacy.py": 700}
+    bad = []
+    for p in py_files():
+        rel = p.relative_to(SRC).as_posix()
+        limit = exempt.get(rel, 500 if rel == "acquire/engine.py" else 450)
+        n = len(p.read_text(encoding="utf-8").splitlines())
+        if n > limit:
+            bad.append(f"{rel}: {n} > {limit}")
+    assert bad == [], bad
 
 
 def test_sample_cols_contract():

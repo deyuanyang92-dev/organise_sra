@@ -29,6 +29,7 @@ import contextlib
 import sys
 
 from .. import __version__
+from ..acquire import tablemode
 from ..catalog import source
 from ..core import paths, runlog
 from ..core.args import Config
@@ -93,10 +94,9 @@ def _run_ns(ns, argv):
     if hasattr(ns, "run_identifiers") or hasattr(ns, "taxon"):      # 输入源参数先查, 出错时不建任何文件
         source.preflight(ns, need=ns.cmd in ("inventory", "runinfo", "fetch", "genome"))
     if ns.cmd == "download":                                         # 长读长选项的用法错误同样不建任何文件
-        dl = command_module("download")
-        dl.prepare(ns)
-        dl.check_long_read(ns)
-        rc = dl.ensure_inventory(ns, main)                                 # 表模式且还没盘点: 先 inventory
+        tablemode.prepare(ns)
+        tablemode.validate(ns)
+        rc = tablemode.ensure_inventory(ns, main)                                 # 表模式且还没盘点: 先 inventory
         if rc:
             return rc
     out = outdir_of(ns)

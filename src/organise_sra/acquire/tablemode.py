@@ -14,7 +14,9 @@ from ..core.exceptions import UsageError
 from ..core.io.intable import read_ids
 from ..core.io.tsv import num, read_tsv
 from ..core.paths import data_dir, outdir_of
+from ..curate import select as select_step
 from ..curate import selection
+from . import longread, request
 
 
 def sel_ns(a):
@@ -106,8 +108,6 @@ def _compressed_mib(d, runs, gb):
 
 def run_selection(a):
     """download.run 调用: 筛选 (或取默认清单), 预览 / 确认. -> None = 继续下载 (a.tag 已指向 run 清单), 否则退出码."""
-    from ..curate import select as select_step
-    from . import download
     d = data_dir(a)
     sa = sel_ns(a)
     if selection.given(sa):
@@ -134,14 +134,30 @@ def run_selection(a):
     run_list = [x for x in layout.at(d, f"run_list_{a.tag}.txt").read_text().split() if not x.startswith("#")]
     mib, basis = _compressed_mib(d, run_list, gb)
     if a.dry_run:
-        download.export_plan(a, d, run_list)
+        longread.export_plan(a, d, run_list)
         print("[3/3 下载] --dry-run: 只预览, 不下载数据")
         for line in selection.preview_lines(sel):
             print(line)
         print(f"合计 {len(sel)} 行, 约 {gb:.1f} Gb (碱基); 下载量 {mib / 1024:.1f} GiB ({basis})")
         return 0
     if confirm:
-        download.confirm_long_read(a, mib)
+        longread.confirm_long_read(a, mib)
     print(f"[3/3 下载] run_list_{a.tag}.txt, 约 {gb:.1f} Gb (碱基), 下载量 {mib / 1024:.1f} GiB ({basis})")
     a.type = a.platform = a.max_gb = None                 # 筛选已完成, 后面走普通清单下载
     return None
+
+
+def prepare(a):
+    """cli 与 engine.run 共用 (幂等): 展开 TARGET, 判定表模式并解释 --max-gb."""
+    request.resolve_kingfisher_flag(a)
+    request.apply_target(a)
+    resolve(a)
+    if not a.table_mode and getattr(a, "top", None):
+        raise UsageError(f"--top {a.top} 只用于已盘点目录 / --taxon 的现场筛选; Run / 项目清单模式默认不限量, 要限量请用 --max-project-gb / --max-run-gb")
+
+
+def validate(a):
+    """只看参数的校验: 表模式走 check, 其余走 longread.check_long_read."""
+    if getattr(a, "table_mode", False):
+        return check(a)
+    return longread.check_long_read(a)

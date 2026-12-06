@@ -6,10 +6,11 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
+from organise_sra.acquire import engine
+from organise_sra.acquire import kingfisher as tools
+from organise_sra.cli.commands import download
 from organise_sra.core import tool_env
 from organise_sra.core.exceptions import DataError, UsageError
-from organise_sra.fetch import download
-from organise_sra.fetch import kingfisher as tools
 
 # 假 kingfisher: 按 -r 写成对 fastq.gz; run 名含 FAIL 时退出 1; 记录每次调用的参数
 FAKE = """#!/usr/bin/env python3
@@ -131,7 +132,7 @@ def test_missing_run_list(project, capsys):
 def test_run_files_and_socks_proxy(tmp_path, monkeypatch):
     for n in ("SRR1_1.fastq.gz", "SRR1_2.fastq.gz", "SRR10_1.fastq.gz", "SRR1.log"):
         (tmp_path / n).write_text("x")
-    assert [p.name for p in download.run_files(tmp_path, "SRR1", ["fastq.gz"])] == ["SRR1_1.fastq.gz",
+    assert [p.name for p in engine.run_files(tmp_path, "SRR1", ["fastq.gz"])] == ["SRR1_1.fastq.gz",
                                                                                     "SRR1_2.fastq.gz"]
     monkeypatch.setenv("all_proxy", "socks://127.0.0.1:7890/")
     monkeypatch.setenv("https_proxy", "http://127.0.0.1:7890/")
@@ -207,7 +208,7 @@ def _fake_projects(monkeypatch, mapping, size_mb="10"):
         by = {a: mapping.get(a, []) for a in accs}
         rows = [{"Run": r, "input_bioproject": a, "size_MB": size_mb, "bases": "1000000000"} for a in accs for r in by[a]]
         return rows, by
-    monkeypatch.setattr(download, "bioproject_runs", fake)
+    monkeypatch.setattr(engine, "bioproject_runs", fake)
 
 
 def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
@@ -262,7 +263,7 @@ def test_project_query_error_fails(project, tmp_path, monkeypatch, capsys):
 
     def boom(eu, accs, *_, **kw):
         raise EutilsError("HTTP 500")
-    monkeypatch.setattr(download, "bioproject_runs", boom)
+    monkeypatch.setattr(engine, "bioproject_runs", boom)
     assert download.main(["--name", TAXON, "-p", "PRJEB1", "--kingfisher-bin", fake_kf(tmp_path), "--no-check"]) == 1
     assert "失败" in capsys.readouterr().out
 

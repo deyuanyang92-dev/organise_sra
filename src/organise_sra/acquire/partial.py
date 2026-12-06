@@ -19,9 +19,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from ..core import procs
+from ..core import procs, tool_env
 from ..core.exceptions import DataError, UsageError
-from . import backends
+from .backends import legacy as backends
 
 MODES = ["auto", "ena-stream", "sra-chunks"]
 META_API = ("https://www.ebi.ac.uk/ena/portal/api/filereport?accession={run}&result=read_run"
@@ -357,7 +357,7 @@ def download_partial(run, a, fq, history, row, done, write_done, run_files, gb):
         return row
     mode = resolve_mode(spec, meta)
     row["partial_mode"] = mode
-    exe = backends.find_tool("fastq-dump", a.conda_env or a.kingfisher_bin) if mode == "sra-chunks" else None
+    exe = tool_env.find_tool("fastq-dump", a.conda_env or a.kingfisher_bin) if mode == "sra-chunks" else None
     try:
         if a.dry_run:
             row.update(status="dry_run", note=describe(run, spec, mode, meta, fq, exe)

@@ -28,13 +28,13 @@ import urllib.request
 from pathlib import Path
 from time import sleep
 
-from ..core import procs
-from ..core import progress as progress_mod
-from ..core.exceptions import UsageError
-from ..core.tool_env import DEFAULTS, NAMED_ENVS, TOOLS, conda_bases, discover, env_for, find_tool  # noqa: F401
-from . import downloaders, sources
-from .downloaders import ENGINES
-from .kingfisher import find_kingfisher
+from ...core import procs
+from ...core import progress as progress_mod
+from ...core.exceptions import UsageError
+from ...core.tool_env import env_for
+from .. import downloaders, sources
+from ..downloaders import ENGINES
+from ..kingfisher import find_kingfisher
 
 BACKENDS = [*ENGINES, "sra-tools", "kingfisher", "iseq"]
 # 原生直连下载 (HTTPS 引擎) 在前, kingfisher / iseq / sra-tools 在后 (它们也是原生下载失败后的回退, 见 fallbacks);

@@ -6,8 +6,9 @@
 下载命令也可用 download --check-env 做同样的检查. 结果缓存在 <缓存目录>/env_probe.json (6 小时).
 """
 import json
+import os
 
-from ..core import config
+from ..core import config, tool_env
 from ..core.args import parse_strict
 from ..core.tool_env import DOWNLOAD_DEFAULTS
 from ..ncbi.eutils import identity_sources, mask_key
@@ -48,9 +49,6 @@ def config_lines(all_config=False):
 
 def resolution_lines(conda_env=None, kingfisher_bin=None):
     """默认下载后端 (来源 default / config) 与 conda_env / kingfisher 的完整解析: 环境名、目录、bin/kingfisher、可执行状态."""
-    import os
-
-    from ..core import tool_env
     dl = config.read()["download"]
     cfg_be = dl.get("backend")
     lines = ["默认下载后端: " + (f"{cfg_be} [config]" if cfg_be else "auto [default]")]

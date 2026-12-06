@@ -9,9 +9,11 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
+from organise_sra.acquire import engine
+from organise_sra.acquire.backends import legacy as backends
+from organise_sra.cli.commands import download
 from organise_sra.core import tool_env
 from organise_sra.core.exceptions import UsageError
-from organise_sra.fetch import backends, download
 
 RUN = "SRR100"
 GZ1 = gzip.compress(b"@r\nACGT\n+\nIIII\n" * 50)
@@ -118,7 +120,7 @@ def test_ena_files_https_md5_bytes():
 
 
 def tools(**have):
-    t = dict.fromkeys(backends.TOOLS)
+    t = dict.fromkeys(tool_env.TOOLS)
     t.update({k.replace("_", "-"): "/x/" + k for k in have})
     return t
 
@@ -147,8 +149,8 @@ def test_find_tool_looks_in_conda_env(tmp_path, monkeypatch):
     (b / "aria2c").chmod(0o755)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setattr(tool_env, "conda_bases", lambda: [tmp_path / "conda"])
-    assert backends.find_tool("aria2c") == str(b / "aria2c")
-    assert backends.find_tool("no-such-tool-xyz") is None
+    assert tool_env.find_tool("aria2c") == str(b / "aria2c")
+    assert tool_env.find_tool("no-such-tool-xyz") is None
 
 
 def test_prepare_file_cases(tmp_path):
@@ -336,7 +338,7 @@ def test_run_pool_exception_isolated_and_interrupt():
         if r == "B":
             raise RuntimeError("boom")
         return {"Run": r, "status": "done"}
-    rows, intr = download.run_pool(["A", "B", "C"], work, 3)
+    rows, intr = engine.run_pool(["A", "B", "C"], work, 3)
     assert [r["status"] for r in rows] == ["done", "failed", "done"] and not intr and "boom" in rows[1]["note"]
 
     from organise_sra.core import procs
@@ -344,7 +346,7 @@ def test_run_pool_exception_isolated_and_interrupt():
     def stopping(r):                       # 第 1 个 run 完成时收到 Ctrl-C: 其余不再派发
         procs.STOP.set()
         return {"Run": r, "status": "done"}
-    rows, intr = download.run_pool(["A", "B", "C"], stopping, 1)
+    rows, intr = engine.run_pool(["A", "B", "C"], stopping, 1)
     assert intr and [r["status"] for r in rows] == ["done", "interrupted", "interrupted"]
 
 

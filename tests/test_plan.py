@@ -6,7 +6,7 @@ from pathlib import Path
 
 from test_backends import RUN, fake, fq, go  # noqa: F401
 
-from organise_sra.fetch import plan as plan_mod
+from organise_sra.acquire import plan as plan_mod
 
 PLAN = Path("state") / "download_plan.json"
 

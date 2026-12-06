@@ -12,8 +12,8 @@ COMMANDS = [
     ("inventory", None), ("fetch", "catalog.runinfo_file"), ("lineage", "curate.reports.lineage"), ("genome", "curate.reports.genome"),
     ("runinfo", "catalog.runinfo"), ("annotate", "catalog.annotate"), ("taxonomy", "catalog.taxonomy_step"),
     ("table", "catalog.table"), ("select", "curate.select"), ("brief", "curate.reports.brief"), ("dist", "curate.reports.dist"),
-    ("result", "curate.reports.result"), ("worms", "taxonomy.worms"), ("download", "fetch.download"),
-    ("tools", "fetch.doctor"), ("doctor", "fetch.doctor"), ("config", "configcmd"), ("clean", "curate.clean"), ("taxa", "curate.taxa.command"),
+    ("result", "curate.reports.result"), ("worms", "taxonomy.worms"), ("download", "cli.commands.download"),
+    ("tools", "acquire.doctor"), ("doctor", "acquire.doctor"), ("config", "configcmd"), ("clean", "curate.clean"), ("taxa", "curate.taxa.command"),
 ]
 HELPS = {
     "inventory": "盘点一个类群的 SRA: runinfo→annotate→taxonomy→table→select→brief→dist (不下载; --worms 时 taxonomy 后加 worms)",

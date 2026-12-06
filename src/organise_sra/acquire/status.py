@@ -8,7 +8,7 @@ from pathlib import Path
 from ..core.io.tsv import write_list, write_tsv
 from ..core.paths import summary
 from . import merge
-from .runner import read_done
+from .pool import read_done
 
 STATUS_COLS = ["Run", "status", "method", "seconds", "size_Gb", "files", "note", "partial_mode", "partial_target",
                "source_failures"]                # source_failures: 失败 run 在回退链上每个源的失败原因 "源: 原因 | 源: 原因"

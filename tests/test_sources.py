@@ -8,10 +8,12 @@ import pytest
 from conftest import TAXON
 from test_backends import FAKE_FQD, FAKE_PREFETCH, FILES, GZ1, RUN, ena_tsv, go
 
-from organise_sra.core import config
+from organise_sra.acquire import downloaders, sources
+from organise_sra.acquire.backends import legacy as backends
+from organise_sra.cli.commands import download
+from organise_sra.core import config, tool_env
 from organise_sra.core.args import parse_strict
 from organise_sra.core.exceptions import UsageError
-from organise_sra.fetch import backends, download, downloaders, sources
 
 SRA = b"SRA-CONTENT" * 100
 SRA_MD5 = hashlib.md5(SRA).hexdigest()
@@ -132,7 +134,7 @@ def ns(**kw):
 
 
 def tl(*have):
-    t = dict.fromkeys(backends.TOOLS)
+    t = dict.fromkeys(tool_env.TOOLS)
     t.update({k: "/x/" + k for k in have})
     return t
 
@@ -266,7 +268,7 @@ def write_cfg(tmp_path, monkeypatch, body):
 
 def test_config_layers_cli_over_config_over_defaults(tmp_path, monkeypatch):
     a = parsed([])
-    assert (a.jobs, a.source, a.max_rate) == (backends.DEFAULTS["jobs"], "auto", None)          # 内置默认
+    assert (a.jobs, a.source, a.max_rate) == (tool_env.DEFAULTS["jobs"], "auto", None)          # 内置默认
     write_cfg(tmp_path, monkeypatch, {"download": {"jobs": 9, "source": "aws-http", "max_rate": "30M", "min_free_gb": 7}})
     a = parsed([])
     assert (a.jobs, a.source, a.max_rate, a.min_free_gb) == (9, "aws-http", "30M", 7.0)         # 配置覆盖默认
