@@ -7,9 +7,9 @@
 清理后 brief/dist/select 需先重跑 table.
 """
 
-from . import layout
-from .cli.parser import parse_strict
-from .paths import add_common, add_project_dir, data_dir, summary
+from .core import layout
+from .core.args import parse_strict
+from .core.paths import add_common, add_project_dir, data_dir, summary
 
 REMOVABLE = ["table.tsv", "samples.tsv", "species_summary.tsv", "table.stamp.json"]
 

@@ -6,8 +6,8 @@ from test_select import COLS, r
 
 from organise_sra import contract
 from organise_sra.cli import main as cli
-from organise_sra.exceptions import DataError
-from organise_sra.io.tsv import read_tsv, write_tsv
+from organise_sra.core.exceptions import DataError
+from organise_sra.core.io.tsv import read_tsv, write_tsv
 
 TAX = {"family": "F", "genus": "G", "species": "G s", "id_level_derived": "species"}
 

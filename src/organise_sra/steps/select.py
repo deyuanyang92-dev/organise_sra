@@ -17,12 +17,13 @@ fill 由次优项目补齐并标 fill_from_other_project; each 每个项目各�
 纯 SRA 清单: --export-runs 清单.txt, 或 --export-runs - 输出到标准输出 (日志转标准错误), 可接 organise-sra download - / kingfisher / prefetch.
 输入: table.tsv. 输出: lists/selected_<tag>.tsv, lists/run_list_<tag>.txt (没有选中的 run 时清单不写)
 """
-from .. import exportruns, layout
-from ..cli.parser import parse_strict
+from .. import exportruns
 from ..contract import load_table
-from ..io.tsv import num, write_list, write_tsv
-from ..paths import add_common, add_project_dir, data_dir, summary, table_path
-from ..runlog import info
+from ..core import layout
+from ..core.args import parse_strict
+from ..core.io.tsv import num, write_list, write_tsv
+from ..core.paths import add_common, add_project_dir, data_dir, summary, table_path
+from ..core.runlog import info
 from ..selection import add_selection_options, auto_tag, condition_text, params, run_ids, select_units
 from ..wormsmap import add_worms_argument, load_worms, wants_worms
 

@@ -16,11 +16,12 @@ import sys
 from pathlib import Path
 
 from .. import source
-from ..cli.parser import parse_strict
-from ..exceptions import DataError, UsageError
-from ..io.tsv import write_tsv
+from ..core.args import parse_strict
+from ..core.exceptions import DataError, UsageError
+from ..core.io.tsv import write_tsv
+from ..core.paths import add_ncbi
 from ..ncbi.eutils import Eutils
-from ..paths import add_ncbi, identity
+from ..ncbi.options import identity
 from . import dump, inputs, table_mode
 from .lineage import FIELDS, Resolver
 from .options import add_taxonomy_arguments

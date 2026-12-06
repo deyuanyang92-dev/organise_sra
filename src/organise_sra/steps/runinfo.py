@@ -22,13 +22,15 @@ import json
 import time
 from pathlib import Path
 
-from .. import layout, source
-from ..cli.parser import parse_strict
-from ..io.tsv import columns, read_tsv, write_list, write_tsv
+from .. import source
+from ..core import layout
+from ..core.args import parse_strict
+from ..core.io.tsv import columns, read_tsv, write_list, write_tsv
+from ..core.paths import add_common, data_dir, name_of, summary, today
+from ..core.progress import query_progress
 from ..ncbi.eutils import Eutils, EutilsError, resolve_taxid
+from ..ncbi.options import identity
 from ..ncbi.parse import parse_runinfo
-from ..paths import add_common, data_dir, identity, name_of, summary, today
-from ..progress import query_progress
 from ..source import add_source_arguments
 
 BATCH = 200

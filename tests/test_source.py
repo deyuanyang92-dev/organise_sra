@@ -5,7 +5,7 @@ from pathlib import Path
 from conftest import FIX, TAXON, fake_eutils
 
 from organise_sra.cli import main as cli
-from organise_sra.io.intable import Ids, read_ids
+from organise_sra.core.io.intable import Ids, read_ids
 from organise_sra.steps import runinfo as step
 
 ENA = (FIX / "ena" / "PRJEB53560.ena.tsv").read_text(encoding="utf-8")

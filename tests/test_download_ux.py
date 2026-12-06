@@ -1,8 +1,8 @@
 """download 的 kingfisher 同名参数 (-f/-t/-m/-o/--download-threads) 与 TARGET 位置参数."""
 import pytest
 
-from organise_sra.cli.parser import parse_strict
-from organise_sra.exceptions import UsageError
+from organise_sra.core.args import parse_strict
+from organise_sra.core.exceptions import UsageError
 from organise_sra.fetch import download
 
 

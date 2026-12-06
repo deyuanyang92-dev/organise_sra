@@ -5,12 +5,13 @@ import stat
 import pytest
 from test_select import COLS, r
 
-from organise_sra import config, configcmd, selection, tool_env
+from organise_sra import configcmd, selection
 from organise_sra.cli import main as cli
-from organise_sra.cli.parser import namespace_for
-from organise_sra.exceptions import UsageError
+from organise_sra.core import config, tool_env
+from organise_sra.core.args import namespace_for
+from organise_sra.core.exceptions import UsageError
+from organise_sra.core.io.tsv import write_list, write_tsv
 from organise_sra.fetch import doctor, download, kingfisher
-from organise_sra.io.tsv import write_list, write_tsv
 
 
 def P(**kw):

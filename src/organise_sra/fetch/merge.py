@@ -10,8 +10,8 @@ import os
 import shutil
 from pathlib import Path
 
-from ..exceptions import DataError, UsageError
-from ..io.tsv import read_tsv, write_tsv
+from ..core.exceptions import DataError, UsageError
+from ..core.io.tsv import read_tsv, write_tsv
 
 MODES = ("none", "sample", "project")
 MANIFEST = "merge_manifest.tsv"

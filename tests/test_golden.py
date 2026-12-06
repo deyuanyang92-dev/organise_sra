@@ -69,7 +69,7 @@ def test_inventory_matches_v060(tmp_path, monkeypatch):
     mine_sel = "".join("\t".join(ln.split("\t")[:-4]) + "\n" for ln in (out / "lists" / "selected_default.tsv").read_text().splitlines())
     assert mine_sel.replace("bulk_RNA", "RNA-Seq") == (compare.BASE / "selected_default.tsv").read_text()
     # 0.7.2: low_data_WGS 删除, category_rule_derived 的措辞变 ("in [0.5,10)" -> "< 10"); 其余列与基线一致
-    from organise_sra.io.tsv import read_tsv
+    from organise_sra.core.io.tsv import read_tsv
     skip = set(DROP) | {"category_rule_derived"}
     mine, base = read_tsv(out / "table.tsv"), read_tsv(compare.BASE / "table.tsv")
     strip = lambda t: [{k: v for k, v in r.items() if k not in skip} for r in t[1]]  # noqa: E731

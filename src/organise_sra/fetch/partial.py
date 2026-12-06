@@ -19,8 +19,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from ..exceptions import DataError, UsageError
-from . import backends, procs
+from ..core import procs
+from ..core.exceptions import DataError, UsageError
+from . import backends
 
 MODES = ["auto", "ena-stream", "sra-chunks"]
 META_API = ("https://www.ebi.ac.uk/ena/portal/api/filereport?accession={run}&result=read_run"

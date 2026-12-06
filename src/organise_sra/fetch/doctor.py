@@ -7,10 +7,10 @@
 """
 import json
 
-from .. import config
-from ..cli.parser import parse_strict
+from ..core import config
+from ..core.args import parse_strict
+from ..core.tool_env import DOWNLOAD_DEFAULTS
 from ..ncbi.eutils import identity_sources, mask_key
-from ..tool_env import DOWNLOAD_DEFAULTS
 from . import envprobe, kingfisher
 
 
@@ -50,7 +50,7 @@ def resolution_lines(conda_env=None, kingfisher_bin=None):
     """默认下载后端 (来源 default / config) 与 conda_env / kingfisher 的完整解析: 环境名、目录、bin/kingfisher、可执行状态."""
     import os
 
-    from .. import tool_env
+    from ..core import tool_env
     dl = config.read()["download"]
     cfg_be = dl.get("backend")
     lines = ["默认下载后端: " + (f"{cfg_be} [config]" if cfg_be else "auto [default]")]

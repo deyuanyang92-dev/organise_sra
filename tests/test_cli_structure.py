@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from organise_sra.cli import main as cli
-from organise_sra.cli.parser import COMMANDS, Config, build_parser
+from organise_sra.cli.parser import COMMANDS, build_parser
+from organise_sra.core.args import Config
 
 NAMES = [n for n, _ in COMMANDS]
 SRC = Path(__file__).resolve().parent.parent / "src" / "organise_sra"
@@ -24,8 +25,8 @@ def test_nineteen_commands():
 
 def test_download_defaults_match_parser():
     """tool_env.DOWNLOAD_DEFAULTS 与 download 解析器默认值一致 (configcmd 不再靠构建解析器取默认值)."""
-    from organise_sra import config, tool_env
-    from organise_sra.cli.parser import namespace_for
+    from organise_sra.core import config, tool_env
+    from organise_sra.core.args import namespace_for
     from organise_sra.fetch import download
     ns = namespace_for(download.add_arguments, "download")
     def norm(v):
@@ -38,7 +39,7 @@ def test_download_defaults_match_parser():
 
 def test_core_modules_do_not_import_fetch():
     """共享核心 (config / tool_env / wormsmap / configcmd / ncbi) 不得反向依赖 fetch 或 reports (无环)."""
-    core = ["config.py", "tool_env.py", "wormsmap.py", "configcmd.py", "ncbi/eutils.py"]
+    core = ["core/config.py", "core/tool_env.py", "wormsmap.py", "configcmd.py", "ncbi/eutils.py"]
     bad = [f for f in core if re.search(r"^\s*(from\s+\.+(fetch|reports)\b|import\s+organise_sra\.(fetch|reports))",
                                         (SRC / f).read_text(encoding="utf-8"), re.M)]
     assert bad == []
@@ -101,7 +102,7 @@ def test_no_log_writes_no_run_log(project):
 def test_add_parser_only_in_factory():
     hits = [str(p.relative_to(SRC)) for p in SRC.rglob("*.py")
             for line in p.read_text(encoding="utf-8").splitlines() if "add_parser(" in line]
-    assert hits == ["cli/parser.py"]
+    assert hits == ["core/args.py"]
 
 
 def test_no_parse_known_args_in_src():

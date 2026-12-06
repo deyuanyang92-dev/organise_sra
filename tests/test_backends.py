@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
-from organise_sra import tool_env
-from organise_sra.exceptions import UsageError
+from organise_sra.core import tool_env
+from organise_sra.core.exceptions import UsageError
 from organise_sra.fetch import backends, download
 
 RUN = "SRR100"
@@ -339,7 +339,7 @@ def test_run_pool_exception_isolated_and_interrupt():
     rows, intr = download.run_pool(["A", "B", "C"], work, 3)
     assert [r["status"] for r in rows] == ["done", "failed", "done"] and not intr and "boom" in rows[1]["note"]
 
-    from organise_sra.fetch import procs
+    from organise_sra.core import procs
 
     def stopping(r):                       # 第 1 个 run 完成时收到 Ctrl-C: 其余不再派发
         procs.STOP.set()

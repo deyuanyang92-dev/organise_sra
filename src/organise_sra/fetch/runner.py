@@ -16,8 +16,8 @@ import threading
 import time
 from pathlib import Path
 
-from .. import progress
-from . import backends, downloaders, partial, procs
+from ..core import procs, progress
+from . import backends, downloaders, partial
 from .kingfisher import child_env
 
 LOCK = threading.Lock()          # 进度输出、下载历史、统计

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
-from organise_sra.exceptions import DataError, UsageError
+from organise_sra.core.exceptions import DataError, UsageError
 from organise_sra.fetch import backends, download, partial
 
 RUN = "ERR100"

@@ -28,10 +28,11 @@ import urllib.request
 from pathlib import Path
 from time import sleep
 
-from .. import progress as progress_mod
-from ..exceptions import UsageError
-from ..tool_env import DEFAULTS, NAMED_ENVS, TOOLS, conda_bases, discover, env_for, find_tool  # noqa: F401
-from . import downloaders, procs, sources
+from ..core import procs
+from ..core import progress as progress_mod
+from ..core.exceptions import UsageError
+from ..core.tool_env import DEFAULTS, NAMED_ENVS, TOOLS, conda_bases, discover, env_for, find_tool  # noqa: F401
+from . import downloaders, sources
 from .downloaders import ENGINES
 from .kingfisher import find_kingfisher
 

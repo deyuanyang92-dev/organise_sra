@@ -8,8 +8,8 @@
   organise-sra lineage samples.tsv --with-metadata        # 另跑 annotate + table, 得到完整元数据与 Excel 总表
 等价于 organise-sra taxa --table <表> ...; 实现见 taxa/table_mode.py.
 """
-from ..cli.parser import parse_strict
-from ..paths import add_ncbi
+from ..core.args import parse_strict
+from ..core.paths import add_ncbi
 from ..taxa import table_mode
 
 

@@ -6,9 +6,9 @@ from test_wormsmap import w
 
 from organise_sra import selection
 from organise_sra.cli import main as cli
-from organise_sra.cli.parser import namespace_for
-from organise_sra.exceptions import UsageError
-from organise_sra.io.tsv import read_tsv, write_tsv
+from organise_sra.core.args import namespace_for
+from organise_sra.core.exceptions import UsageError
+from organise_sra.core.io.tsv import read_tsv, write_tsv
 from organise_sra.selection import expand_types
 
 

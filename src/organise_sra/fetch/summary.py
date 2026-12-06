@@ -1,8 +1,8 @@
 """download 开始前的两段回显: 环境能力摘要 (体检缓存失效时才打印) 与本次生效的配置摘要. -q 时都不打印."""
 import os
 
+from ..core.paths import emit
 from ..ncbi.eutils import load_identity
-from ..paths import emit
 from . import backends, envprobe
 
 ENGINE_EXE = (("aria2", "aria2c"), ("axel", "axel"), ("curl", "curl"), ("wget", "wget"))

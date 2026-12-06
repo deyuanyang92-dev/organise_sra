@@ -7,10 +7,10 @@
 """
 from pathlib import Path
 
-from ..cli.parser import namespace_for
-from ..io.intable import ACC, runs_from_table, tokens
-from ..io.tsv import num, read_tsv, write_tsv
-from ..io.xlsx import write_xlsx
+from ..core.args import namespace_for
+from ..core.io.intable import ACC, runs_from_table, tokens
+from ..core.io.tsv import num, read_tsv, write_tsv
+from ..core.io.xlsx import write_xlsx
 from ..ncbi.parse import RANKS, norm_taxid
 from ..steps import runinfo, taxonomy
 

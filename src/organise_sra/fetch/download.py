@@ -27,10 +27,14 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from .. import config, exportruns, layout, progress, selection, source, typedict
+from .. import exportruns, selection, source, typedict
 from ..classify import add_assay_type, add_long_type, add_rna_type, classify_runs, empty_notice, load_rules, split_empty
-from ..cli.parser import parse_strict
-from ..exceptions import DataError, NotConfirmed, UsageError
+from ..core import config, layout, progress
+from ..core.args import parse_strict
+from ..core.exceptions import DataError, NotConfirmed, UsageError
+from ..core.io.intable import classify, split_cell
+from ..core.io.tsv import columns, num, read_tsv, write_list, write_tsv
+from ..core.paths import add_common, data_dir, outdir_of
 from ..fetch import backends, doctor, downloaders, longread, merge, partial, status, tablemode
 from ..fetch import plan as plan_mod
 from ..fetch import summary as summary_mod
@@ -50,11 +54,9 @@ from ..fetch.runner import (  # noqa: F401  门面: 旧的 download.X 名字与 
     write_done,
 )
 from ..fetch.status import BAD_STATUS, EXIT_BREAKER, STATUS_COLS, run_merge  # noqa: F401
-from ..io.intable import classify, split_cell
-from ..io.tsv import columns, num, read_tsv, write_list, write_tsv
 from ..ncbi.eutils import Eutils, EutilsError
+from ..ncbi.options import identity
 from ..ncbi.parse import parse_runinfo
-from ..paths import add_common, data_dir, identity, outdir_of
 from ..source import add_file_argument, add_list_arguments, add_taxon_arguments
 from ..wormsmap import add_worms_argument
 
@@ -622,7 +624,7 @@ def run(a, eutils=None):
             return 1
         if not a.tag:
             print(f"[06_download] 没有给 --runs / -r / -p 和筛选条件: 使用盘点时的默认清单 {path}")
-        from ..io.intable import read_ids
+        from ..core.io.intable import read_ids
         got = read_ids(path, a.column, a.sheet)
         if got.invalid:
             raise UsageError(f"{path} 有非法 Run / 项目号: " + " ".join(got.invalid[:10]))

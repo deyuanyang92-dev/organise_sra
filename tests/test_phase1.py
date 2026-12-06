@@ -1,7 +1,7 @@
 import datetime
 
-from organise_sra.exceptions import DataError, NotConfirmed, OrganiseSraError, UsageError
-from organise_sra.paths import today
+from organise_sra.core.exceptions import DataError, NotConfirmed, OrganiseSraError, UsageError
+from organise_sra.core.paths import today
 
 
 def test_today_env_override(monkeypatch):

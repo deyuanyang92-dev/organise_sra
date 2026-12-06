@@ -8,9 +8,9 @@ from pathlib import Path
 
 from .. import typedict
 from ..classify import add_long_type, assay_needs_text
-from ..io.tsv import write_list, write_tsv
+from ..core.io.tsv import write_list, write_tsv
+from ..core.paths import emit
 from ..ncbi.parse import parse_sra_packages
-from ..paths import emit
 from ..selection import cap_mib, knapsack, plan_budget  # noqa: F401  (限量纯函数在 selection, 此处保留旧名)
 from ..source import ACC_BATCH
 

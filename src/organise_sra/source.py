@@ -9,8 +9,8 @@
 """
 from pathlib import Path
 
-from .exceptions import DataError, UsageError
-from .io.intable import Ids, classify, read_ids, split_cell
+from .core.exceptions import DataError, UsageError
+from .core.io.intable import Ids, classify, read_ids, split_cell
 from .ncbi.parse import parse_runinfo
 
 DEFAULT_MAX_RUNS = 5000

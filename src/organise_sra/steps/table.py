@@ -10,7 +10,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from .. import layout, typedict
+from .. import typedict
 from ..classify import (
     add_assay_type,
     add_id_level,
@@ -24,11 +24,12 @@ from ..classify import (
     summarize_samples,
     summarize_species,
 )
-from ..cli.parser import parse_strict
-from ..io.sheets import write_report
-from ..io.tsv import read_tsv, write_tsv
+from ..core import layout
+from ..core.args import parse_strict
+from ..core.io.sheets import write_report
+from ..core.io.tsv import read_tsv, write_tsv
+from ..core.paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
 from ..ncbi.parse import norm_taxid
-from ..paths import add_common, add_format, data_dir, name_of, report_dir, summary, today
 
 CAT_SHEETS = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "Hi-C"]
 QC_CATS = ["WGS_metagenomic"]

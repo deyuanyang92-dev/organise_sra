@@ -19,8 +19,8 @@ from .classify import (
     split_empty,
     summarize_samples,
 )
-from .exceptions import UsageError
-from .io.tsv import num
+from .core.exceptions import UsageError
+from .core.io.tsv import num
 from .ncbi.parse import norm_taxid
 
 TYPE_ALIASES = {"RNA": ["bulk_RNA", "scRNA", "spatial_RNA", "long_RNA"], "WGS": ["shallow_WGS", "deep_WGS"],
@@ -86,7 +86,7 @@ def expand_types(spec):
 def type_predicate(types):
     """brief / result 的 --type (名字列表) -> 行判定函数; 与 select 同一套细分类词表 (dist_type + 别名).
     'RNA-Seq' 有歧义 (含单细胞/空间) 报错并提示; category_derived 原值 (如 long_read_WGS) 仍可直接匹配; 其余未知名报错."""
-    from .exceptions import UsageError
+    from .core.exceptions import UsageError
     names, raw = set(), set()
     cats = {norm_type(c) for c in CATEGORY_ORDER}
     for t in types:

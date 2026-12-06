@@ -9,11 +9,12 @@
 """
 import copy
 
-from .. import layout, selection
-from ..exceptions import UsageError
-from ..io.intable import read_ids
-from ..io.tsv import num, read_tsv
-from ..paths import data_dir, outdir_of
+from .. import selection
+from ..core import layout
+from ..core.exceptions import UsageError
+from ..core.io.intable import read_ids
+from ..core.io.tsv import num, read_tsv
+from ..core.paths import data_dir, outdir_of
 
 
 def sel_ns(a):

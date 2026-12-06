@@ -12,7 +12,7 @@ import json
 import os
 from pathlib import Path
 
-from .. import layout
+from ..core import layout
 
 SCHEMA = 1
 NAME = "download_plan.json"

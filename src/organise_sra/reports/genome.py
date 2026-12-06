@@ -29,16 +29,26 @@ import re
 import shlex
 from pathlib import Path
 
-from .. import layout
 from ..classify import long_type
-from ..cli.parser import namespace_for, parse_strict
 from ..contract import load_table
-from ..exceptions import DataError
-from ..io.tsv import num, write_tsv
-from ..io.xlsx import write_xlsx
+from ..core import layout
+from ..core.args import namespace_for, parse_strict
+from ..core.exceptions import DataError
+from ..core.io.tsv import num, write_tsv
+from ..core.io.xlsx import write_xlsx
+from ..core.paths import (
+    add_common,
+    add_project_dir,
+    data_dir,
+    name_of,
+    report_dir,
+    summary,
+    table_path,
+    today,
+)
 from ..ncbi.eutils import Eutils, EutilsError
+from ..ncbi.options import identity
 from ..ncbi.parse import RANKS, norm_taxid
-from ..paths import add_common, add_project_dir, data_dir, identity, name_of, report_dir, summary, table_path, today
 from ..source import add_source_arguments, forward_attrs
 
 ROLES = ["HiFi", "PacBio", "ONT", "WGS", "HiC", "RNA", "IsoSeq"]

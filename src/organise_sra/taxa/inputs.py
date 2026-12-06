@@ -6,7 +6,7 @@ ENA portal: Run 用 search (每批 50 个), 项目用 filereport; 都带 limit=0
 import urllib.parse
 
 from .. import source
-from ..exceptions import UsageError
+from ..core.exceptions import UsageError
 from ..ncbi.parse import norm_taxid
 
 ENA_FIELDS = "run_accession,tax_id,scientific_name,study_accession"

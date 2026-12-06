@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
-from organise_sra import tool_env
-from organise_sra.exceptions import DataError, UsageError
+from organise_sra.core import tool_env
+from organise_sra.core.exceptions import DataError, UsageError
 from organise_sra.fetch import download
 from organise_sra.fetch import kingfisher as tools
 
@@ -227,7 +227,7 @@ def test_mixed_list_expands_projects(project, tmp_path, monkeypatch, capsys):
 
 
 def test_project_expansion_saves_full_runinfo_and_confirms_big(project, tmp_path, monkeypatch, capsys):
-    from organise_sra.exceptions import NotConfirmed
+    from organise_sra.core.exceptions import NotConfirmed
     project = Path.cwd()
     kf = fake_kf(tmp_path)
     _fake_projects(monkeypatch, {"PRJEB1": ["SRR5", "SRR1"]}, size_mb="400000")      # 2 x 390 GiB

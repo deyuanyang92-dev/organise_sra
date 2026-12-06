@@ -1,7 +1,7 @@
 """下载 / 查询阶段的终端进度与报错输出 (离线)."""
 import io
 
-from organise_sra import progress
+from organise_sra.core import progress
 from organise_sra.fetch import download
 from organise_sra.fetch.reporter import STREAK, Reporter, split_method
 

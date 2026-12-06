@@ -4,7 +4,7 @@ import re
 import sys
 from pathlib import Path
 
-from .exceptions import UsageError
+from .core.exceptions import UsageError
 
 HERE = Path(__file__).resolve().parent
 PRESET_COLUMNS = ["category_derived", "long_type_derived", "rna_type_derived", "platform_type_derived", "LibraryStrategy", "LibrarySource",

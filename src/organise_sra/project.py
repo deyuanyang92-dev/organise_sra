@@ -1,31 +1,6 @@
-"""项目目录的缺省推断 (design v2 6): 没给 -o 与项目名时, 当前目录有 runinfo.tsv 就用当前目录;
-否则取唯一的 *_sra 子目录; 有多个时报用法错误 (退出码 2) 并列出它们; 都没有返回 None.
-"""
-import json
-from pathlib import Path
+"""兼容垫片：仅供测试过渡，P6 删除。src 内禁止 import 本路径（test_architecture 规则 12）。"""
+import sys
 
-from . import layout
-from .exceptions import UsageError
+from organise_sra.core import project as _m
 
-
-def detect(cwd="."):
-    cwd = Path(cwd)
-    if (cwd / "runinfo.tsv").exists():
-        return cwd
-    subs = sorted(p for p in cwd.glob("*_sra") if p.is_dir())
-    if len(subs) > 1:
-        raise UsageError("当前目录有多个项目目录: " + " ".join(p.name for p in subs)
-                         + "\n请用 --name 或 -o 指定其中一个")
-    return subs[0] if subs else None
-
-
-def name_of(d):
-    """项目目录的项目名: manifest.json 里的 taxon, 缺则取目录名 (去掉 _sra 后缀)."""
-    try:
-        t = json.loads(layout.at(d, "manifest.json").read_text(encoding="utf-8")).get("taxon")
-    except (OSError, ValueError):
-        t = None
-    if t:
-        return t
-    n = Path(d).resolve().name
-    return n[:-4] if n.endswith("_sra") else n
+sys.modules[__name__] = _m

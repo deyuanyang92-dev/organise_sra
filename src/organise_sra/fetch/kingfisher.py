@@ -13,10 +13,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .. import config
-from ..cli.parser import parse_strict
-from ..exceptions import UsageError
-from ..tool_env import ASCP_KEYS, ascp_key, conda_bases, env_prefix, find_tool  # noqa: F401
+from ..core import config
+from ..core.args import parse_strict
+from ..core.exceptions import UsageError
+from ..core.tool_env import ASCP_KEYS, ascp_key, conda_bases, env_prefix, find_tool  # noqa: F401
 from . import envprobe
 
 ASCP_HOST = ("fasp.sra.ebi.ac.uk", 33001)          # ENA 官方 Aspera 端点

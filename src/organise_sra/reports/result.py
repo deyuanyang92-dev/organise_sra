@@ -7,12 +7,22 @@ species keeps the NCBI name for records that are only identified to genus (e.g. 
 family / genus / species of species-level records use the WoRMS accepted name, records WoRMS did not match keep NCBI names.
 """
 
-from ..cli.parser import parse_strict
 from ..contract import load_table
-from ..io.sheets import write_report
-from ..io.tsv import write_tsv
+from ..core.args import parse_strict
+from ..core.io.sheets import write_report
+from ..core.io.tsv import write_tsv
+from ..core.paths import (
+    add_common,
+    add_format,
+    add_project_dir,
+    data_dir,
+    name_of,
+    report_dir,
+    summary,
+    table_path,
+    today,
+)
 from ..ncbi.parse import norm_taxid
-from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, table_path, today
 from ..selection import type_predicate
 from ..wormsmap import EXTRA_COLS, add_worms_argument, apply_row, load_worms, wants_worms
 

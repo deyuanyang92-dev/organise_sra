@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-from ..exceptions import UsageError
+from ..core.exceptions import UsageError
 
 ENGINES = ["aria2", "axel", "curl", "wget", "urllib"]
 EXE = {"aria2": "aria2c", "axel": "axel", "curl": "curl", "wget": "wget", "urllib": "python"}

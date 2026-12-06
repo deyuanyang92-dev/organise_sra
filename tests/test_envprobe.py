@@ -7,8 +7,8 @@ from argparse import Namespace
 import pytest
 from conftest import REAL_PREFLIGHT
 
-from organise_sra import paths, tool_env
-from organise_sra.cli.parser import namespace_for
+from organise_sra.core import paths, tool_env
+from organise_sra.core.args import namespace_for
 from organise_sra.fetch import doctor, download, envprobe, summary
 
 ALL = {t: f"/fake/bin/{t}" for t in ("aria2c", "curl", "wget", "prefetch", "fasterq-dump", "pigz", "gzip")}
@@ -181,7 +181,7 @@ def test_find_kingfisher_matches_doctor_lookup(monkeypatch, tmp_path):
     import os
     import shutil
 
-    from organise_sra import config
+    from organise_sra.core import config
     from organise_sra.fetch import backends, kingfisher
     base = tmp_path / "conda"
     exe = base / "envs" / "srabench" / "bin" / "kingfisher"
@@ -203,7 +203,7 @@ def test_doctor_kingfisher_consistent_with_fake_path_and_srabench(monkeypatch, t
     """假 PATH (无 kingfisher) + srabench 环境: 真实 locate/probe/doctor/find_kingfisher/check 对 kingfisher 口径一致."""
     import shutil
 
-    from organise_sra import config
+    from organise_sra.core import config
     from organise_sra.fetch import kingfisher
     base = tmp_path / "conda"
     bindir = base / "envs" / "srabench" / "bin"

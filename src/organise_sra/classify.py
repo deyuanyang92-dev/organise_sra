@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from . import typedict
-from .io.tsv import num
+from .core.io.tsv import num
 
 HERE = Path(__file__).resolve().parent
 CATEGORY_ORDER = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "long_read_RNA", "Hi-C",

@@ -20,12 +20,12 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from .. import runlog
 from ..classify import id_level
-from ..cli.parser import parse_strict
-from ..exceptions import DataError
-from ..io.tsv import read_tsv, write_tsv
-from ..paths import add_common, add_project_dir, data_dir, summary
+from ..core import runlog
+from ..core.args import parse_strict
+from ..core.exceptions import DataError
+from ..core.io.tsv import read_tsv, write_tsv
+from ..core.paths import add_common, add_project_dir, data_dir, summary
 
 URL = "https://www.marinespecies.org/rest/AphiaRecordsByName"
 COLS = ["TaxID", "query_name", "query_level", "AphiaID", "worms_status", "worms_valid_name", "worms_valid_AphiaID",

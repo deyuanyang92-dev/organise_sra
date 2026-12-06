@@ -29,9 +29,11 @@ import argparse
 import contextlib
 import sys
 
-from .. import __version__, paths, runlog, source
-from ..exceptions import OrganiseSraError, UsageError
-from .parser import INVENTORY_STEPS, Config, build_parser, command_module
+from .. import __version__, source
+from ..core import paths, runlog
+from ..core.args import Config
+from ..core.exceptions import OrganiseSraError, UsageError
+from .parser import INVENTORY_STEPS, build_parser, command_module
 
 
 def outdir_of(ns):

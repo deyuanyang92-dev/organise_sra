@@ -19,11 +19,11 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import config
-from .cli.parser import StrictParser, subparser
-from .exceptions import UsageError
+from .core import config
+from .core.args import StrictParser, subparser
+from .core.exceptions import UsageError
+from .core.tool_env import DOWNLOAD_DEFAULTS, ascp_key, find_tool
 from .ncbi.eutils import identity_sources, mask_key
-from .tool_env import DOWNLOAD_DEFAULTS, ascp_key, find_tool
 
 ACTIONS = ["path", "show", "init", "get", "set", "unset", "reset"]
 # --detect-tools 与 show 里解析 tools 用的程序名 (配置键 -> 可执行文件名)

@@ -4,7 +4,7 @@ import urllib.parse
 
 from conftest import TAXON
 
-from organise_sra import runlog
+from organise_sra.core import runlog
 from organise_sra.reports import worms
 
 

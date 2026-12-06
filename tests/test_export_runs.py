@@ -5,8 +5,8 @@ import pytest
 from test_select import COLS, r
 
 from organise_sra.cli import main as cli
-from organise_sra.exceptions import UsageError
-from organise_sra.io.tsv import write_list, write_tsv
+from organise_sra.core.exceptions import UsageError
+from organise_sra.core.io.tsv import write_list, write_tsv
 
 
 @pytest.fixture

@@ -3,7 +3,7 @@
 import pytest
 
 from organise_sra import classify, selection, typedict
-from organise_sra.exceptions import UsageError
+from organise_sra.core.exceptions import UsageError
 
 D = typedict.load()
 

@@ -11,10 +11,10 @@
 """
 from pathlib import Path
 
-from .exceptions import DataError
-from .io.tsv import read_tsv
+from .core.exceptions import DataError
+from .core.io.tsv import read_tsv
+from .core.paths import name_of
 from .ncbi.parse import norm_taxid
-from .paths import name_of
 
 EXTRA_COLS = ["class", "order", "worms_environment", "name_source", "ncbi_family", "ncbi_genus", "ncbi_species"]
 UNUSABLE = ("no_match", "no_name", "ambiguous", "valid_not_found", "phylum_mismatch")

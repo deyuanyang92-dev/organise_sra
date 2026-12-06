@@ -4,12 +4,13 @@
 输入: runinfo.tsv   输出: taxonomy.tsv (以 TaxID 为键, 8 列), lists/taxonomy_missing.txt (空则不写)
 查询顺序见 taxa/lineage.py: 本地 taxdump (有才用) -> 缓存 <缓存目录>/taxa.sqlite (90 天) -> NCBI, 联网每 100 个一批, 批间并行.
 """
-from .. import layout
-from ..cli.parser import parse_strict
-from ..io.tsv import read_tsv, write_list, write_tsv
+from ..core import layout
+from ..core.args import parse_strict
+from ..core.io.tsv import read_tsv, write_list, write_tsv
+from ..core.paths import add_common, data_dir, summary
 from ..ncbi.eutils import Eutils, EutilsError
+from ..ncbi.options import identity
 from ..ncbi.parse import RANKS, norm_taxid
-from ..paths import add_common, data_dir, identity, summary
 from ..taxa.lineage import Resolver
 from ..taxa.options import add_taxonomy_arguments
 

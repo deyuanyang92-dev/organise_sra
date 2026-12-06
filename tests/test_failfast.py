@@ -5,7 +5,7 @@ from pathlib import Path
 from test_backends import RUN, fake, fq  # noqa: F401
 from test_progress import mk
 
-from organise_sra import progress
+from organise_sra.core import progress
 from organise_sra.fetch import download
 
 
@@ -88,7 +88,7 @@ def test_cli_breaker_exit_code_message_and_resume_list(project, fake, capsys, mo
 def test_negative_threshold_is_usage_error(project, fake, capsys):  # noqa: F811
     import pytest
 
-    from organise_sra.exceptions import UsageError
+    from organise_sra.core.exceptions import UsageError
     with pytest.raises(UsageError):
         download.main(["--name", "x", "-r", RUN, "--min-free-gb", "0", "--max-consecutive-failures", "-1"])
 

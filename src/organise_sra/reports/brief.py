@@ -6,12 +6,22 @@ species 列只在鉴定到种时填 (id_level_derived=species); 只到属/科的
 --add 的列名取自 table.tsv (Excel 总表 Runs 页的列).
 """
 
-from ..cli.parser import parse_strict
 from ..contract import load_table
-from ..exceptions import UsageError
-from ..io.sheets import write_report
-from ..io.tsv import write_tsv
-from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, table_path, today
+from ..core.args import parse_strict
+from ..core.exceptions import UsageError
+from ..core.io.sheets import write_report
+from ..core.io.tsv import write_tsv
+from ..core.paths import (
+    add_common,
+    add_format,
+    add_project_dir,
+    data_dir,
+    name_of,
+    report_dir,
+    summary,
+    table_path,
+    today,
+)
 from ..selection import type_predicate
 from ..wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms, wants_worms
 

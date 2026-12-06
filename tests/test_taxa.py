@@ -7,7 +7,7 @@ import pytest
 from conftest import FIX, fake_eutils
 
 from organise_sra.cli import main as cli
-from organise_sra.exceptions import DataError
+from organise_sra.core.exceptions import DataError
 from organise_sra.taxa import dump
 from organise_sra.taxa.lineage import Resolver
 

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from conftest import TAXON, fake_eutils
 
-from organise_sra.io.tsv import read_tsv, write_tsv
+from organise_sra.core.io.tsv import read_tsv, write_tsv
 from organise_sra.reports import genome
 
 
@@ -90,7 +90,7 @@ def test_genome_no_argv(project, monkeypatch):
     """genome 调 01-04 步骤时不经过 argparse (parse_args 被禁用仍能跑通)."""
     import argparse
 
-    from organise_sra.cli.parser import parse_strict
+    from organise_sra.core.args import parse_strict
     a = parse_strict(["--name", TAXON, "--taxid", "6340", "--refresh", "--no-assembly"], genome.add_arguments, "genome")
 
     def boom(self, *args, **kw):
@@ -114,7 +114,7 @@ def test_genome_bare_tsv_target_and_no_source_error(tmp_path, monkeypatch):
     """TARGET 可以是裸 table.tsv; 没有 table 也没有输入源 -> 报错并提示 inventory."""
     import pytest
 
-    from organise_sra.exceptions import DataError
+    from organise_sra.core.exceptions import DataError
     monkeypatch.chdir(tmp_path)
     src = tmp_path / "in"
     src.mkdir()

@@ -61,7 +61,7 @@ def _isolated_cache(tmp_path, monkeypatch):
     monkeypatch.delenv("TAXONKIT_DB", raising=False)
     monkeypatch.setattr(_tools, "probe_ascp", lambda *a, **k: False)
     monkeypatch.setattr(_summary, "preflight", lambda *a, **k: None)     # 体检 / 配置摘要有专门测试 (test_envprobe.py), 其余测试不跑
-    import organise_sra.tool_env as _bk
+    import organise_sra.core.tool_env as _bk
     monkeypatch.setattr(_bk, "conda_bases", lambda: [])        # 不去用户真实 conda 环境里找 aria2c / prefetch
     monkeypatch.setattr(_bk, "conda_info_base", lambda: None)   # 也不调真实 conda info --base
 

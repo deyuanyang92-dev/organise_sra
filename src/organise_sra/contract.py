@@ -2,8 +2,8 @@
 
 缺必需列时明确报错并提示重跑 table (不静默退化); 其余注释/阶元列缺失不强检 (命令内按空值处理).
 """
-from .exceptions import DataError
-from .io.tsv import read_tsv
+from .core.exceptions import DataError
+from .core.io.tsv import read_tsv
 
 # 命令 -> 必需列 (全部必须有)
 REQUIRED = {

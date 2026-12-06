@@ -5,7 +5,7 @@
 genus species genetic_code mito_genetic_code lineage_source.
 status: ok | deleted (taxdump 的 delnodes.dmp 里) | not_found. NCBI 查不到的号无法区分已删除与不存在, 一律 not_found.
 """
-from ..exceptions import DataError
+from ..core.exceptions import DataError
 from ..ncbi.parse import LINEAGE_RANKS, parse_taxonomy_records
 from . import dump
 from .cache import Cache

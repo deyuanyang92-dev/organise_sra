@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 from test_backends import RUN, fake, go  # noqa: F401
 
-from organise_sra.fetch import download, procs
+from organise_sra.core import procs
+from organise_sra.fetch import download
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 

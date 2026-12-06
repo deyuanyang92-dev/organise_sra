@@ -5,8 +5,8 @@
 import sys
 from pathlib import Path
 
-from ..io.tsv import write_list, write_tsv
-from ..paths import summary
+from ..core.io.tsv import write_list, write_tsv
+from ..core.paths import summary
 from . import merge
 from .runner import read_done
 

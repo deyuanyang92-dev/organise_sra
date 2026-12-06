@@ -13,13 +13,23 @@ bases=0 (或空) 的 run 不进统计 (只看 bases, 不看 size_MB), 终端提�
 import math
 
 from ..classify import DIST_ORDER, LONG_GENOMIC, dist_type, empty_notice, split_empty  # noqa: F401
-from ..cli.parser import parse_strict
 from ..contract import load_table
-from ..io.sheets import write_report
-from ..io.tsv import num, write_tsv
-from ..io.xlsx import MAX_CELL
+from ..core.args import parse_strict
+from ..core.io.sheets import write_report
+from ..core.io.tsv import num, write_tsv
+from ..core.io.xlsx import MAX_CELL
+from ..core.paths import (
+    add_common,
+    add_format,
+    add_project_dir,
+    data_dir,
+    name_of,
+    report_dir,
+    summary,
+    table_path,
+    today,
+)
 from ..ncbi.parse import norm_taxid
-from ..paths import add_common, add_format, add_project_dir, data_dir, name_of, report_dir, summary, table_path, today
 from ..wormsmap import EXTRA_COLS, add_worms_argument, apply_table, load_worms, wants_worms
 
 NO_GENUS = "(no genus)"

@@ -2,7 +2,7 @@ import pytest
 from conftest import FIX, TAXON
 
 from organise_sra.cli import main as cli
-from organise_sra.exceptions import UsageError
+from organise_sra.core.exceptions import UsageError
 
 
 def test_inventory_runs_seven_steps_offline(project, monkeypatch):

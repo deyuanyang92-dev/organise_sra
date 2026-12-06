@@ -3,7 +3,7 @@ import pytest
 
 from organise_sra import typedict
 from organise_sra.classify import add_rna_type, rna_type
-from organise_sra.exceptions import UsageError
+from organise_sra.core.exceptions import UsageError
 
 
 def r(**kw):

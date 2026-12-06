@@ -11,9 +11,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from ..cli.parser import parse_strict
-from ..io.tsv import read_tsv
-from ..paths import add_name, add_ncbi, name_of
+from ..core.args import parse_strict
+from ..core.io.tsv import read_tsv
+from ..core.paths import add_name, add_ncbi, name_of
 from ..source import add_file_argument, add_list_arguments, add_taxon_arguments
 from ..steps import runinfo
 

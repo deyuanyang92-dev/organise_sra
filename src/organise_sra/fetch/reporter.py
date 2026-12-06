@@ -20,7 +20,7 @@ import time
 from collections import Counter, deque
 from pathlib import Path
 
-from .. import paths, progress
+from ..core import paths, progress
 
 STATUS_SEC = 30          # 非 TTY 汇总行间隔
 TTY_SEC = 1.0            # TTY 刷新间隔

@@ -3,9 +3,9 @@ import pytest
 from conftest import FIX
 
 from organise_sra import classify
-from organise_sra.exceptions import UsageError
+from organise_sra.core.exceptions import UsageError
+from organise_sra.core.io.tsv import write_list
 from organise_sra.fetch import longread
-from organise_sra.io.tsv import write_list
 from organise_sra.ncbi.parse import parse_runinfo, parse_sra_packages
 from organise_sra.reports import genome
 
@@ -93,7 +93,7 @@ def test_write_list_empty_writes_no_file(tmp_path):
 def test_list_mode_outdir_defaults_to_cwd(tmp_path, monkeypatch):
     import argparse
 
-    from organise_sra.paths import outdir_of
+    from organise_sra.core.paths import outdir_of
     monkeypatch.chdir(tmp_path)
     ns = lambda **k: argparse.Namespace(**{"outdir": None, "name": None, "taxon": None, "taxid": None, "query": None,  # noqa: E731
                                            "runs": None, "run_identifiers": None, "bioprojects": None,
@@ -605,7 +605,7 @@ def test_max_run_gb_excludes_big_runs():
 
 
 def test_report_format_writes_tsv_csv(tmp_path):
-    from organise_sra.io.sheets import write_report
+    from organise_sra.core.io.sheets import write_report
     sheets = {"A": (["x", "y"], [{"x": "1", "y": "a\tb"}, {"x": "2", "y": None}]), "B": (["k"], [["v"]])}
     out = write_report(tmp_path / "rep", sheets, "all")
     names = sorted(p.name for p in out)

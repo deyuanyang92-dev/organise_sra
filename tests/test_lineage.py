@@ -2,11 +2,11 @@ import pytest
 from conftest import FIX, fake_eutils
 from test_runinfo import esearch_json
 
-from organise_sra.exceptions import UsageError
-from organise_sra.io import intable
-from organise_sra.io.intable import Ids, read_ids
-from organise_sra.io.tsv import read_tsv
-from organise_sra.io.xlsx import write_xlsx
+from organise_sra.core.exceptions import UsageError
+from organise_sra.core.io import intable
+from organise_sra.core.io.intable import Ids, read_ids
+from organise_sra.core.io.tsv import read_tsv
+from organise_sra.core.io.xlsx import write_xlsx
 from organise_sra.reports import lineage
 from organise_sra.taxa import command as taxa_cmd
 
