@@ -6,8 +6,9 @@ import pytest
 from conftest import TAXON
 from test_download import fake_kf, gz
 
-from organise_sra.exceptions import DataError, UsageError
-from organise_sra.fetch import download, merge
+from organise_sra.acquire import merge
+from organise_sra.cli.commands import download
+from organise_sra.core.exceptions import DataError, UsageError
 
 # run -> (BioSample, BioProject, 布局)
 RUNS = {

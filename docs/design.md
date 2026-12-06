@@ -1,6 +1,6 @@
 # organise_sra 设计文档
 
-版本 0.7.2（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
+版本 0.7.3（2026-12-06，P1–P6 重构：七层架构、10 条命令、config v2；见文末「0.7.3 重构」；以下各节凡写旧命令名处按文末对照表读）；0.7.2（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
 
 ## 1. 定位
 
@@ -63,7 +63,7 @@
 | `lists/selected_<tag>.tsv` / `lists/run_list_<tag>.txt` | 一个样本 / 一个 run | 筛选结果（select 读 `table.tsv`；`category_derived` 为 dist 细分类，如 bulk_RNA、HiFi）；run 清单一行一个，直接给 `kingfisher get --run-identifiers-list` |
 | `reports/*.xlsx` | — | Summary / Samples / shallow_WGS / deep_WGS / long_read_WGS / RNA-Seq / Hi-C / Other / Runs / QC / Query |
 
-### 3.1 分类阶元解析（`taxa/`）
+### 3.1 分类阶元解析（`taxonomy/` 与 `curate/taxa/`）
 
 - 唯一入口 `taxa.lineage.Resolver`：taxdump（SQLite 索引）→ 缓存（`taxa.sqlite`，90 天）→ NCBI efetch（每批 100，批间并行）。`taxonomy` 步骤与 `taxa` 命令共用，`taxonomy.tsv` 仍是 8 列（TaxID, rank_derived, phylum…species），只取 Resolver 记录里的这几个字段。
 - taxdump 不设默认路径：`--taxdump`、`ORGANISE_SRA_TAXDUMP` / `TAXONKIT_DB`、`taxa update-taxdump` 维护的副本（下载 → md5 校验 → 建索引 → 原子替换）。显式给的路径不存在即报错。
@@ -158,7 +158,7 @@ organise-sra doctor [--no-probe --reprobe --json] (别名 tools) | clean
 
 ### 6.0 统一筛选引擎与 download 表模式
 
-`selection.py` 是 `select` 与 `download` 共用的筛选引擎：`params(a)` → `select_units(table, cols, p, worms)`。`--type` 一套词表，不分大小写、`-` 与 `_` 等价。物种键默认 TaxID；`--worms` 时复用 `reports/wormsmap.py` 的合并键（种及种下按 valid_AphiaID）。`--project-policy`：`strict`（默认，每物种锁定最优 BioProject，不跨项目补）、`fill`（不足 N 时由次优项目补，标 `fill_from_other_project`）、`each`（每物种×每项目各取 N；给了 `--group-by` 即此策略）。最优项目得分 `(min(候选数,N), 总Gb, 发布日期, BioProject)`。无 BioSample 的记录保留，`sample_key_kind=run_fallback`；`--require-biosample` 排除。`--sample-runs all|best`，输出列 `runs_in_sample`。显式 `select` 不给 `--tag` 时自动命名（如 `hifi_top3`）；inventory 的清单仍是 `default`。
+`selection.py` 是 `select` 与 `download` 共用的筛选引擎：`params(a)` → `select_units(table, cols, p, worms)`。`--type` 一套词表，不分大小写、`-` 与 `_` 等价。物种键默认 TaxID；`--worms` 时复用 `taxonomy/wormsmap.py` 的合并键（种及种下按 valid_AphiaID）。`--project-policy`：`strict`（默认，每物种锁定最优 BioProject，不跨项目补）、`fill`（不足 N 时由次优项目补，标 `fill_from_other_project`）、`each`（每物种×每项目各取 N；给了 `--group-by` 即此策略）。最优项目得分 `(min(候选数,N), 总Gb, 发布日期, BioProject)`。无 BioSample 的记录保留，`sample_key_kind=run_fallback`；`--require-biosample` 排除。`--sample-runs all|best`，输出列 `runs_in_sample`。显式 `select` 不给 `--tag` 时自动命名（如 `hifi_top3`）；inventory 的清单仍是 `default`。
 
 `download` 表模式（`fetch/tablemode.py`）：没有 `-r/-p/--runs/--runinfo-file/--long-read`，已知项目目录（位置参数、`-o`、`--name`、`--taxon`），且给了 `--taxon/--taxid` 或任一筛选条件时触发。无 `table.tsv` 且给了 `--taxon` 先自动跑 `inventory`（透传 `--worms` 与 NCBI 身份），终端标「盘点 → 筛选 → 下载」；`--dry-run` 只打印 物种 | BioProject | 类型 | 样本 | Run | Gb 预览；没有筛选条件时读 `lists/run_list_default.txt` 并提示。确认总量沿用 `--confirm-gb` 与 `--yes`（非交互须 `--yes`，否则退出码 3）。表模式里 `--max-gb` 是单样本上限；`--max-project-gb`、`--long-read`、`--max-run-gb`、`--over-limit`、`--include-unknown`、`--runinfo-file` 与之互斥（退出码 2）。
 
@@ -218,18 +218,18 @@ organise-sra doctor [--no-probe --reprobe --json] (别名 tools) | clean
 | F14 | download 记录日志起始 offset，只解析本次尝试新增的部分 |
 | 其他 | table 指纹补全；annotate 补取失败写日志；空清单不写；非 run 号条目非零退出；lineage 补公共参数；`--dry-run` 不要求 kingfisher；`lineage` 的 `--ncbi-proxy`；genome 不再用 argparse 旧入口 |
 
-### 7.2 模块结构（0.7.0）
+### 7.2 模块结构（0.7.3 重构进行中: P1–P2 已落地）
 
 ```
-src/organise_sra/
-  cli/        main.py (入口、退出码) parser.py (子命令工厂, 严格解析)
-  source.py   输入源参数组与解析     project.py 项目目录推断     layout.py 目录分层
-  steps/      runinfo annotate taxonomy table select     每步 run(project, cfg), 抛领域异常, 只有 cli 转退出码
-  reports/    brief dist result worms genome lineage
-  fetch/      download backends (--source 回退链、--backend 解析) downloaders (HTTPS 引擎) sources (SDL/ENA 解析) config (config.json) kingfisher longread (long-read 选择) runinfo_file
-  ncbi/       eutils (唯一的 NCBI 出口) parse
-  io/         tsv xlsx intable
-  classify.py rules.json  runlog.py (RunLogger 实例, contextvars 传递, 取代全局状态)  exceptions.py  clean.py
+src/organise_sra/            层级: 只允许 import 更低层 (tests/test_architecture.py 强制 L0–L4)
+  core/      L0  args config exceptions io/(tsv xlsx intable sheets) layout paths procs progress project runlog tool_env
+  ncbi/      L1  eutils (唯一的 NCBI 出口) parse options
+  taxonomy/  L2  cache dump lineage options names worms wormsmap
+  catalog/   L3  runinfo annotate taxonomy_step table classify typedict source runinfo_file categories rules.json typedict.json
+  curate/    L4  pipeline (run_step / run_inventory) select selection contract exportruns clean reports/(brief dist result genome lineage) taxa/(command inputs table_mode)
+  fetch/     L5  download backends downloaders sources config kingfisher longread tablemode (P3/P4 再拆)
+  cli/       L6  main.py (入口、退出码) parser.py (子命令工厂, 严格解析); configcmd.py
+  旧路径垫片 (steps/ reports/ taxa/ 及顶层旧文件) 仅供测试过渡, P6 删除
 ```
 
 ## 8. 路线图
@@ -305,3 +305,22 @@ yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`�
 | 29 | 一次性大重构，升 0.7.0；不兼容 0.6，不写兼容层与迁移 | 用户 2026-12-04 | ✅ 0.7.0 |
 | 30 | download 默认不限量（保留 `--confirm-gb`）；`select --all`；`--kingfisher`；`config set conda_env / backend`；doctor 显示默认后端与环境解析；统一称 Run | 用户 2026-12-06 | ✅ 0.7.2 |
 | 30 | 按 BioProject 取 HiFi/ONT 长读长并限量（默认每项目 20 GB，按 SRA 大小） | 用户 2026-12-04 | ✅ 0.7.0 `download --long-read`（§6.1） |
+
+## 0.7.3 重构（2026-12-06，不改数据契约）
+
+分层（`tests/test_architecture.py` 强制，只许向下 import）：L0 `core` < L1 `ncbi` < L2 `taxonomy` < L3 `catalog` < L4 `curate` < L5 `acquire` < L6 `cli`。旧路径垫片（`steps/` `reports/` `io/` `taxa/` 及顶层 `classify.py` 等）已全部删除，规则 12 禁止再出现。
+
+命令由静态注册表（`cli/registry.py`）登记，共 10 条：inventory select report download fetch taxa worms config doctor clean。旧名（runinfo annotate taxonomy table brief dist result genome lineage tools）退出码 2 并打印迁移写法。
+
+| 0.7.2 | 0.7.3 |
+|---|---|
+| runinfo / annotate / taxonomy / table | `inventory --only STEP`、`--from STEP` |
+| brief / dist / result / genome | `report brief\|dist\|result\|genome` |
+| lineage | `taxa --table` |
+| tools | `doctor` |
+
+下载：`DownloaderBackend` 注册表，Source × Transport 拆分，`acquire/choose.py` 选后端；`--backend` 长期公开，`--native/--kingfisher/--iseq` 互斥快捷；原生 ascp 只预留接口（doctor 显示“未启用”）；sracat-rs 已移除。`-q` 下失败行与连续失败预警写 stderr。
+
+配置 v2：磁盘分段 version / ncbi / download / native / kingfisher / iseq / tools；无 `version` 的 v1 文件内存迁移，读取不写盘；`config migrate/set/unset/init --force/reset` 写回 v2，先备份 `config.json.bak`，权限 0600，临时文件 + `os.replace`，不写 `ncbi.json`。`download.threads` 在 download 段。
+
+0.7.3 未实现（计划项）：`ncbi.proxy` 与另外 10 个新配置键、`kingfisher.args`、`iseq.args`、`iseq.conda_env`、`--iseq-bin`、tools 段的 axel/curl/wget/fastq_dump/pigz/conda_base 键。

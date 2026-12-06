@@ -5,8 +5,9 @@ from pathlib import Path
 from test_backends import RUN, fake, fq  # noqa: F401
 from test_progress import mk
 
-from organise_sra import progress
-from organise_sra.fetch import download
+from organise_sra.acquire import engine
+from organise_sra.cli.commands import download
+from organise_sra.core import progress
 
 
 def row(r, status, sec=1):
@@ -27,7 +28,7 @@ def test_classify_failure_kinds():
 
 def test_breaker_stops_dispatch_at_threshold():
     st = {}
-    rows, intr = download.run_pool([f"R{i}" for i in range(8)], lambda r: row(r, "failed"), 1, max_fail=3, state=st)
+    rows, intr = engine.run_pool([f"R{i}" for i in range(8)], lambda r: row(r, "failed"), 1, max_fail=3, state=st)
     assert [x["status"] for x in rows] == ["failed"] * 3 + ["not_started"] * 5 and not intr
     assert st["breaker"]["n"] == 3 and st["breaker"]["last"] == "R2" and st["breaker"]["kind"] == "network"
 
@@ -35,20 +36,20 @@ def test_breaker_stops_dispatch_at_threshold():
 def test_success_resets_counter():
     seq = {"R0": "failed", "R1": "failed", "R2": "done", "R3": "failed", "R4": "failed", "R5": "done"}
     st = {}
-    rows, _ = download.run_pool(list(seq), lambda r: row(r, seq[r]), 1, max_fail=3, state=st)
+    rows, _ = engine.run_pool(list(seq), lambda r: row(r, seq[r]), 1, max_fail=3, state=st)
     assert "breaker" not in st and [x["status"] for x in rows] == list(seq.values())
 
 
 def test_done_skip_neither_counts_nor_resets():
     seq = [("R0", "failed", 1), ("R1", "failed", 1), ("R2", "done", ""), ("R3", "failed", 1), ("R4", "done", 1)]
     st = {}
-    rows, _ = download.run_pool([s[0] for s in seq], lambda r: row(*next(s for s in seq if s[0] == r)), 1, max_fail=3, state=st)
+    rows, _ = engine.run_pool([s[0] for s in seq], lambda r: row(*next(s for s in seq if s[0] == r)), 1, max_fail=3, state=st)
     assert st["breaker"]["last"] == "R3" and rows[-1]["status"] == "not_started"      # .done 跳过没把计数清零
 
 
 def test_zero_disables_breaker():
     st = {}
-    rows, _ = download.run_pool([f"R{i}" for i in range(12)], lambda r: row(r, "failed"), 2, max_fail=0, state=st)
+    rows, _ = engine.run_pool([f"R{i}" for i in range(12)], lambda r: row(r, "failed"), 2, max_fail=0, state=st)
     assert "breaker" not in st and {x["status"] for x in rows} == {"failed"}
 
 
@@ -60,7 +61,7 @@ def test_breaker_counting_is_locked_under_concurrency():
             started.append(r)
         return row(r, "failed")
     st = {}
-    rows, _ = download.run_pool([f"R{i}" for i in range(200)], work, 8, max_fail=5, state=st)
+    rows, _ = engine.run_pool([f"R{i}" for i in range(200)], work, 8, max_fail=5, state=st)
     assert st["breaker"]["n"] == 5
     assert 5 <= len(started) <= 5 + 8 - 1                      # 熔断后最多再放过其余 jobs-1 个已在跑的
     assert sum(x["status"] == "not_started" for x in rows) == 200 - len(started)
@@ -70,12 +71,12 @@ def test_exception_in_work_counts_as_failure():
     def work(r):
         raise RuntimeError("x")
     st = {}
-    download.run_pool(["A", "B", "C"], work, 1, max_fail=2, state=st)
+    engine.run_pool(["A", "B", "C"], work, 1, max_fail=2, state=st)
     assert st["breaker"]["n"] == 2
 
 
 def test_cli_breaker_exit_code_message_and_resume_list(project, fake, capsys, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(download, "download_one", lambda r, *a, **k: {**row(r, "failed"), "seconds": 1})
+    monkeypatch.setattr(engine, "download_one", lambda r, *a, **k: {**row(r, "failed"), "seconds": 1})
     rc = download.main(["--name", "x", "-r", "SRR1", "SRR2", "SRR3", "SRR4", "SRR5", "--min-free-gb", "0", "-j", "1",
                         "--max-consecutive-failures", "2"])
     out = capsys.readouterr().out
@@ -88,7 +89,7 @@ def test_cli_breaker_exit_code_message_and_resume_list(project, fake, capsys, mo
 def test_negative_threshold_is_usage_error(project, fake, capsys):  # noqa: F811
     import pytest
 
-    from organise_sra.exceptions import UsageError
+    from organise_sra.core.exceptions import UsageError
     with pytest.raises(UsageError):
         download.main(["--name", "x", "-r", RUN, "--min-free-gb", "0", "--max-consecutive-failures", "-1"])
 

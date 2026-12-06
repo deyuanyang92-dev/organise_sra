@@ -4,7 +4,7 @@ import pytest
 from conftest import TAXON, load_step
 from xlsx_read import Book
 
-from organise_sra.exceptions import DataError
+from organise_sra.core.exceptions import DataError
 
 SHEETS = ["Summary", "Samples", "shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "Hi-C", "Other",
           "Runs", "QC", "Query"]
@@ -80,7 +80,7 @@ def test_excel_look_kept(project):
     setup(project, ROWS, ANN, TAX)
     load_step("04_table").main(["--name", TAXON])
     ws = Book(xlsx(project)).sheet("Runs")
-    from organise_sra.io.xlsx import col_letter
+    from organise_sra.core.io.xlsx import col_letter
     assert ws["freeze"] == "A2" and ws["filter"] == f"A1:{col_letter(len(ws['rows'][0]) - 1)}4"
     assert ws["rows"][0][0][2]["bold"]
     assert all(8 <= w <= 51 for w in ws["widths"])
@@ -96,7 +96,7 @@ def test_numbers_are_numbers(project):
 
 
 def test_xlsx_cleans_text(tmp_path):
-    from organise_sra.io.xlsx import MAX_CELL, write_xlsx
+    from organise_sra.core.io.xlsx import MAX_CELL, write_xlsx
     path = write_xlsx(tmp_path / "t.xlsx", {"S": (["a", "b"], [{"a": "x\x01y<&>", "b": "z" * (MAX_CELL + 5)}])})
     row = Book(path).values("S")[1]
     assert row[0] == "xy<&>" and len(row[1]) == MAX_CELL

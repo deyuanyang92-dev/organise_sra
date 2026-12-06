@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 from conftest import TAXON, fake_eutils
 
-from organise_sra.io.tsv import read_tsv, write_tsv
-from organise_sra.reports import genome
+from organise_sra.core.io.tsv import read_tsv, write_tsv
+from organise_sra.curate.reports import genome
 
 
 def run(**kw):
@@ -90,14 +90,15 @@ def test_genome_no_argv(project, monkeypatch):
     """genome 调 01-04 步骤时不经过 argparse (parse_args 被禁用仍能跑通)."""
     import argparse
 
-    from organise_sra.cli.parser import parse_strict
+    from organise_sra.core.args import parse_strict
     a = parse_strict(["--name", TAXON, "--taxid", "6340", "--refresh", "--no-assembly"], genome.add_arguments, "genome")
 
     def boom(self, *args, **kw):
         raise AssertionError("argparse used")
     monkeypatch.setattr(argparse.ArgumentParser, "parse_args", boom)
     calls = []
-    from organise_sra.steps import annotate, runinfo, table, taxonomy
+    from organise_sra.catalog import annotate, runinfo, table
+    from organise_sra.catalog import taxonomy_step as taxonomy
     for mod in (runinfo, annotate, taxonomy, table):
         monkeypatch.setattr(mod, "run", lambda sub, eutils=None, _m=mod.__name__: calls.append((_m, sub)) or 0)
     d = project
@@ -106,7 +107,7 @@ def test_genome_no_argv(project, monkeypatch):
     write_tsv(d / "table.tsv", list(rows[0]), rows)
     (d / "state").mkdir(exist_ok=True)
     assert genome.run(a) == 0
-    assert [c[0].rsplit(".", 1)[1] for c in calls] == ["runinfo", "annotate", "taxonomy", "table"]
+    assert [c[0].rsplit(".", 1)[1] for c in calls] == ["runinfo", "annotate", "taxonomy_step", "table"]
     assert calls[0][1].taxid == "6340" and calls[0][1].name == TAXON
 
 
@@ -114,7 +115,7 @@ def test_genome_bare_tsv_target_and_no_source_error(tmp_path, monkeypatch):
     """TARGET 可以是裸 table.tsv; 没有 table 也没有输入源 -> 报错并提示 inventory."""
     import pytest
 
-    from organise_sra.exceptions import DataError
+    from organise_sra.core.exceptions import DataError
     monkeypatch.chdir(tmp_path)
     src = tmp_path / "in"
     src.mkdir()

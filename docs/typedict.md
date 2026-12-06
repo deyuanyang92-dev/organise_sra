@@ -1,6 +1,6 @@
 # 类型字典 typedict.json
 
-长读长怎么定义、`--type` 各预设什么意思、SRA 受控词表，都在一个文件：`src/organise_sra/typedict.json`（打包）。
+长读长怎么定义、`--type` 各预设什么意思、SRA 受控词表，都在一个文件：`src/organise_sra/catalog/typedict.json`（打包）。
 判错或 NCBI 出新型号时改字典，不改代码。用户用 `download --type-dict FILE` 覆盖。
 
 ## 覆盖规则

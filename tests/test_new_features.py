@@ -7,10 +7,10 @@ from test_classify import R, run
 from test_table import setup
 from xlsx_read import Book
 
-from organise_sra.classify import classify_runs, id_level
+from organise_sra.catalog.classify import classify_runs, id_level
 from organise_sra.cli import main as cli
-from organise_sra.reports import worms
-from organise_sra.reports.dist import dist_rows
+from organise_sra.curate.reports.dist import dist_rows
+from organise_sra.taxonomy import worms
 
 
 def test_wga_same_thresholds_as_wgs():
@@ -53,23 +53,23 @@ TAX = ("TaxID\trank_derived\tphylum\tclass\torder\tfamily\tgenus\tspecies\n"
 def test_brief_default_columns_and_add(project):
     d = setup(project, ROWS, None, TAX)
     assert load_step("04_table").main(["--name", TAXON]) == 0
-    assert cli.main(["brief", "--name", TAXON, "--add", "BioProject"]) == 0
+    assert cli.main(["report", "brief", "--name", TAXON, "--add", "BioProject"]) == 0
     lines = (d / "brief.tsv").read_text().splitlines()
     assert lines[0] == "family\tgenus\tspecies\tdata_type\taccession\tBioProject"
     assert "F\tA\t\tshallow_WGS\tSRR2\tP1" in lines            # 只到属: 种列留空
     assert "F\tA\tA b\tshallow_WGS\tSRR1\tP1" in lines
     assert list((project / "reports").glob("*_brief_*.xlsx"))
-    assert cli.main(["brief", "--name", TAXON, "--type", "RNA-Seq"]) == 2     # 有歧义, 改用 RNA / bulk_RNA
-    assert cli.main(["brief", "--name", TAXON, "--type", "bulk_RNA"]) == 0
+    assert cli.main(["report", "brief", "--name", TAXON, "--type", "RNA-Seq"]) == 2     # 有歧义, 改用 RNA / bulk_RNA
+    assert cli.main(["report", "brief", "--name", TAXON, "--type", "bulk_RNA"]) == 0
     assert len((d / "brief.tsv").read_text().splitlines()) == 2
-    assert cli.main(["brief", "--name", TAXON, "--type", "RNA"]) == 0          # 别名同样可用
+    assert cli.main(["report", "brief", "--name", TAXON, "--type", "RNA"]) == 0          # 别名同样可用
     assert len((d / "brief.tsv").read_text().splitlines()) == 2
 
 
 def test_dist_groups_by_taxid(project):
     d = setup(project, ROWS, None, TAX)
     load_step("04_table").main(["--name", TAXON])
-    assert cli.main(["dist", "--name", TAXON]) == 0
+    assert cli.main(["report", "dist", "--name", TAXON]) == 0
     rows = dist_rows([dict(zip(c := (d / "table.tsv").read_text().splitlines()[0].split("\t"), x.split("\t")))
                       for x in (d / "table.tsv").read_text().splitlines()[1:]])
     assert {(r["TaxID"], r["data_type"]): (r["n_samples"], r["n_runs"]) for r in rows} == {
@@ -82,8 +82,8 @@ def test_dist_groups_by_taxid(project):
 
 
 def test_dist_splits_long_reads():
-    from organise_sra.classify import add_long_type
-    from organise_sra.reports.dist import dist_type, summary_table
+    from organise_sra.catalog.classify import add_long_type
+    from organise_sra.curate.reports.dist import dist_type, summary_table
     base = {"family": "F", "genus": "G", "TaxID": "1", "LibraryStrategy": "WGS", "LibrarySource": "GENOMIC",
             "category_derived": "long_read_WGS", "bases": "2000000000"}
     rows = add_long_type([
@@ -105,7 +105,7 @@ def test_dist_splits_long_reads():
 
 
 def test_dist_splits_rna_and_drops_empty(project, capsys):
-    from organise_sra.reports.dist import dist_type
+    from organise_sra.curate.reports.dist import dist_type
     r = {"category_derived": "RNA-Seq", "rna_type_derived": "scRNA"}
     assert dist_type(r) == "scRNA" and dist_type({**r, "rna_type_derived": "bulk_RNA"}) == "bulk_RNA"
     assert dist_type({"category_derived": "long_read_RNA", "rna_type_derived": "long_RNA"}) == "long_RNA"
@@ -113,7 +113,7 @@ def test_dist_splits_rna_and_drops_empty(project, capsys):
     assert load_step("04_table").main(["--name", TAXON]) == 0
     assert "bases=0" in capsys.readouterr().out and "P9" in (d / "lists" / "empty_runs.tsv").read_text()
     assert "SRR4" in (d / "table.tsv").read_text() and "SRR4" not in (d / "samples.tsv").read_text()
-    assert cli.main(["dist", "--name", TAXON]) == 0
+    assert cli.main(["report", "dist", "--name", TAXON]) == 0
     assert "SRR4" not in (d / "dist.tsv").read_text() and "P9" in capsys.readouterr().out
 
 
@@ -123,7 +123,7 @@ def test_clean_keeps_incremental_inputs(project):
     (d / "state" / "sra_uids.txt").write_text("1\n")
     (d / "state" / "update_history.tsv").write_text("x\n")
     load_step("04_table").main(["--name", TAXON])
-    cli.main(["brief", "--name", TAXON])
+    cli.main(["report", "brief", "--name", TAXON])
     assert cli.main(["clean", "--name", TAXON, "--dry-run"]) == 0 and (d / "table.tsv").exists()
     assert cli.main(["clean", "--name", TAXON]) == 0
     for gone in ("table.tsv", "samples.tsv", "species_summary.tsv", "table.stamp.json"):

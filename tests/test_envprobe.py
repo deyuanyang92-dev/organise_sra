@@ -7,9 +7,10 @@ from argparse import Namespace
 import pytest
 from conftest import REAL_PREFLIGHT
 
-from organise_sra import paths, tool_env
-from organise_sra.cli.parser import namespace_for
-from organise_sra.fetch import doctor, download, envprobe, summary
+from organise_sra.acquire import doctor, envprobe, summary
+from organise_sra.cli.commands import download
+from organise_sra.core import paths, procs, tool_env
+from organise_sra.core.args import namespace_for
 
 ALL = {t: f"/fake/bin/{t}" for t in ("aria2c", "curl", "wget", "prefetch", "fasterq-dump", "pigz", "gzip")}
 
@@ -60,13 +61,13 @@ def test_ttl_expiry_and_refresh(fakes):
 def test_version_timeout_does_not_crash(monkeypatch):
     def boom(*a, **k):
         raise subprocess.TimeoutExpired("x", 5)
-    monkeypatch.setattr(subprocess, "run", boom)
+    monkeypatch.setattr(procs, "capture", boom)
     assert envprobe.tool_version("/fake/bin/curl") == (False, "")
 
 
 def test_version_number_extracted(monkeypatch):
     out = subprocess.CompletedProcess([], 0, "/x/prefetch : 3.4.1\n", "")
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: out)
+    monkeypatch.setattr(procs, "capture", lambda *a, **k: out)
     assert envprobe.tool_version("/fake/bin/prefetch") == (True, "3.4.1")
 
 
@@ -96,15 +97,15 @@ def test_capability_lines(fakes):
 
 
 # --- doctor -------------------------------------------------------------------------------------
-def test_doctor_exits_0_without_kingfisher_but_tools_alias_exits_1(fakes, capsys):
-    """kingfisher 是可选后端: doctor 有 curl/wget/urllib 即退出 0 (--json 同); 旧 tools 别名仍要求 kingfisher -> 1."""
+def test_doctor_exits_0_without_kingfisher_and_tools_alias_is_gone(fakes, capsys):
+    """kingfisher 是可选后端: doctor 有 curl/wget/urllib 即退出 0 (--json 同); 旧 tools 命令已移除 (退出码 2 + 迁移提示)."""
     from organise_sra.cli.main import main as cli_main
     assert doctor.main(["--no-probe"]) == 0
     out = capsys.readouterr().out
-    assert all(t in out for t in ("aria2c", "axel", "sracat-rs", "kingfisher")) and "\x1b" not in out
+    assert all(t in out for t in ("aria2c", "axel", "kingfisher")) and "\x1b" not in out
     assert doctor.main(["--no-probe", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["methods_ok"] is not None
-    assert cli_main(["tools", "--no-probe", "--no-log"]) == 1
+    assert cli_main(["tools", "--no-probe", "--no-log"]) == 2
     assert cli_main(["doctor", "--no-probe", "--no-log"]) == 0
 
 
@@ -177,12 +178,12 @@ def test_check_env_exits_zero_without_target(fakes, capsys):
 
 
 def test_find_kingfisher_matches_doctor_lookup(monkeypatch, tmp_path):
-    """doctor (backends.find_tool) 与 download (kingfisher.find_kingfisher) 必须给出同一个 kingfisher, 含 envs/srabench."""
+    """doctor (tool_env.find_tool) 与 download (kingfisher.find_kingfisher) 必须给出同一个 kingfisher, 含 envs/srabench."""
     import os
     import shutil
 
-    from organise_sra import config
-    from organise_sra.fetch import backends, kingfisher
+    from organise_sra.acquire.backends import kingfisher
+    from organise_sra.core import config
     base = tmp_path / "conda"
     exe = base / "envs" / "srabench" / "bin" / "kingfisher"
     exe.parent.mkdir(parents=True)
@@ -192,10 +193,10 @@ def test_find_kingfisher_matches_doctor_lookup(monkeypatch, tmp_path):
     monkeypatch.setattr(shutil, "which", lambda n: None)
     monkeypatch.setattr(config, "tool_path", lambda n: None)
     monkeypatch.setattr(tool_env, "conda_bases", lambda: [base])
-    assert backends.find_tool("kingfisher") == str(exe)
-    assert kingfisher.find_kingfisher() == backends.find_tool("kingfisher") == str(exe)
+    assert tool_env.find_tool("kingfisher") == str(exe)
+    assert kingfisher.find_kingfisher() == tool_env.find_tool("kingfisher") == str(exe)
     monkeypatch.setenv("KINGFISHER", str(exe))
-    assert kingfisher.find_kingfisher() == backends.find_tool("kingfisher")
+    assert kingfisher.find_kingfisher() == tool_env.find_tool("kingfisher")
     assert os.access(kingfisher.find_kingfisher(), os.X_OK)
 
 
@@ -203,8 +204,8 @@ def test_doctor_kingfisher_consistent_with_fake_path_and_srabench(monkeypatch, t
     """假 PATH (无 kingfisher) + srabench 环境: 真实 locate/probe/doctor/find_kingfisher/check 对 kingfisher 口径一致."""
     import shutil
 
-    from organise_sra import config
-    from organise_sra.fetch import kingfisher
+    from organise_sra.acquire.backends import kingfisher
+    from organise_sra.core import config
     base = tmp_path / "conda"
     bindir = base / "envs" / "srabench" / "bin"
     bindir.mkdir(parents=True)
@@ -245,15 +246,15 @@ def test_doctor_found_but_not_runnable_not_reported_as_missing(monkeypatch, caps
     assert "已找到但无法运行" in line and "/fake/bin/kingfisher" in line and "未找到" not in line
 
 
-def test_probe_timeout_is_15_and_passed_to_subprocess(monkeypatch):
-    """kingfisher 冷启动 --version 约 6 秒: 默认超时必须 >= 15, 且真的传给 subprocess.run."""
+def test_probe_timeout_is_15_and_passed_to_capture(monkeypatch):
+    """kingfisher 冷启动 --version 约 6 秒: 默认超时必须 >= 15, 且真的传给 procs.capture."""
     assert envprobe.PROBE_TIMEOUT == 15
     seen = {}
 
     def run(*a, **k):
         seen["timeout"] = k.get("timeout")
         return subprocess.CompletedProcess([], 0, "0.5.0\n", "")
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(procs, "capture", run)
     assert envprobe.tool_version("/fake/bin/kingfisher") == (True, "0.5.0")
     assert seen["timeout"] == envprobe.PROBE_TIMEOUT
 

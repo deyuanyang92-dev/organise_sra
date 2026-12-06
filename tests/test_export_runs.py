@@ -5,8 +5,8 @@ import pytest
 from test_select import COLS, r
 
 from organise_sra.cli import main as cli
-from organise_sra.exceptions import UsageError
-from organise_sra.io.tsv import write_list, write_tsv
+from organise_sra.core.exceptions import UsageError
+from organise_sra.core.io.tsv import write_list, write_tsv
 
 
 @pytest.fixture
@@ -68,5 +68,5 @@ def test_table_mode_dry_run_writes_plain_list(proj, capsys):
 def test_top_level_help_has_four_groups(capsys):
     assert cli.main(["-h"]) == 0
     out = capsys.readouterr().out
-    pos = [out.index(t) for t in ("获取与建表:", "表处理与筛选:", "下载:", "配置与维护:", "底层分步:")]
-    assert pos == sorted(pos) and "runinfo annotate taxonomy table" in out
+    pos = [out.index(t) for t in ("获取与建表:", "筛选与报告:", "下载:", "配置与维护:", "分步重跑:")]
+    assert pos == sorted(pos) and "inventory --only STEP" in out

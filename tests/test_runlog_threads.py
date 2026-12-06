@@ -2,7 +2,7 @@
 import re
 import threading
 
-from organise_sra import runlog
+from organise_sra.core import runlog
 from organise_sra.ncbi.eutils import Eutils
 
 

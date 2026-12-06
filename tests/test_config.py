@@ -10,11 +10,15 @@ from pathlib import Path
 import pytest
 from conftest import TAXON
 
-from organise_sra import config
+from organise_sra.acquire import choose as choose_mod
+from organise_sra.acquire import engine
+from organise_sra.acquire.backends import iseq as iseq_mod
+from organise_sra.acquire.backends import kingfisher
+from organise_sra.cli.commands import download
 from organise_sra.cli.main import main
 from organise_sra.cli.parser import build_parser
-from organise_sra.exceptions import UsageError
-from organise_sra.fetch import backends, download, kingfisher
+from organise_sra.core import config, tool_env
+from organise_sra.core.exceptions import UsageError
 
 
 @pytest.fixture
@@ -54,9 +58,10 @@ def test_set_unset_roundtrip_and_aliases(cfg, capsys):
     assert run(capsys, "set", "download_methods", "aws-http,prefetch")[0] == 0
     assert run(capsys, "set", "max_rate", "50M")[0] == 0
     assert run(capsys, "set", "min_free_gb", "100")[0] == 0
-    assert json.loads(cfg.read_text())["download"] == {
-        "threads": 8, "jobs": 6, "formats": ["fastq.gz"], "connections": 5, "outdir": "/data/sra",
-        "methods": ["aws-http", "prefetch"], "max_rate": "50M", "min_free_gb": 100.0}
+    disk = json.loads(cfg.read_text())                                   # 写回的是 v2 结构
+    assert disk["version"] == 2 and disk["download"] == {
+        "threads": 8, "jobs": 6, "formats": ["fastq.gz"], "outdir": "/data/sra", "min_free_gb": 100.0}
+    assert disk["native"] == {"connections": 5, "max_rate": "50M"} and disk["kingfisher"] == {"methods": ["aws-http", "prefetch"]}
     rc, out = run(capsys, "show")
     assert re.search(r"jobs\s+6\s+\[config\]", out) and re.search(r"retries\s+1\s+\[default\]", out)
     assert run(capsys, "unset", "jobs")[0] == 0
@@ -88,7 +93,8 @@ def test_tool_must_be_executable_but_key_is_a_file(cfg, capsys, tmp_path):
     assert run(capsys, "set", "tools.ascp_key", str(f))[0] == 0            # key 是文件, 不要求可执行
     exe = fake_exe(tmp_path / "bin" / "iseq")
     assert run(capsys, "set", "tools.iseq", exe)[0] == 0
-    assert json.loads(cfg.read_text())["tools"] == {"ascp_key": str(f), "iseq": exe}
+    disk = json.loads(cfg.read_text())
+    assert disk["tools"] == {"ascp_key": str(f)} and disk["iseq"] == {"bin": exe}      # tools.iseq 在 v2 里是 iseq.bin
     assert run(capsys, "unset", "tools.iseq")[0] == 0
 
 
@@ -96,12 +102,12 @@ def test_init_does_not_overwrite_without_force(cfg, capsys, tmp_path, monkeypatc
     exe = fake_exe(tmp_path / "bin" / "prefetch")
     monkeypatch.setenv("PATH", str(tmp_path / "bin") + ":/usr/bin:/bin")
     assert run(capsys, "init")[0] == 0
-    assert json.loads(cfg.read_text()) == {"download": {}, "tools": {}}
+    assert json.loads(cfg.read_text()) == {"version": 2}
     run(capsys, "set", "jobs", "3")
     rc, out = run(capsys, "init", "--detect-tools")
     assert rc == 1 and "未覆盖" in out and json.loads(cfg.read_text())["download"] == {"jobs": 3}
     assert run(capsys, "init", "--detect-tools", "--force")[0] == 0
-    assert json.loads(cfg.read_text())["tools"]["prefetch"] == exe and json.loads(cfg.read_text())["download"] == {}
+    assert json.loads(cfg.read_text())["tools"]["prefetch"] == exe and "download" not in json.loads(cfg.read_text())
 
 
 def test_reset_yes_and_tty_prompt(cfg, capsys, monkeypatch):
@@ -141,7 +147,7 @@ def test_every_config_option_has_help():
     top = build_parser()
     sub = next(a for a in top._actions if isinstance(a, argparse._SubParsersAction)).choices["config"]
     acts = next(a for a in sub._actions if isinstance(a, argparse._SubParsersAction))
-    assert set(acts.choices) == {"path", "show", "init", "get", "set", "unset", "reset"}
+    assert set(acts.choices) == {"path", "show", "init", "get", "set", "unset", "migrate", "reset"}
     for p in acts.choices.values():
         assert all(a.help for a in p._actions)
 
@@ -169,14 +175,14 @@ def test_find_tool_prefers_config_over_path(cfg, tmp_path, monkeypatch):
     on_path = fake_exe(tmp_path / "pathbin" / "iseq")
     mine = fake_exe(tmp_path / "mine" / "iseq")
     monkeypatch.setenv("PATH", str(Path(on_path).parent) + ":/usr/bin:/bin")
-    assert backends.find_tool("iseq", None) == on_path
+    assert tool_env.find_tool("iseq", None) == on_path
     cfg.parent.mkdir(parents=True)
     cfg.write_text(json.dumps({"tools": {"iseq": mine}}))
-    assert backends.find_tool("iseq", None) == mine
-    env = backends.env_for("/x/other/curl")
+    assert tool_env.find_tool("iseq", None) == mine
+    env = tool_env.subprocess_env("/x/other/curl")
     assert env["PATH"].split(":")[:2] == ["/x/other", str(Path(mine).parent)]    # 配置过的工具目录进子进程 PATH
     cfg.write_text(json.dumps({"tools": {"fasterq_dump": mine}}))
-    assert backends.find_tool("fasterq-dump", None) == mine                     # 连字符名映射到下划线键
+    assert tool_env.find_tool("fasterq-dump", None) == mine                     # 连字符名映射到下划线键
 
 
 def test_configured_tool_removed_is_usage_error(cfg, tmp_path):
@@ -222,29 +228,29 @@ def ns_iseq(**kw):
 
 def test_iseq_command_assembly():
     # 注意: -g (输出 fastq.gz) 是默认加的; 未对照真实 iseq 验证, 仅按其文档的 -i/-o/-t/-g 参数组装
-    cmd = backends.iseq_cmd("/b/iseq", "SRR1", ns_iseq(), Path("/o"), ["-p", "8"])
+    cmd = iseq_mod.iseq_cmd("/b/iseq", "SRR1", ns_iseq(), Path("/o"), ["-p", "8"])
     assert cmd == ["/b/iseq", "-i", "SRR1", "-o", "/o", "-t", "4", "-g", "-p", "8"]
-    assert "-g" not in backends.iseq_cmd("/b/iseq", "SRR1", ns_iseq(formats=["fastq"]), Path("/o"))
+    assert "-g" not in iseq_mod.iseq_cmd("/b/iseq", "SRR1", ns_iseq(formats=["fastq"]), Path("/o"))
 
 
 def test_iseq_rejects_sra_and_dry_run(tmp_path):
     a = ns_iseq(formats=["sra"])
-    out = backends.run_iseq("SRR1", a, {"iseq": "/b/iseq"}, tmp_path, io.StringIO())
+    out = iseq_mod.run_iseq("SRR1", a, {"iseq": "/b/iseq"}, tmp_path, io.StringIO())
     assert out.missing and not out.ok and "-f sra" in out.why
-    out = backends.run_iseq("SRR1", ns_iseq(), {"iseq": "/b/iseq"}, tmp_path, io.StringIO(), dry=True)
+    out = iseq_mod.run_iseq("SRR1", ns_iseq(), {"iseq": "/b/iseq"}, tmp_path, io.StringIO(), dry=True)
     assert out.ok and out.why.startswith("/b/iseq -i SRR1")
 
 
 def test_choose_iseq_conflicts_and_hint():
-    t = dict.fromkeys(backends.TOOLS)
+    t = dict.fromkeys(tool_env.TOOLS)
     with pytest.raises(UsageError, match="config set tools.iseq"):
-        backends.choose(ns_iseq(), t, None)
+        choose_mod.choose(ns_iseq(), t, None)
     t["iseq"] = "/b/iseq"
-    assert backends.choose(ns_iseq(), t, None)[0] == "iseq"
+    assert choose_mod.choose(ns_iseq(), t, None)[0] == "iseq"
     with pytest.raises(UsageError, match="不能与"):
-        backends.choose(ns_iseq(source="aws-http"), t, None)
+        choose_mod.choose(ns_iseq(source="aws-http"), t, None)
     with pytest.raises(UsageError, match="config set tools.kingfisher"):
-        backends.choose(ns_iseq(backend="kingfisher"), t, None)
+        choose_mod.choose(ns_iseq(backend="kingfisher"), t, None)
 
 
 FAKE_ISEQ = f"""#!{sys.executable}
@@ -277,19 +283,19 @@ def test_download_with_fake_iseq_end_to_end(cfg, project, tmp_path):
 
 # ---------- auto 回退: 原生失败 -> kingfisher / iseq / sra-tools ----------
 def test_fallbacks_only_in_auto_mode():
-    t = dict.fromkeys(backends.TOOLS)
+    t = dict.fromkeys(tool_env.TOOLS)
     t.update(iseq="/b/iseq", prefetch="/b/p", **{"fasterq-dump": "/b/f"})
     a = ns_iseq(backend="auto")
-    assert backends.fallbacks(a, t, "/b/kf", "curl") == ["kingfisher", "iseq", "sra-tools"]
-    assert backends.fallbacks(a, t, None, "curl") == ["iseq", "sra-tools"]
-    assert backends.fallbacks(a, t, "/b/kf", "kingfisher") == ["iseq", "sra-tools"]
+    assert choose_mod.fallbacks(a, t, "/b/kf", "curl") == ["kingfisher", "iseq", "sra-tools"]
+    assert choose_mod.fallbacks(a, t, None, "curl") == ["iseq", "sra-tools"]
+    assert choose_mod.fallbacks(a, t, "/b/kf", "kingfisher") == ["iseq", "sra-tools"]
     for k, v in (("backend", "curl"), ("source", "aws-http"), ("downloader", "wget")):
-        assert backends.fallbacks(ns_iseq(**{**dict(backend="auto"), k: v}), t, "/b/kf", "curl") == []
+        assert choose_mod.fallbacks(ns_iseq(**{**dict(backend="auto"), k: v}), t, "/b/kf", "curl") == []
 
 
 def test_auto_order_native_first():
-    assert backends.AUTO_ORDER.index("wget") < backends.AUTO_ORDER.index("kingfisher") \
-        < backends.AUTO_ORDER.index("iseq") < backends.AUTO_ORDER.index("sra-tools")
+    assert choose_mod.AUTO_ORDER.index("wget") < choose_mod.AUTO_ORDER.index("kingfisher") \
+        < choose_mod.AUTO_ORDER.index("iseq") < choose_mod.AUTO_ORDER.index("sra-tools")
 
 
 def test_download_one_falls_back_in_order(monkeypatch, tmp_path):
@@ -300,19 +306,19 @@ def test_download_one_falls_back_in_order(monkeypatch, tmp_path):
         ok = a.backend_name == "iseq"
         return {"Run": run, "status": "done" if ok else "failed", "note": "" if ok else f"{a.backend_name} 坏了"}
 
-    monkeypatch.setattr(download, "_download_one", fake)
+    monkeypatch.setattr(engine, "_download_one", fake)
     a = argparse.Namespace(backend_name="curl", fallbacks=["kingfisher", "iseq", "sra-tools"], dry_run=False,
                            check_only=False, partial=None)
     ev = []
-    row = download.download_one("SRR1", a, None, {}, tmp_path, lambda *x: ev.append(x[1:3]))
+    row = engine.download_one("SRR1", a, None, {}, tmp_path, lambda *x: ev.append(x[1:3]))
     assert calls == ["curl", "kingfisher", "iseq"] and a.backend_name == "curl"      # 共享的 a 不被改
     assert row["status"] == "done" and "回退 iseq 成功" in row["note"] and "curl: curl 坏了" in row["note"]
     assert ev == [("fallback_backend", "kingfisher"), ("fallback_backend", "iseq")]
     calls.clear()
     a.fallbacks = ["kingfisher"]
-    row = download.download_one("SRR1", a, None, {}, tmp_path, lambda *x: None)
+    row = engine.download_one("SRR1", a, None, {}, tmp_path, lambda *x: None)
     assert row["status"] == "failed" and "kingfisher: kingfisher 坏了" in row["note"]
     calls.clear()
     a.dry_run = True                                                                # dry-run 不回退
-    download.download_one("SRR1", a, None, {}, tmp_path, lambda *x: None)
+    engine.download_one("SRR1", a, None, {}, tmp_path, lambda *x: None)
     assert calls == ["curl"]

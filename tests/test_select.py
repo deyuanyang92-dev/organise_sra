@@ -1,10 +1,10 @@
 import pytest
 from conftest import TAXON, load_step
 
-from organise_sra import selection
-from organise_sra.exceptions import UsageError
-from organise_sra.io.tsv import write_tsv
-from organise_sra.selection import expand_types
+from organise_sra.core.exceptions import UsageError
+from organise_sra.core.io.tsv import write_tsv
+from organise_sra.curate import selection
+from organise_sra.curate.selection import expand_types
 
 COLS = ["Run", "BioSample", "sample_key_derived", "category_derived", "rna_type_derived", "long_type_derived", "TaxID",
         "BioProject", "bases", "LibraryLayout", "Platform", "ReleaseDate"]

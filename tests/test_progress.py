@@ -1,9 +1,9 @@
 """下载 / 查询阶段的终端进度与报错输出 (离线)."""
 import io
 
-from organise_sra import progress
-from organise_sra.fetch import download
-from organise_sra.fetch.reporter import STREAK, Reporter, split_method
+from organise_sra.acquire import engine
+from organise_sra.acquire.reporter import STREAK, Reporter, split_method
+from organise_sra.core import progress
 
 
 class Out(io.StringIO):
@@ -157,6 +157,18 @@ def test_failed_line_has_reason_and_log_path(tmp_path):
     assert t.rstrip().endswith("logs/ERR1.log") and "(见" not in t
 
 
+def test_quiet_failure_and_streak_lines_go_to_stderr(tmp_path, capsys):
+    runs = [f"ERR{i}" for i in range(1, 7)]
+    r, o = mk(tmp_path, False, runs=runs)
+    r.quiet = True
+    r.start("ERR1")
+    for x in runs[:STREAK]:
+        r.finish(x, {"Run": x, "status": "failed", "note": "aria2 退出码 3: a.gz (Resource not found)"})
+    cap = capsys.readouterr()
+    assert o.getvalue() == "" and cap.out == ""
+    assert "ERR1 failed |" in cap.err and "!! 连续 5 个 run 失败" in cap.err
+
+
 def test_streak_warning_after_five_failures_then_reset(tmp_path):
     runs = [f"ERR{i}" for i in range(1, 8)]
     r, o = mk(tmp_path, False, runs=runs)
@@ -221,7 +233,7 @@ def test_run_pool_uses_reporter_and_isolates_exceptions(tmp_path):
         if run == "ERR2":
             raise ValueError("boom")
         return {"Run": run, "status": "done", "method": "ena-aria2", "seconds": 1, "size_Gb": 1}
-    rows, interrupted = download.run_pool(["ERR1", "ERR2"], work, 1, r)
+    rows, interrupted = engine.run_pool(["ERR1", "ERR2"], work, 1, r)
     assert not interrupted and [x["status"] for x in rows] == ["done", "failed"]
     t = o.getvalue()
     assert "[1/2] ERR1 |" in t and "[2/2] ERR2 failed | 异常 ValueError: boom" in t

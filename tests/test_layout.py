@@ -1,9 +1,10 @@
 """输出目录分层 (design v2 6) 与项目自动识别 (acceptance Phase 8)."""
 from conftest import FIX, TAXON, fake_eutils
 
-from organise_sra import project
+from organise_sra.catalog import annotate
+from organise_sra.catalog import taxonomy_step as taxonomy
 from organise_sra.cli import main as cli
-from organise_sra.steps import annotate, taxonomy
+from organise_sra.core import project
 
 
 def _inventory(tmp_path, monkeypatch, runinfo=None, extra=()):
@@ -53,5 +54,5 @@ def test_project_autodetect(tmp_path, monkeypatch):
     # 3. 两个 *_sra -> 退出码 2 并列出目录
     (b / "Y_sra").mkdir()
     monkeypatch.chdir(b)
-    rc = cli.main(["table"])
+    rc = cli.main(["inventory", "--only", "table"])
     assert rc == 2

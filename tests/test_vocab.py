@@ -2,8 +2,9 @@
 同一批合成 run 上两边选出的集合对照, 已知差异逐条登记 (P4 换引擎时以此为验收基准, 差异必须解释)."""
 import pytest
 
-from organise_sra import classify, selection, typedict
-from organise_sra.exceptions import UsageError
+from organise_sra.catalog import classify, typedict
+from organise_sra.core.exceptions import UsageError
+from organise_sra.curate import selection
 
 D = typedict.load()
 

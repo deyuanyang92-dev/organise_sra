@@ -12,8 +12,8 @@ sys.path.insert(0, str(HERE.parent / "src"))       # 未安装时也能跑测试
 TAXON = "_test_sra"
 
 
-STEP = {"01_runinfo": "steps.runinfo", "02_annotate": "steps.annotate", "03_taxonomy": "steps.taxonomy",
-        "04_table": "steps.table", "05_select": "steps.select"}
+STEP = {"01_runinfo": "catalog.runinfo", "02_annotate": "catalog.annotate", "03_taxonomy": "catalog.taxonomy_step",
+        "04_table": "catalog.table", "05_select": "curate.select"}
 
 
 def load_step(name):
@@ -44,10 +44,10 @@ def fake_eutils(rules):
     return Eutils(transport=t, sleep=lambda s: None), t
 
 
-import organise_sra.fetch.kingfisher as _tools  # noqa: E402
+import organise_sra.acquire.backends.kingfisher as _tools  # noqa: E402
 
 REAL_PROBE_ASCP = _tools.probe_ascp
-import organise_sra.fetch.summary as _summary  # noqa: E402
+import organise_sra.acquire.summary as _summary  # noqa: E402
 
 REAL_PREFLIGHT = _summary.preflight
 
@@ -61,7 +61,7 @@ def _isolated_cache(tmp_path, monkeypatch):
     monkeypatch.delenv("TAXONKIT_DB", raising=False)
     monkeypatch.setattr(_tools, "probe_ascp", lambda *a, **k: False)
     monkeypatch.setattr(_summary, "preflight", lambda *a, **k: None)     # 体检 / 配置摘要有专门测试 (test_envprobe.py), 其余测试不跑
-    import organise_sra.tool_env as _bk
+    import organise_sra.core.tool_env as _bk
     monkeypatch.setattr(_bk, "conda_bases", lambda: [])        # 不去用户真实 conda 环境里找 aria2c / prefetch
     monkeypatch.setattr(_bk, "conda_info_base", lambda: None)   # 也不调真实 conda info --base
 

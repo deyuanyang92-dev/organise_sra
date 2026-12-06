@@ -10,7 +10,7 @@ sys.path.insert(0, str(HERE.parent / "src"))
 sys.path.insert(0, str(HERE))
 from xlsx_read import Book  # noqa: E402
 
-from organise_sra.io.tsv import read_tsv  # noqa: E402
+from organise_sra.core.io.tsv import read_tsv  # noqa: E402
 
 D = R = Path(sys.argv[1] if len(sys.argv) > 1 else "Polynoidae_sra")
 fails = []

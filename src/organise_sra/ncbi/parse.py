@@ -1,6 +1,7 @@
 """NCBI 响应的纯解析函数 (无网络, 便于离线测试)."""
 import csv
 import io
+import json
 import xml.etree.ElementTree as ET
 
 
@@ -44,7 +45,6 @@ def parse_sra_packages(xml):
 
     样本属性 TAG -> 列名 (原样); 无 VALUE 的跳过; 与已有字段重名的加前缀 sample_.
     """
-    import json
     rows = []
     for pkg in xml_root(xml).iter("EXPERIMENT_PACKAGE"):
         org = pkg.find("Organization")

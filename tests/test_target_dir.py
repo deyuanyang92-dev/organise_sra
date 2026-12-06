@@ -2,11 +2,12 @@
 import pytest
 from test_select import COLS, r
 
-from organise_sra import selection
+from organise_sra.acquire import tablemode
 from organise_sra.cli import main as cli
-from organise_sra.cli.parser import build_parser, command_module
-from organise_sra.exceptions import UsageError
-from organise_sra.io.tsv import read_tsv, write_list, write_tsv
+from organise_sra.cli.parser import build_parser
+from organise_sra.core.exceptions import UsageError
+from organise_sra.core.io.tsv import read_tsv, write_list, write_tsv
+from organise_sra.curate import selection
 
 
 @pytest.fixture
@@ -23,7 +24,8 @@ def proj(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("cmd,out", [("brief", "brief.tsv"), ("dist", "dist.tsv"), ("result", None), ("clean", None)])
 def test_report_commands_take_dir_positional(proj, cmd, out):
-    assert cli.main([cmd, str(proj), "-q", "--no-log"]) == 0
+    argv = ["report", cmd] if cmd != "clean" else [cmd]
+    assert cli.main([*argv, str(proj), "-q", "--no-log"]) == 0
     if out:
         assert (proj / out).exists()
     if cmd == "clean":
@@ -79,33 +81,30 @@ def test_download_dir_without_table_and_taxon_is_usage_error(tmp_path, monkeypat
     (tmp_path / "Y_sra").mkdir()
     with pytest.raises(UsageError):
         ns = build_parser().parse_args(["download", "Y_sra", "--type", "hifi", "--top", "3", "--dry-run"])
-        dl = command_module("download")
-        dl.prepare(ns)
-        dl.check_long_read(ns)
-        dl.ensure_inventory(ns)
+        tablemode.prepare(ns)
+        tablemode.validate(ns)
+        tablemode.ensure_inventory(ns, lambda argv: 0)
 
 
 def test_max_gb_is_per_sample_in_table_mode_and_deprecated_alias_elsewhere(proj, capsys):
-    dl = command_module("download")
     ns = build_parser().parse_args(["download", str(proj), "--max-gb", "5"])
-    dl.prepare(ns)
+    tablemode.prepare(ns)
     assert ns.table_mode and ns.max_gb is None and ns.max_gb_flag == 5
     ns = build_parser().parse_args(["download", "-p", "PRJNA1", "--max-gb", "5"])
-    dl.prepare(ns)
+    tablemode.prepare(ns)
     assert not ns.table_mode and ns.max_gb == 5 and "--max-project-gb" in capsys.readouterr().out
     ns = build_parser().parse_args(["download", "-p", "PRJNA1", "--max-gb", "5", "--max-project-gb", "6"])
     with pytest.raises(UsageError):
-        dl.prepare(ns)
+        tablemode.prepare(ns)
     ns = build_parser().parse_args(["download", str(proj), "--top", "2", "--max-project-gb", "6"])
-    dl.prepare(ns)
+    tablemode.prepare(ns)
     with pytest.raises(UsageError):
-        dl.check_long_read(ns)
+        tablemode.validate(ns)
 
 
 def test_default_list_notice_without_conditions(proj, capsys, monkeypatch):
-    dl = command_module("download")
     ns = build_parser().parse_args(["download", "-o", str(proj)])
-    dl.prepare(ns)
+    tablemode.prepare(ns)
     assert not ns.table_mode and ns.tag is None
 
 

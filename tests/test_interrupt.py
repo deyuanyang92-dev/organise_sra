@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 from test_backends import RUN, fake, go  # noqa: F401
 
-from organise_sra.fetch import download, procs
+from organise_sra.acquire import engine
+from organise_sra.core import procs
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
@@ -67,7 +68,7 @@ def test_first_sigint_stops_dispatch_and_terminates_children(capfd):
                 "note": f"rc {rc}"}
     sigint_later(0.5)
     t0 = time.time()
-    rows, intr = download.run_pool(["A", "B", "C", "D", "E"], work, 2)
+    rows, intr = engine.run_pool(["A", "B", "C", "D", "E"], work, 2)
     assert intr and time.time() - t0 < 10
     assert [r["status"] for r in rows] == ["interrupted"] * 5          # 在跑的 2 个因 SIGTERM 失败 -> interrupted; 其余未派发
     assert procs.active() == 0 and not procs.STOP.is_set()             # 守卫退出后还原, 不影响后续 spawn
@@ -77,14 +78,15 @@ def test_first_sigint_stops_dispatch_and_terminates_children(capfd):
 
 def test_handlers_restored_after_pool():
     before = signal.getsignal(signal.SIGINT)
-    download.run_pool(["A"], lambda r: {"Run": r, "status": "done"}, 1)
+    engine.run_pool(["A"], lambda r: {"Run": r, "status": "done"}, 1)
     assert signal.getsignal(signal.SIGINT) is before
 
 
 SCRIPT = textwrap.dedent("""
     import os, signal, sys, threading, time
     sys.path.insert(0, {src!r})
-    from organise_sra.fetch import download, procs
+    from organise_sra.acquire import engine
+    from organise_sra.core import procs
     pidfile, statusfile = sys.argv[1], sys.argv[2]
     def work(r):
         rc = procs.run(["sh", "-c", "trap '' TERM; echo $$ >> " + pidfile + "; sleep 60"]).returncode
@@ -95,7 +97,7 @@ SCRIPT = textwrap.dedent("""
         time.sleep(1.0); os.kill(os.getpid(), signal.SIGINT)
         time.sleep(1.0); os.kill(os.getpid(), signal.SIGINT)
     threading.Thread(target=killer, daemon=True).start()
-    download.run_pool(["A", "B", "C"], work, 2, flush=flush)
+    engine.run_pool(["A", "B", "C"], work, 2, flush=flush)
     print("NOT REACHED")
 """)
 

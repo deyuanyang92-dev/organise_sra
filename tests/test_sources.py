@@ -8,10 +8,16 @@ import pytest
 from conftest import TAXON
 from test_backends import FAKE_FQD, FAKE_PREFETCH, FILES, GZ1, RUN, ena_tsv, go
 
-from organise_sra import config
-from organise_sra.cli.parser import parse_strict
-from organise_sra.exceptions import UsageError
-from organise_sra.fetch import backends, download, downloaders, sources
+from organise_sra.acquire import choose as choose_mod
+from organise_sra.acquire.backends import native
+from organise_sra.acquire.sources import ena
+from organise_sra.acquire.sources import ncbi_sdl as sources
+from organise_sra.acquire.transports.base import parse_rate
+from organise_sra.acquire.transports.external import engine_cmd
+from organise_sra.cli.commands import download
+from organise_sra.core import config, tool_env
+from organise_sra.core.args import parse_strict
+from organise_sra.core.exceptions import UsageError
 
 SRA = b"SRA-CONTENT" * 100
 SRA_MD5 = hashlib.md5(SRA).hexdigest()
@@ -63,7 +69,7 @@ def chain(project, tmp_path, monkeypatch):
         p.chmod(0o755 | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{b}:/usr/bin:/bin")
     monkeypatch.setenv("FAKE_DIR", str(tmp_path / "fakedir"))
-    monkeypatch.setattr(backends, "RETRY_WAIT", 0)
+    monkeypatch.setattr(native, "RETRY_WAIT", 0)
     src = tmp_path / "fakedir" / "src"
     for n, data in FILES.items():
         (src / n).write_bytes(data)
@@ -77,7 +83,7 @@ def chain(project, tmp_path, monkeypatch):
         def lines(self):
             return self.calls.read_text().splitlines() if self.calls.exists() else []
     c = C()
-    monkeypatch.setattr(backends, "http_text", lambda url, timeout=60: c.sdl if "locate.ncbi" in url else c.ena)
+    monkeypatch.setattr(ena, "http_text", lambda url, timeout=60: c.sdl if "locate.ncbi" in url else c.ena)
     return c
 
 
@@ -99,28 +105,28 @@ def test_ena_sra_files_excludes_lite_and_misaligned_md5():
 
 
 def test_parse_rate():
-    assert downloaders.parse_rate("50M") == 50 * 1024 ** 2 and downloaders.parse_rate("500K") == 500 * 1024
-    assert downloaders.parse_rate("1.5G") == int(1.5 * 1024 ** 3) and downloaders.parse_rate("1000") == 1000
-    assert downloaders.parse_rate(None) is None and downloaders.parse_rate("") is None
+    assert parse_rate("50M") == 50 * 1024 ** 2 and parse_rate("500K") == 500 * 1024
+    assert parse_rate("1.5G") == int(1.5 * 1024 ** 3) and parse_rate("1000") == 1000
+    assert parse_rate(None) is None and parse_rate("") is None
     for bad in ("fast", "0", "-5M"):
         with pytest.raises(UsageError):
-            downloaders.parse_rate(bad)
+            parse_rate(bad)
 
 
 def test_engine_commands_and_rate_mapping(tmp_path):
     dest = tmp_path / "x.fastq.gz"
     url, rate = "https://h/p/x.fastq.gz", 50 * 1024 ** 2
-    aria = downloaders.engine_cmd("aria2", url, dest, 4, rate)
+    aria = engine_cmd("aria2", url, dest, 4, rate)
     assert aria[0] == "aria2c" and "-c" in aria and "-x" in aria and f"--max-download-limit={rate}" in aria and aria[-1] == url
-    axel = downloaders.engine_cmd("axel", url, dest, 4, rate)
+    axel = engine_cmd("axel", url, dest, 4, rate)
     assert axel[0] == "axel" and "--max-speed" in axel and axel[axel.index("--max-speed") + 1] == str(rate)   # axel 只收整数字节
     assert axel[axel.index("-n") + 1] == "4" and axel[axel.index("-o") + 1] == str(dest)
-    curl = downloaders.engine_cmd("curl", url, dest, 4, rate)
+    curl = engine_cmd("curl", url, dest, 4, rate)
     assert curl[:2] == ["curl", "-L"] and curl[curl.index("-C") + 1] == "-" and curl[curl.index("--limit-rate") + 1] == str(rate)
-    wget = downloaders.engine_cmd("wget", url, dest, 4, rate)
+    wget = engine_cmd("wget", url, dest, 4, rate)
     assert "-c" in wget and f"--limit-rate={rate}" in wget and wget[-1] == url
-    assert not any("limit" in x or "speed" in x for x in downloaders.engine_cmd("curl", url, dest, 4, None))
-    assert downloaders.engine_cmd("aria2", url, dest, 99)[downloaders.engine_cmd("aria2", url, dest, 99).index("-x") + 1] == "16"
+    assert not any("limit" in x or "speed" in x for x in engine_cmd("curl", url, dest, 4, None))
+    assert engine_cmd("aria2", url, dest, 99)[engine_cmd("aria2", url, dest, 99).index("-x") + 1] == "16"
 
 
 # ---- choose: --backend / --source / --downloader ---------------------------------------------------------
@@ -132,22 +138,22 @@ def ns(**kw):
 
 
 def tl(*have):
-    t = dict.fromkeys(backends.TOOLS)
+    t = dict.fromkeys(tool_env.TOOLS)
     t.update({k: "/x/" + k for k in have})
     return t
 
 
 def test_choose_engine_order_and_flags():
     allt = tl("aria2c", "axel", "curl", "wget", "prefetch", "fasterq-dump")
-    assert backends.choose(ns(), allt, None)[0] == "aria2"
-    assert backends.choose(ns(), tl("axel", "curl", "wget"), None)[0] == "axel"
-    assert backends.choose(ns(), tl("curl", "wget"), "/kf")[0] == "curl"                # 原生下载在前, kingfisher 在 wget 之后 (作回退)
-    assert backends.choose(ns(), tl(), "/kf")[0] == "kingfisher"
-    assert backends.choose(ns(downloader="wget"), allt, "/kf")[0] == "wget"             # 显式引擎不走 kingfisher
-    assert backends.choose(ns(backend="curl"), allt, None)[0] == "curl"
-    assert backends.choose(ns(source="sra-tools"), allt, None)[0] == "sra-tools"
+    assert choose_mod.choose(ns(), allt, None)[0] == "aria2"
+    assert choose_mod.choose(ns(), tl("axel", "curl", "wget"), None)[0] == "axel"
+    assert choose_mod.choose(ns(), tl("curl", "wget"), "/kf")[0] == "curl"                # 原生下载在前, kingfisher 在 wget 之后 (作回退)
+    assert choose_mod.choose(ns(), tl(), "/kf")[0] == "kingfisher"
+    assert choose_mod.choose(ns(downloader="wget"), allt, "/kf")[0] == "wget"             # 显式引擎不走 kingfisher
+    assert choose_mod.choose(ns(backend="curl"), allt, None)[0] == "curl"
+    assert choose_mod.choose(ns(source="sra-tools"), allt, None)[0] == "sra-tools"
     with pytest.raises(UsageError, match="找不到"):
-        backends.choose(ns(downloader="axel"), tl("curl"), None)
+        choose_mod.choose(ns(downloader="axel"), tl("curl"), None)
 
 
 def test_choose_conflicts_and_missing_fasterq():
@@ -155,11 +161,11 @@ def test_choose_conflicts_and_missing_fasterq():
     for kw in ({"backend": "wget", "downloader": "curl"}, {"backend": "curl", "source": "sra-tools"},
                {"backend": "sra-tools", "source": "aws-http"}, {"backend": "kingfisher", "downloader": "curl"}):
         with pytest.raises(UsageError, match="冲突|不能与"):
-            backends.choose(ns(**kw), allt, "/kf")
-    assert backends.choose(ns(backend="curl", downloader="curl"), allt, None)[0] == "curl"     # 一致不算冲突
+            choose_mod.choose(ns(**kw), allt, "/kf")
+    assert choose_mod.choose(ns(backend="curl", downloader="curl"), allt, None)[0] == "curl"     # 一致不算冲突
     with pytest.raises(UsageError, match="fasterq-dump"):
-        backends.choose(ns(source="aws-http"), tl("curl"), None)
-    assert backends.choose(ns(), tl("curl"), None)[0] == "curl"                                # auto 缺 fasterq-dump 只是跳过
+        choose_mod.choose(ns(source="aws-http"), tl("curl"), None)
+    assert choose_mod.choose(ns(), tl("curl"), None)[0] == "curl"                                # auto 缺 fasterq-dump 只是跳过
 
 
 # ---- 回退链 (整条流水线, 假二进制) -----------------------------------------------------------------------
@@ -266,7 +272,7 @@ def write_cfg(tmp_path, monkeypatch, body):
 
 def test_config_layers_cli_over_config_over_defaults(tmp_path, monkeypatch):
     a = parsed([])
-    assert (a.jobs, a.source, a.max_rate) == (backends.DEFAULTS["jobs"], "auto", None)          # 内置默认
+    assert (a.jobs, a.source, a.max_rate) == (tool_env.DEFAULTS["jobs"], "auto", None)          # 内置默认
     write_cfg(tmp_path, monkeypatch, {"download": {"jobs": 9, "source": "aws-http", "max_rate": "30M", "min_free_gb": 7}})
     a = parsed([])
     assert (a.jobs, a.source, a.max_rate, a.min_free_gb) == (9, "aws-http", "30M", 7.0)         # 配置覆盖默认

@@ -5,12 +5,16 @@ import stat
 import pytest
 from test_select import COLS, r
 
-from organise_sra import config, configcmd, selection, tool_env
+from organise_sra.acquire import doctor, request
+from organise_sra.acquire.backends import kingfisher
 from organise_sra.cli import main as cli
-from organise_sra.cli.parser import namespace_for
-from organise_sra.exceptions import UsageError
-from organise_sra.fetch import doctor, download, kingfisher
-from organise_sra.io.tsv import write_list, write_tsv
+from organise_sra.cli.commands import config as configcmd
+from organise_sra.cli.commands import download
+from organise_sra.core import config, tool_env
+from organise_sra.core.args import namespace_for
+from organise_sra.core.exceptions import UsageError
+from organise_sra.core.io.tsv import write_list, write_tsv
+from organise_sra.curate import selection
 
 
 def P(**kw):
@@ -130,14 +134,14 @@ def _ns(**kw):
 
 def test_kingfisher_flag_sets_backend():
     a = _ns(use_kingfisher=True)
-    download.resolve_kingfisher_flag(a)
+    request.resolve_backend_flags(a)
     assert a.backend == "kingfisher"
 
 
 @pytest.mark.parametrize("kw", [{"backend": "aria2"}, {"source": "aws-http"}, {"downloader": "curl"}])
 def test_kingfisher_flag_conflicts(kw):
     with pytest.raises(UsageError):
-        download.resolve_kingfisher_flag(_ns(use_kingfisher=True, **kw))
+        request.resolve_backend_flags(_ns(use_kingfisher=True, **kw))
 
 
 def test_kingfisher_missing_is_error_with_hint(tmp_path, monkeypatch, capsys):
@@ -158,3 +162,11 @@ def test_doctor_resolution_lines(tmp_path, monkeypatch):
     lines = doctor.resolution_lines(str(exe.parent.parent))
     text = "\n".join(lines)
     assert "conda_env:" in text and "bin/kingfisher" in text and "可执行" in text
+
+
+def test_doctor_auto_env_and_single_kingfisher(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORGANISE_SRA_CONFIG", str(tmp_path / "c.json"))
+    exe = _fake_kf_env(tmp_path / "base")
+    monkeypatch.setattr(doctor.kingfisher, "find_kingfisher", lambda *a, **k: str(exe))
+    text = "\n".join(doctor.resolution_lines())
+    assert f"自动查找 → {exe.parent.parent.name} ({exe.parent.parent})" in text
