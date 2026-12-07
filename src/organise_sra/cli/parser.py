@@ -7,7 +7,7 @@ from .registry import COMMANDS, GROUPS, HELPS
 
 
 def top_help(prog="organise-sra"):
-    """顶层 -h: 按 4 组列 10 个命令."""
+    """顶层 -h: 按 4 组列 11 个命令."""
     w = max(len(n) for _, names in GROUPS for n in names) + 2
     lines = [f"用法: {prog} <命令> [选项]   (<命令> -h 看各命令参数; -V 打印版本)", ""]
     for title, names in GROUPS:

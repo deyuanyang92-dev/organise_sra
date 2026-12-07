@@ -295,11 +295,11 @@ def test_config_choices_match_cli():
 
 
 def test_command_registry_is_static_and_has_ten_commands():
-    """规则 9: cli/registry.py 的 COMMANDS 恰 10 个命令, 模块全部静态导入; 命令名不含 0.x 旧名."""
+    """规则 9: cli/registry.py 的 COMMANDS 恰 11 个命令, 模块全部静态导入; 命令名不含 0.x 旧名."""
     tree = ast.parse((SRC / "cli" / "registry.py").read_text(encoding="utf-8"))
     cmds = next(n.value for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "COMMANDS")
     names = [e.elts[0].value for e in cmds.elts]
-    assert names == ["inventory", "select", "report", "download", "fetch", "taxa", "worms", "config", "doctor", "clean"]
+    assert names == ["inventory", "select", "report", "stats", "download", "fetch", "taxa", "worms", "config", "doctor", "clean"]
     old = {"runinfo", "annotate", "taxonomy", "table", "brief", "dist", "result", "genome", "lineage", "tools"}
     assert not old & set(names)
     assert not any(isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "import_module" for n in ast.walk(tree))

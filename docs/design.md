@@ -1,6 +1,6 @@
 # organise_sra 设计文档
 
-版本 0.7.3（2026-12-06，P1–P6 重构：七层架构、10 条命令、config v2；见文末「0.7.3 重构」；以下各节凡写旧命令名处按文末对照表读）；0.7.2（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
+版本 0.7.3（2026-12-06，P1–P6 重构：七层架构、10 条命令（其后新增 stats 为 11 条）、config v2；见文末「0.7.3 重构」；以下各节凡写旧命令名处按文末对照表读）；0.7.2（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
 
 ## 1. 定位
 
@@ -317,7 +317,7 @@ yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`�
 
 分层（`tests/test_architecture.py` 强制，只许向下 import）：L0 `core` < L1 `ncbi` < L2 `taxonomy` < L3 `catalog` < L4 `curate` < L5 `acquire` < L6 `cli`。旧路径垫片（`steps/` `reports/` `io/` `taxa/` 及顶层 `classify.py` 等）已全部删除，规则 12 禁止再出现。
 
-命令由静态注册表（`cli/registry.py`）登记，共 10 条：inventory select report download fetch taxa worms config doctor clean。旧名（runinfo annotate taxonomy table brief dist result genome lineage tools）退出码 2 并打印迁移写法。
+命令由静态注册表（`cli/registry.py`）登记，共 11 条：inventory select report stats download fetch taxa worms config doctor clean。旧名（runinfo annotate taxonomy table brief dist result genome lineage tools）退出码 2 并打印迁移写法。
 
 | 0.7.2 | 0.7.3 |
 |---|---|
@@ -331,3 +331,11 @@ yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`�
 配置 v2：磁盘分段 version / ncbi / download / native / kingfisher / iseq / tools；无 `version` 的 v1 文件内存迁移，读取不写盘；`config migrate/set/unset/init --force/reset` 写回 v2，先备份 `config.json.bak`，权限 0600，临时文件 + `os.replace`，不写 `ncbi.json`。`download.threads` 在 download 段。
 
 0.7.3 未实现（计划项）：`ncbi.proxy` 与另外 10 个新配置键、`kingfisher.args`、`iseq.args`、`iseq.conda_env`、`--iseq-bin`、tools 段的 axel/curl/wget/fastq_dump/pigz/conda_base 键。
+
+## stats 命令（类群数据类型分布）
+
+`curate/stats.py`，只读统计，不建项目目录。来源：类群名（现取 RunInfo，临时目录用完即删，`--keep [PATH]` 才保存）、RunInfo 文件、项目目录或 table.tsv。
+- 口径：RunInfo 来源默认 coarse，`classify.coarse_type()`：RNA-Seq 按 LibrarySource 分 `scRNA` / `RNA-Seq_unsplit`，long_read_RNA 为 `long_RNA`，其余沿用 `category_derived`；table.tsv 默认 fine，用 `dist_type()`（默认行为不变，`coarse=True` 为新增可选参数）。
+- 列：[rank], data_type, [n_taxids], n_samples, n_runs, total_Gb, download_GB（`size_MB*1048576/1e9`，与 classify.py 一致）；口径说明在页脚 / xlsx Notes 表，导出 tsv/csv 保持干净。
+- 位置参数防误判：像路径但不存在 → 退出码 1「找不到文件」。
+- 测试：tests/test_stats.py（离线）。

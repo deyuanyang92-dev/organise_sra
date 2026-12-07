@@ -1,10 +1,11 @@
-"""organise-sra 命令行入口 (10 个命令).
+"""organise-sra 命令行入口 (11 个命令).
 
   organise-sra inventory --taxon Polynoidae          # 类群名: runinfo→annotate→taxonomy→table→select→brief→dist
   organise-sra inventory --runs list.txt             # SRR/ERR/DRR 列表
   organise-sra inventory --runinfo-file SraRunInfo.csv   # 网页导出的 RunInfo
   organise-sra inventory -o Polynoidae_sra --only table  # 只重跑某步 (--from table 从该步跑到末尾)
   organise-sra fetch --taxon Polynoidae --out p.runinfo.tsv  # 只取 RunInfo 写到一个文件
+  organise-sra stats Polynoidae                        # 类群名: 现取 RunInfo, 粗口径统计 (项目目录 / table.tsv 为精口径)
   organise-sra select Polynoidae_sra --type RNA --top 1   # 只换筛选条件 (tag 自动生成)
   organise-sra report brief Polynoidae_sra --add BioProject,Platform   # 精简表: 科 属 种 数据类型 Run
   organise-sra report dist Polynoidae_sra                # 科×属×种×数据类型 分布
@@ -120,7 +121,7 @@ def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_networ
         tablemode.prepare(ns)
         tablemode.validate(ns)
     proxy_before = debug.proxy_snapshot(network.status()) if getattr(ns, "debug", False) else None
-    if ns.cmd in ("doctor", "download", "inventory", "fetch", "genome", "taxa", "worms"):
+    if ns.cmd in ("doctor", "download", "inventory", "fetch", "genome", "taxa", "worms") or getattr(ns, "net", False):
         try:
             local = ns.cmd != "download" or ns.dry_run or ns.check_only or ns.check_env
             network.require_route(allow_unconfigured=local)
@@ -131,6 +132,8 @@ def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_networ
                 message += "\n" + network.failure_debug_hint(
                     message, getattr(ns, "backend", ""), getattr(ns, "source", ""), getattr(ns, "downloader", ""))
             raise DataError(message) from exc
+    if ns.cmd == "stats":
+        ns.net = MODULES["stats"].needs_network(ns)
     if hasattr(ns, "run_identifiers") or hasattr(ns, "taxon"):      # 输入源参数先查, 出错时不建任何文件
         need = ns.cmd in ("fetch", "genome") or (ns.cmd == "inventory" and "runinfo" in pipeline.plan_steps(ns))
         source.preflight(ns, need=need)

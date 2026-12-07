@@ -18,7 +18,17 @@ Catalog (inventory/fetch/taxa/worms) -> Curate (select/report) -> Export (--expo
 | Acquire 下载 | `download` | 输入可以是清单、管道、项目目录、BioProject 或 `--taxon`；断点续传，失败写清单 |
 | 配置与维护 | `config` `doctor` `clean` | 用户级配置、环境体检、清理可再生的中间文件 |
 
-共 10 个命令：inventory、select、report、download、fetch、taxa、worms、config、doctor、clean。`organise-sra -h` 列出全部，`<命令> -h` 看参数，`download --full-help` 看全部下载参数。
+共 11 个命令：inventory、select、report、stats、download、fetch、taxa、worms、config、doctor、clean。`organise-sra -h` 列出全部，`<命令> -h` 看参数，`download --full-help` 看全部下载参数。
+
+**stats：类群数据类型分布（不建项目目录）**
+
+```bash
+organise-sra stats Polynoidae                       # 类群名: 现取 RunInfo, 粗口径
+organise-sra stats Polynoidae_sra --rank family     # 项目目录 / table.tsv: 精口径, 按科分列
+organise-sra stats Polynoidae --keep --out s.tsv    # --keep 保存 RunInfo (默认不落盘)
+```
+
+粗口径只用 RunInfo 列判别，RNA-Seq 不拆 bulk 等类型，记为 `RNA-Seq_unsplit`（单细胞为 `scRNA`）；`--type` 含 sc-rna、bulk-rna、spatial-rna、methylation、rad-seq 时 stderr 警告，需先跑 `inventory`。`--rank` 非 none 时多一列 `n_taxids`。`download_GB = size_MB * 1048576 / 1e9`，页脚注明公式与 size_MB=0 的 run 数。含路径分隔符或 .tsv/.csv/.txt/.xlsx 后缀却不存在的位置参数报「找不到文件」，不当类群名。
 
 ## 2. 安装与配置
 

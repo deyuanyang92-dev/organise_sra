@@ -19,10 +19,10 @@ def subparsers():
     return sub.choices
 
 
-def test_ten_commands():
-    """0.7.3 起恰好 10 个命令 (规则 9); 旧命令名全部移除."""
-    assert sorted(subparsers()) == sorted(NAMES) and len(NAMES) == 10
-    assert set(NAMES) == {"inventory", "select", "report", "download", "fetch", "taxa", "worms", "config", "doctor", "clean"}
+def test_eleven_commands():
+    """0.7.3 起 10 个命令, stats 起 11 个 (规则 9); 旧命令名全部移除."""
+    assert sorted(subparsers()) == sorted(NAMES) and len(NAMES) == 11
+    assert set(NAMES) == {"inventory", "select", "report", "stats", "download", "fetch", "taxa", "worms", "config", "doctor", "clean"}
     assert not set(registry.OLD_NAMES) & set(NAMES)
 
 
@@ -35,7 +35,7 @@ def test_old_command_names_exit2_with_hint(old, tmp_path, monkeypatch, capsys):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_top_help_lists_exactly_ten_commands(capsys):
+def test_top_help_lists_exactly_eleven_commands(capsys):
     assert cli.main(["-h"]) == 0
     out = capsys.readouterr().out
     listed = [ln.split()[0] for ln in out.splitlines() if ln.startswith("  ") and ln.split()]

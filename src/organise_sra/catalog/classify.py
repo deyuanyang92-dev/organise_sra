@@ -1,4 +1,5 @@
 """数据类型派生 (NCBI 无"浅层"字段, 按样本数据量推断) + 样本/物种汇总 + 下载清单筛选. 纯函数, 无网络."""
+import functools
 import json
 import math
 import re
@@ -374,8 +375,30 @@ DIST_ORDER = ["shallow_WGS", "deep_WGS", "HiFi", "CLR", "PacBio_unknown", "ONT",
               "methylation", "RAD-seq", "RAD-Seq", "AMPLICON", "WGS_metagenomic"]
 
 
-def dist_type(r):
-    """一行 run 的分布数据类型: 长读长基因组 -> long_type_derived (HiFi/CLR/ONT/PacBio_unknown), 长读长转录组 -> long_RNA."""
+COARSE_ORDER = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq_unsplit", "scRNA", "long_RNA", "Hi-C", "AMPLICON",
+                "WGS_metagenomic"]
+RNA_UNSPLIT = "RNA-Seq_unsplit"
+
+
+@functools.lru_cache(maxsize=None)
+def _single_cell_sources():
+    return frozenset(x.upper() for x in typedict.load()["single_cell"]["sources"])
+
+
+def coarse_type(r):
+    """粗口径数据类型: 只用 RunInfo 自带列 (无 annotate): category_derived 为准; 短读长 RNA-Seq 仅当 LibrarySource
+    属单细胞来源才记 scRNA, 其余记 RNA-Seq_unsplit (bulk / 空间 / 疑似单细胞不拆); 长读长基因组不分 HiFi/CLR/ONT."""
+    cat = r.get("category_derived", "")
+    if cat == "RNA-Seq":
+        return "scRNA" if _v(r, "LibrarySource").upper() in _single_cell_sources() else RNA_UNSPLIT
+    return "long_RNA" if cat == "long_read_RNA" else cat
+
+
+def dist_type(r, coarse=False):
+    """一行 run 的分布数据类型: 长读长基因组 -> long_type_derived (HiFi/CLR/ONT/PacBio_unknown), 长读长转录组 -> long_RNA.
+    coarse=True: 粗口径 (见 coarse_type), 默认 False 行为不变."""
+    if coarse:
+        return coarse_type(r)
     at = r.get("assay_type_derived", "")
     if at:       # methylation / RAD-seq (字典 methylation / rad_seq 判定) 优先于策略名
         return at

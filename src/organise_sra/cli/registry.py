@@ -1,14 +1,14 @@
-"""命令注册表: 静态导入全部命令模块 (不用 importlib), 10 个命令; 旧命令名给出迁移提示."""
+"""命令注册表: 静态导入全部命令模块 (不用 importlib), 11 个命令; 旧命令名给出迁移提示."""
 from ..acquire import doctor
 from ..catalog import runinfo_file
-from ..curate import clean, select
+from ..curate import clean, select, stats
 from ..curate.taxa import command as taxa
 from ..taxonomy import worms
 from .commands import config, download, inventory, report
 
 # (名称, 模块); 顺序即帮助里的顺序
 COMMANDS = [
-    ("inventory", inventory), ("select", select), ("report", report), ("download", download), ("fetch", runinfo_file),
+    ("inventory", inventory), ("select", select), ("report", report), ("stats", stats), ("download", download), ("fetch", runinfo_file),
     ("taxa", taxa), ("worms", worms), ("config", config), ("doctor", doctor), ("clean", clean),
 ]
 MODULES = dict(COMMANDS)
@@ -16,6 +16,7 @@ HELPS = {
     "inventory": "盘点一个类群的 SRA: runinfo→annotate→taxonomy→table→select→brief→dist (不下载; --only/--from 选步骤)",
     "select": "按条件挑选 run 写下载清单",
     "report": "从 table.tsv 出报告: brief (精简表) | dist (分布) | result (交付表) | genome (全基因组)",
+    "stats": "一条命令看类群 SRA 的数据类型分布 (样本 / run / Gb / 下载量), 可按科/目等汇总; 类群名或 RunInfo 现取现算",
     "download": "下载 SRA 数据 (run / 项目 / 样本 / 清单), 零配置, 可断点续跑",
     "fetch": "只取 RunInfo 写到一个文件, 不建项目目录、不写 run.log",
     "taxa": "Run / BioProject / TaxID / 用户的表 (--table) -> 完整分类阶元 (本地 taxdump -> 缓存 -> NCBI)",
@@ -26,7 +27,7 @@ HELPS = {
 }
 GROUPS = [
     ("获取与建表", ["inventory", "fetch", "taxa", "worms"]),
-    ("筛选与报告", ["select", "report"]),
+    ("筛选与报告", ["select", "report", "stats"]),
     ("下载", ["download"]),
     ("配置与维护", ["config", "doctor", "clean"]),
 ]
