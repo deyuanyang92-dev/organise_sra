@@ -1,6 +1,6 @@
 # organise_sra 设计文档
 
-版本 0.7.3（2026-12-06，P1–P6 重构：七层架构、10 条命令（其后新增 stats 为 11 条）、config v2；见文末「0.7.3 重构」；以下各节凡写旧命令名处按文末对照表读）；0.7.2（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
+版本 0.7.4（2026-12-08，stats 口径：n_samples 去重、instrument 别名、coarse 归并）；0.7.3（2026-12-06，P1–P6 重构：七层架构、10 条命令（其后新增 stats 为 11 条）、config v2；见文末「0.7.3 重构」；以下各节凡写旧命令名处按文末对照表读）；0.7.2（2026-12-06；0.7.1 同日；0.7.0 为 2026-12-04；0.6.0 同日；0.5.0 为 2026-10-28；0.1.0 为 2026-10-27）。0.7.0 为完全重构，不兼容 0.6（见 §6、§11）。来源：yzz 分类工作流 `sra` 模块（需求表见文末附录），拆为独立软件。
 
 ## 1. 定位
 
@@ -337,5 +337,8 @@ yzz 的 `python3 yzz.py sra ...` 曾调用本包的 `all`；0.7.0 删除 `all`�
 `curate/stats.py`，只读统计，不建项目目录。来源：类群名（现取 RunInfo，临时目录用完即删，`--keep [PATH]` 才保存）、RunInfo 文件、项目目录或 table.tsv。
 - 口径：RunInfo 来源默认 coarse，`classify.coarse_type()`：RNA-Seq 按 LibrarySource 分 `scRNA` / `RNA-Seq_unsplit`，long_read_RNA 为 `long_RNA`，其余沿用 `category_derived`；table.tsv 默认 fine，用 `dist_type()`（默认行为不变，`coarse=True` 为新增可选参数）。
 - 列：[rank], data_type, [n_taxids], n_samples, n_runs, total_Gb, download_GB（`size_MB*1048576/1e9`，与 classify.py 一致）；口径说明在页脚 / xlsx Notes 表，导出 tsv/csv 保持干净。
+- `n_samples` 去重（0.7.4）：按 `sample_key_derived`，其次 `BioSample.strip()`，再其次 `Run` 去重；`--mode raw` 与 coarse 的总计一致。
+- `--field COL:PATTERN`：不区分大小写正则，多个 `--field` 取交集。`instrument` 别名同时检索 `Platform` 与 `Model`，任一列命中即保留；输入缺其中一列时按剩余列过滤，脚注显示 `Platform|Model~/…/i`（`curate/fieldfilter.py`）。
+- coarse 按 `LibraryStrategy` 归并，不依赖 annotate（`catalog/classify.py` 的 `COARSE_MERGE`）：`RAD-seq` = RAD-Seq + GBS；`methylation` = Bisulfite-Seq + MeDIP-Seq + MBD-Seq + MRE-Seq；`other_RNA` = EST + FL-cDNA + miRNA-Seq + ssRNA-seq。`--mode raw` 不归并。`curate/definitions.py` 的定义表（`.definitions.tsv` 的 `raw_strategies` 列）同步。
 - 位置参数防误判：像路径但不存在 → 退出码 1「找不到文件」。
 - 测试：tests/test_stats.py（离线）。
