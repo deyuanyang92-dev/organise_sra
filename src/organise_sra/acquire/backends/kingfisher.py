@@ -49,9 +49,9 @@ def find_kingfisher(path=None, conda_env=None):
     return str(Path(p).absolute()) if p else None
 
 
-def child_env(kf):
+def child_env(kf, *, allow_unconfigured=False):
     """kingfisher 的子进程环境 (见 tool_env.subprocess_env)."""
-    return subprocess_env(kf, conda_prefix=True)
+    return subprocess_env(kf, conda_prefix=True, allow_unconfigured=allow_unconfigured)
 
 
 PROBE_FILE = ("/vol1/fastq/SRR121/066/SRR12118866/SRR12118866_1.fastq.gz", 4117481)   # ENA 上 4 MB 的小文件
@@ -63,8 +63,8 @@ def probe_ascp(ascp, key, tries=2, timeout=90, refresh=False):
     为什么不只测端口: 2026-10-28 本机 TCP 33001 每次都通、SSH 横幅也正常, 但 ascp 的 SSH 密钥交换
     约 3/4 次被中途丢包 (45 s 后 'Unable to connect via SSH'); 经代理时 SSH 稳定, 但 EBI 把 UDP 数据发往
     代理出口 IP 而失败. 只有直连稳定 (或代理软件开 TUN 模式) 时 ascp 才值得用, 否则每个 run 白等 ~50 s."""
-    if network.using_proxy():
-        debug.trace("ascp probe skipped: HTTP proxy is active")
+    if network.current_policy() != "direct":
+        debug.trace("ascp probe skipped: a direct route has not been enabled")
         return False
     if not refresh:
         cached = envprobe.read_ascp_probe(key, PROBE_HOURS)
@@ -97,7 +97,7 @@ def version(exe, env, args=("--version",)):
 
 def check(kf, probe=True, refresh=False):
     """-> dict: kingfisher, env, programs{名: 路径}, ascp_key, ascp_reachable, methods_ok[]."""
-    env = child_env(kf) if kf else dict(os.environ)
+    env = child_env(kf, allow_unconfigured=True) if kf else dict(os.environ)
     progs = {p: find_tool(p, kf) or shutil.which(p, path=env["PATH"]) for p in
              ("fasterq-dump", "prefetch", "aria2c", "curl", "pigz", "aws", "ascp")}
     key = ascp_key()
@@ -136,9 +136,9 @@ def kingfisher_path(a):
 
 def kingfisher_cmd(kf, run, a, fq, force, extra=()):
     methods = a.methods
-    if "ena-ascp" in methods and network.using_proxy():
+    if "ena-ascp" in methods and network.current_policy() != "direct":
         methods = [method for method in methods if method != "ena-ascp"]
-        debug.trace("kingfisher: ena-ascp skipped because HTTP proxy is active")
+        debug.trace("kingfisher: ena-ascp skipped because a direct route has not been enabled")
         if not methods:
             raise UsageError("kingfisher: ena-ascp requires a direct route")
     cmd = [kf, "get", "-r", run, "-m", *methods, "-f", *a.formats, "--output-directory", str(fq),
@@ -181,6 +181,7 @@ class KingfisherBackend:
         cmd = kingfisher_cmd(ctx.kf, run, ctx.a, ctx.fq, ctx.force, ctx.extra)
         if ctx.dry:
             return Outcome(True, " ".join(debug.redact_command(cmd)), method="kingfisher")
+        network.require_route()
         start = cmd.index("-m") + 1
         stop = cmd.index("-f", start)
         methods = cmd[start:stop]

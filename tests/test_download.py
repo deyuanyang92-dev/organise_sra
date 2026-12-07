@@ -139,6 +139,7 @@ def test_run_files_and_socks_proxy(tmp_path, monkeypatch):
     env = network.child_env({"all_proxy": "socks://127.0.0.1:7890/",
                              "https_proxy": "http://127.0.0.1:7890/", "PATH": "/usr/bin"})
     assert "all_proxy" not in env and env["https_proxy"]
+    network.configure("direct")
     env = tools.child_env("/x/bin/kingfisher")
     assert env["PATH"].startswith("/x/bin")
 

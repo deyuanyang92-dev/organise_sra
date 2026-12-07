@@ -120,10 +120,10 @@ def discover(hint=None):
     return {t: find_tool(t, hint) for t in TOOLS}
 
 
-def subprocess_env(exe, conda_prefix=False):
+def subprocess_env(exe, conda_prefix=False, *, allow_unconfigured=False):
     """子进程环境: 把 exe 所在目录放到 PATH 最前 (等同 conda activate); socks 形式 all_proxy 去掉 (aria2c 不支持).
     conda_prefix=True (kingfisher): 另设 CONDA_PREFIX, 并把 ~/.aspera/sdk 等含 ascp 的目录加进 PATH."""
-    env = network.child_env()
+    env = network.child_env(allow_unconfigured=allow_unconfigured)
     bin_dir = str(Path(exe).parent)
     dirs = list(dict.fromkeys([bin_dir, *config.tool_dirs()]))     # 配置过的其它工具 (ascp / prefetch ...) 的目录一并放进去
     if conda_prefix:

@@ -244,6 +244,11 @@ def run(a, eutils=None):
             print(f"[06_download] ENA 批量查询失败 ({e}); 改为每个 run 单独查询", file=sys.stderr)
     sizes = plan_mod.sizes_of(dec.plan) if dec.reused else {}
     sizes.update({r["Run"]: num(r.get("size_MB")) * 1024 ** 2 for r in proj_rows if r.get("size_MB")})
+    if a.table_mode and any(not sizes.get(r) for r in todo):
+        pending = {run for run in todo if not sizes.get(run)}
+        for row in read_tsv(d / "table.tsv", required=False)[1]:
+            if row.get("Run") in pending and row.get("size_MB"):
+                sizes[row["Run"]] = num(row["size_MB"]) * 1024 ** 2
     for r in todo:
         if not sizes.get(r) and a.ena_cache.get(r):
             sizes[r] = sum(int(x[2] or 0) for x in a.ena_cache[r])
@@ -278,8 +283,10 @@ def download_one(run, a, kf, env, fq, history):
     previous = a.backend_name
     for fb in getattr(a, "fallbacks", []):
         b = copy.copy(a)                               # a 在线程池里共享, 每次回退用副本
-        with (fq / "logs" / f"{run}.log").open("a", encoding="utf-8") as log:
-            record_fallback(a, run, previous, row["note"], fb, log, backend=True)
+        logs = fq / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        with (logs / f"{run}.log").open("a", encoding="utf-8") as log:
+            record_fallback(a, run, previous, row["note"], fb, log, backend=True, history=history)
         b.backend_name = fb
         row = _download_one(run, b, kf, child_env(kf) if fb == "kingfisher" and kf else env, fq, history)
         if row["status"] == "done":

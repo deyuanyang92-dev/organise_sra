@@ -124,7 +124,7 @@ def test_cli_proxy_overrides_config_and_config_overrides_auto(monkeypatch):
     monkeypatch.setattr(network, "configure", track)
     assert cli.main(["doctor", "--no-proxy"]) == 0
     assert cli.main(["doctor"]) == 0
-    assert policies[:3] == ["direct", "auto", "env"]
+    assert policies[:3] == ["direct", "direct", "env"]
     network.configure("auto")
 
 
@@ -189,13 +189,16 @@ def test_benchmark_rejects_invalid_limits_before_network(args, monkeypatch):
 def test_debug_state_is_restored_when_download_validation_fails(monkeypatch, capsys):
     from organise_sra.cli import main as cli
 
+    network.configure("auto", fallback_direct=True)
+    before = network.settings()
+
     def reject(ns):
         raise UsageError("fixture validation failure")
 
     monkeypatch.setattr(cli.tablemode, "prepare", reject)
     assert cli.main(["download", "-r", "SRR1", "--debug", "--no-proxy"]) == 2
     assert not debug.ENABLED
-    assert network.current_policy() == "auto"
+    assert network.settings() == before and network.current_policy() == "auto"
     assert "fixture validation failure" in capsys.readouterr().err
 
 
@@ -238,6 +241,7 @@ def test_live_proxy_routes_urllib_and_cleans_child_env(monkeypatch, local_http):
     monkeypatch.setenv("all_proxy", "socks://127.0.0.1:1")
     monkeypatch.setenv("ALL_PROXY", "socks5://127.0.0.1:1")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
+    network.configure("auto")
     before = dict(os.environ)
     bind = network.socket.socket.bind
 
@@ -250,7 +254,7 @@ def test_live_proxy_routes_urllib_and_cleans_child_env(monkeypatch, local_http):
         assert response.read() == b"proxy"
     child = network.child_env()
     assert child["http_proxy"] == child["https_proxy"] == proxy
-    assert child["no_proxy"] == "127.0.0.1"
+    assert "no_proxy" not in child
     assert "all_proxy" not in child and "ALL_PROXY" not in child
     assert proxy_requests == [target + "/object"] and not origin_requests
     assert dict(os.environ) == before
@@ -265,6 +269,7 @@ def test_closed_proxy_and_explicit_direct_are_loopback_only(monkeypatch, local_h
         closed.bind(("127.0.0.1", 0))
         port = closed.getsockname()[1]
         monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{port}")
+        network.configure("auto")
         start = time.monotonic()
         with pytest.raises(OSError, match="ConnectionRefusedError"):
             network.open_url(target)
@@ -311,6 +316,7 @@ def test_auto_proxy_only_falls_back_on_refused(monkeypatch, error):
 
 def test_socks_diagnostics_are_read_only_and_redacted(monkeypatch):
     monkeypatch.setenv("ALL_PROXY", "socks5://user:secret@127.0.0.1:8080")
+    network.configure("auto")
     before = dict(os.environ)
     with pytest.raises(OSError, match=r"ALL_PROXY=socks5://\*\*\*@127"):
         network.require_route()
@@ -320,6 +326,16 @@ def test_socks_diagnostics_are_read_only_and_redacted(monkeypatch):
     assert "ACTIVE" in hint and "归类: network" in hint and "aria2c" in hint
     assert "secret" not in hint
     assert dict(os.environ) == before and network.current_policy() == "auto"
+
+
+def test_unconfigured_auto_requires_explicit_route(monkeypatch):
+    network.configure("auto", fallback_direct=True)
+    monkeypatch.setattr(network.socket, "create_connection", lambda *a, **k: pytest.fail("unexpected probe"))
+    with pytest.raises(OSError, match="--no-proxy"):
+        network.open_url("https://example.test")
+    with pytest.raises(OSError, match="--no-proxy"):
+        network.child_env()
+    assert network.current_policy() == "auto"
 
 
 def test_auto_ipv4_with_unavailable_ipv6(monkeypatch, local_http):

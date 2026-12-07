@@ -25,6 +25,10 @@ def test_proxy_fallback_is_advanced_download_option(tmp_path, monkeypatch, capsy
     assert main(["download", "--full-help"]) == 0
     assert "--proxy-fallback-direct" in capsys.readouterr().out
     assert parse("SRR1", "--proxy-fallback-direct").proxy_fallback_direct
+    monkeypatch.setenv("ORGANISE_SRA_CONFIG", str(tmp_path / "missing-config.json"))
+    args = ["download", "SRR1", "-o", str(tmp_path)]
+    assert main(args) == 1
+    assert "UNCONFIGURED" in capsys.readouterr().err
     monkeypatch.setenv("https_proxy", "http://user:secret@127.0.0.1:9001")
 
     def refused(*args, **kwargs):
@@ -32,7 +36,6 @@ def test_proxy_fallback_is_advanced_download_option(tmp_path, monkeypatch, capsy
 
     monkeypatch.setattr(network.socket, "create_connection", refused)
     monkeypatch.setattr(download, "run", lambda a: 0)
-    args = ["download", "SRR1", "-o", str(tmp_path)]
     assert main(args) == 1
     err = capsys.readouterr().err
     assert "ConnectionRefusedError" in err and "[Debug]" in err and "secret" not in err

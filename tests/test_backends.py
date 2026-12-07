@@ -5,6 +5,7 @@ import hashlib
 import json
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import TAXON
@@ -120,6 +121,31 @@ def test_ena_files_https_md5_bytes():
     assert got[0][1] == hashlib.md5(GZ1).hexdigest()
     assert ena.ena_files(RUN, lambda url: ena_tsv(files={})) == []
     assert "accession=SRR100" in ena.ENA_API.format(run=RUN)
+
+
+@pytest.mark.parametrize("message, attempts", [
+    ("HTTP Error 404: Not Found", 1),
+    ("OSError: [Errno 28] No space left on device", 1),
+    ("curl: (22) The requested URL returned error: 401", 1),
+    ("aria2 errorCode=24 status=403", 1),
+    ("curl: (56) CONNECT tunnel failed, response 407", 1),
+    ("curl: (22) The requested URL returned error: 500", native.FILE_TRIES),
+])
+def test_fetch_file_retries_only_transient_errors(tmp_path, monkeypatch, message, attempts):
+    calls, waits = [], []
+    monkeypatch.setattr(native, "sleep", waits.append)
+
+    def fail(cmd, stdout, **kwargs):
+        calls.append(cmd)
+        stdout.write(message + "\n")
+        return SimpleNamespace(returncode=1)
+
+    dest = tmp_path / "test.sra"
+    options = SimpleNamespace(no_md5=False, connections=1)
+    with (tmp_path / "run.log").open("w+") as log:
+        ok, why, _ = native.fetch_file("curl", "curl", "https://example.test/test.sra", dest, options, log, fail)
+    assert not ok and message in why
+    assert len(calls) == attempts and len(waits) == attempts - 1
 
 
 def tools(**have):
@@ -321,7 +347,9 @@ def test_jobs4_parallel_no_race_one_batch_query(project, fake, tmp_path, monkeyp
         assert json.loads((d / ".done" / f"{r}.json").read_text())["run"] == r
     assert not list((d / ".done").glob("*.tmp")) and not (d / ".tmp").exists()
     hist = [x.split("\t") for x in (Path.cwd() / "state" / "download_history.tsv").read_text().splitlines()[1:]]
-    assert len(hist) == 8 and all(len(h) == 6 and h[2] == "done" for h in hist)   # 加锁后行不交错
+    assert all(len(h) == 6 for h in hist)  # 加锁后行不交错
+    for run in RUNS8:
+        assert [h[2] for h in hist if h[1] == run] == ["tool", "tool", "done"]
     st = (Path.cwd() / "download_status.tsv").read_text().splitlines()
     assert len(st) == 9 and all("\tdone\t" in x for x in st[1:])
 

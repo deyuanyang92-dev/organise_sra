@@ -4,7 +4,7 @@
 # (窗口没走满前不判; 整个窗口没收到数据也算慢).
 URLGET = r'''
 import collections, os, socket, sys, time, urllib.error, urllib.request
-from organise_sra.core import network
+from organise_sra.core import debug, network
 url, dest, rate, low, win = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
 have = os.path.getsize(dest) if os.path.exists(dest) else 0
 req = urllib.request.Request(url, headers={"Range": "bytes=%d-" % have} if have else {})
@@ -14,11 +14,11 @@ try:
 except urllib.error.HTTPError as e:
     if e.code == 416 and have and e.headers.get("Content-Range") == "bytes */%d" % have:
         sys.exit(0)
-    sys.exit("HTTP %d %s" % (e.code, url))
+    sys.exit("HTTP %d %s" % (e.code, debug.sanitize(url)))
 except urllib.error.URLError as e:
     if low and isinstance(e.reason, TimeoutError):
         sys.exit("Too slow: no response for %ds" % win)
-    sys.exit("%s: %s" % (type(e).__name__, e))
+    sys.exit("%s: %s" % (type(e).__name__, debug.sanitize(e)))
 except (socket.timeout, TimeoutError) as e:
     sys.exit("Too slow: no response for %ds" % win if low else str(e))
 mode = "ab" if have and getattr(r, "status", None) == 206 else "wb"

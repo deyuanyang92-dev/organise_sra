@@ -1,5 +1,6 @@
 """P4 锁定测试: choose() 输入输出表、各后端 Capabilities (蓝图 2.2)、subprocess_env、--max-rate 警告、--native/--iseq 快捷开关."""
 import os
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -95,9 +96,11 @@ def test_subprocess_env_path_and_proxy(tmp_path, monkeypatch):
     b.mkdir(parents=True)
     exe = b / "kingfisher"
     exe.write_text("")
-    monkeypatch.setattr(network, "_preflight", lambda: None)
+    monkeypatch.setattr(network.socket, "create_connection", lambda *a, **k: nullcontext())
+    network.configure("auto")
     proxy_env = network.child_env({"PATH": "/usr/bin:/bin", "http_proxy": "http://127.0.0.1:7892", "all_proxy": "socks5://127.0.0.1:1"})
-    assert "all_proxy" not in proxy_env
+    assert "all_proxy" not in proxy_env and proxy_env["https_proxy"] == "http://127.0.0.1:7892"
+    network.configure("direct")
     env = tool_env.subprocess_env(str(exe))
     assert env["PATH"].split(os.pathsep)[0] == str(b)
     assert "CONDA_PREFIX" not in env or env["CONDA_PREFIX"] != str(b.parent)

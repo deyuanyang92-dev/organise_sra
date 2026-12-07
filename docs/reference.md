@@ -51,7 +51,7 @@ Polynoidae_sra/
 | `lineage` | SRR 清单或 TSV/CSV/xlsx 的一列 → `<文件名>_lineage.tsv/.xlsx` | = `taxa --table` 的别名（实现见 `curate/taxa/table_mode.py`）；= runinfo + taxonomy 两步，结果按行写回原表；`--column`、`--sheet`、`--with-metadata` |
 | `genome` | 输入源 → `genome/` | 位置参数 TARGET 可为项目目录或裸 `table.tsv`；默认只读 `table.tsv`（必需列见 `contract.py`）；`--refresh`，或没有 `table.tsv` 但给了输入源时，才调用 runinfo / annotate / taxonomy / table 四步；既无表也无输入源则报错并提示先 `inventory`；`runinfo.tsv` 比 `table.tsv` 新时提示表可能过期；角色判定与评级规则见 `organise-sra genome -h` |
 | `download --min-speed` | `--min-speed 200K` `--min-speed-time 30` | 慢速熔断：低于该速率（字节/秒）持续一个时间窗就放弃当前源，立刻换回退链下一个源；覆盖 config 的 `download.min_speed` / `min_speed_time`（默认 10K、60 秒，`0` 或 `off` 关闭） |
-| `--proxy / --no-proxy / --ipv4` | `network.proxy`（默认 `auto`）和 `network.ipv4_only`（默认 `auto`） | CLI 优先于配置。`auto` 使用环境 HTTP(S) 代理，只有代理端口明确拒绝连接时才进程内直连。`env` 和指定代理在代理不可用时退出。`--ipv4` 强制 IPv4。 |
+| `--proxy / --no-proxy / --ipv4` | `network.proxy`（默认 `auto`）和 `network.ipv4_only`（默认 `auto`） | CLI 优先于配置。`auto` 使用环境 HTTP(S) 代理。直连须用 `--no-proxy` 或配置 `network.proxy = "direct"`。`download --proxy-fallback-direct` 允许 `auto` 在代理端口均拒绝连接时回退直连。`--ipv4` 强制 IPv4。 |
 | `--debug` | `doctor --debug` / `download --debug --dry-run` | 在 stderr 和日志中记录脱敏的代理、数据源回退和子进程诊断。下载写 `run.log`，体检写缓存目录内的 `doctor.log`。 |
 | `doctor --benchmark` | `--apply` `--run` `--mb` `--timeout` | 实测 HTTP 数据源速率 + aria2c 多连接增益并打印推荐回退链；`--apply` 写 config.json（见 docs/design.md） |
 | `tools` | — | `doctor` 的别名：检查 kingfisher 环境与各下载方法所需程序，ascp 真实试下载（`--no-probe` `--reprobe` `--json`）；旧规则：无 kingfisher 或无可用下载方法时退出码 1；`doctor` 本身只要有任一可用下载手段（aria2c / curl / wget / 内置 urllib）就退出 0，kingfisher 是可选后端 |

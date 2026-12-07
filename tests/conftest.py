@@ -56,11 +56,13 @@ REAL_PREFLIGHT = _summary.preflight
 
 
 @pytest.fixture(autouse=True)
-def _isolated_cache(tmp_path, monkeypatch):
+def _isolated_cache(tmp_path, tmp_path_factory, monkeypatch):
     """测试不读写用户的 ~/.cache/organise_sra, 不做真实 ascp 试下载."""
     monkeypatch.setenv("ORGANISE_SRA_CACHE", str(tmp_path / "_cache"))
     monkeypatch.delenv("ORGANISE_SRA_TAXDUMP", raising=False)      # 测试不读用户的 taxdump
-    monkeypatch.setenv("ORGANISE_SRA_CONFIG", str(tmp_path / "_no_config.json"))   # 测试不读用户的 ~/.config/organise_sra
+    config = tmp_path_factory.mktemp("offline-config") / "config.json"
+    config.write_text('{"version": 2, "network": {"proxy": "direct"}}')
+    monkeypatch.setenv("ORGANISE_SRA_CONFIG", str(config))      # 环回和模拟传输显式允许直连
     monkeypatch.delenv("TAXONKIT_DB", raising=False)
     monkeypatch.setattr(_tools, "probe_ascp", lambda *a, **k: False)
     monkeypatch.setattr(_summary, "preflight", lambda *a, **k: None)     # 体检 / 配置摘要有专门测试 (test_envprobe.py), 其余测试不跑
@@ -107,8 +109,8 @@ def _offline_network(monkeypatch):
             monkeypatch.delenv(name)
     monkeypatch.setattr(socket.socket, "connect", guarded_connect)
     monkeypatch.setattr(socket, "getaddrinfo", guarded_resolve)
-    network.configure("auto")
+    network.configure("direct")
     debug.enable(False)
     yield
-    network.configure("auto")
+    network.configure("direct")
     debug.enable(False)

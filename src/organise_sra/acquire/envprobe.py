@@ -98,7 +98,7 @@ def fingerprint(paths, key):
 def tool_version(exe, timeout=PROBE_TIMEOUT):
     """-> (ready, 版本首行). 超时 / 无法执行 -> (False, "")."""
     try:
-        r = procs.capture([exe, "--version"], timeout=timeout, env=subprocess_env(exe))
+        r = procs.capture([exe, "--version"], timeout=timeout, env=subprocess_env(exe, allow_unconfigured=True))
     except (OSError, subprocess.TimeoutExpired):
         return False, ""
     lines = [x.strip() for x in (r.stdout + r.stderr).splitlines() if x.strip()]

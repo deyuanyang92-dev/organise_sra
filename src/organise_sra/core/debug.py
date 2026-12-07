@@ -119,6 +119,8 @@ def failure_debug_hint(kind, backend="", source="", transport="", *, route, poli
         lines.append(f"[Debug] 下载路径: {details}")
     if kind in ("network", "slow_speed"):
         lines.append("[Debug] " + ("检查代理连通性，或显式使用 --no-proxy 测试直连。" if route.startswith("ACTIVE")
+                                   else "用 --proxy http://host:port 指定代理，或用 --no-proxy 显式允许直连。"
+                                   if route.startswith("UNCONFIGURED")
                                    else "检查当前网络，或用 --proxy http://host:port 指定代理。"))
     if "aria2" in (backend + " " + transport).lower() and "socks" in route.lower():
         lines.append("[Debug] aria2c 需要 HTTP(S) 代理；请配置 HTTP 代理端口，或使用 curl 并配置其 SOCKS 代理。")

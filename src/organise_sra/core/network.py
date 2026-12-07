@@ -66,10 +66,13 @@ def _effective(env=None):
     return {}
 
 
-def _preflight():
+def _preflight(env=None, *, allow_unconfigured=False):
     global _DIRECT, _FALLBACK_NOTICE
     with _LOCK:
-        proxies = _effective()
+        proxies = _effective(env)
+        if not proxies and current_policy() != "direct" and not allow_unconfigured:
+            raise OSError("HTTP(S) proxy required: no proxy environment variables. "
+                          "请用 --proxy http://host:port 指定代理，或用 --no-proxy 显式允许直连。")
         failures = []
         endpoints = set()
         for proxy in dict.fromkeys(proxies.values()):
@@ -239,16 +242,16 @@ def open_url(url, data=None, timeout=60):
     return response
 
 
-def child_env(env=None):
-    """Apply policy to a copy and preserve inherited no_proxy in proxy mode."""
-    _preflight()
+def child_env(env=None, *, allow_unconfigured=False):
+    """Apply the current route to a copy of the child's environment."""
+    proxies = _preflight(env, allow_unconfigured=allow_unconfigured)
     child = dict(os.environ if env is None else env)
     if current_policy() == "direct":
         child = {k: v for k, v in child.items() if not k.lower().endswith("_proxy")}
     else:
-        proxies = _effective(env)
-        for key in _proxy_items(child):
-            child.pop(key)
+        for key in list(child):
+            if key.lower().endswith("_proxy"):
+                child.pop(key)
         for scheme, value in proxies.items():
             child[f"{scheme}_proxy"] = child[f"{scheme.upper()}_PROXY"] = value
     changed = {k: debug.sanitize(child[k]) if k in child else None for k in sorted(set(child) | set(os.environ))
@@ -258,12 +261,12 @@ def child_env(env=None):
 
 
 def external_args(name):
-    _preflight()
+    proxies = _preflight(allow_unconfigured=True)
     args = []
     if current_policy() == "direct":
         args += {"aria2": ["--all-proxy=", "--http-proxy=", "--https-proxy="],
                  "curl": ["--noproxy", "*"], "wget": ["--no-proxy"]}.get(name, [])
-    elif _effective():
+    elif proxies:
         args += {"aria2": ["--no-proxy="], "curl": ["--noproxy", ""],
                  "wget": ["-e", "use_proxy=yes", "-e", "no_proxy="]}.get(name, [])
     if ipv4_only():
@@ -275,20 +278,20 @@ def using_proxy():
     return bool(_preflight())
 
 
-def require_route():
+def require_route(*, allow_unconfigured=False):
     """Fail early for unavailable proxies before entering a fallback chain."""
-    _preflight()
+    _preflight(allow_unconfigured=allow_unconfigured)
 
 
 def proxy_description():
     """Describe the selected route without testing or changing it."""
     if current_policy() == "direct":
-        return "DIRECT" + (" (代理回退)" if _DIRECT else "")
+        return "DIRECT" + (" (代理回退)" if _DIRECT else " (已显式启用)")
     if _POLICY not in ("auto", "env"):
         return "ACTIVE (" + debug.sanitize(_POLICY) + ")"
     items = _proxy_items()
     if not items:
-        return "DIRECT (未检测到代理环境变量)"
+        return "UNCONFIGURED (未检测到代理环境变量)"
     return "ACTIVE (" + ", ".join(f"{key}={debug.sanitize(value)}" for key, value in items.items()) + ")"
 
 

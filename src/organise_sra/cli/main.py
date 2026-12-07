@@ -116,10 +116,14 @@ def _run_ns(ns, argv):
 
 
 def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_network):
+    if ns.cmd == "download":
+        tablemode.prepare(ns)
+        tablemode.validate(ns)
     proxy_before = debug.proxy_snapshot(network.status()) if getattr(ns, "debug", False) else None
     if ns.cmd in ("doctor", "download", "inventory", "fetch", "genome", "taxa", "worms"):
         try:
-            network.require_route()
+            local = ns.cmd != "download" or ns.dry_run or ns.check_only or ns.check_env
+            network.require_route(allow_unconfigured=local)
         except OSError as exc:
             debug.trace(f"network snapshot: {proxy_before}")
             message = debug.sanitize(exc)
@@ -131,8 +135,6 @@ def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_networ
         need = ns.cmd in ("fetch", "genome") or (ns.cmd == "inventory" and "runinfo" in pipeline.plan_steps(ns))
         source.preflight(ns, need=need)
     if ns.cmd == "download":                                         # 长读长选项的用法错误同样不建任何文件
-        tablemode.prepare(ns)
-        tablemode.validate(ns)
         def inventory(args):
             inherited = [f"--proxy={network.current_policy()}"]
             if network.ipv4_only():

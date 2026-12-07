@@ -1,9 +1,12 @@
 __pycache__/
+*.pyc
 *.egg-info/
 build/
 dist/
 .venv/
 /*_sra/
+_test_sra_sra/
+state/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/

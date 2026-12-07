@@ -11,6 +11,7 @@
 - -q: 只留失败行与预警.
 不改 download_status.tsv / run.log / .done 的格式 (这里只写终端).
 """
+import contextlib
 import os
 import re
 import shlex
@@ -49,13 +50,14 @@ def record_tool(a, run, source, argv, log, *, tool=None, details=None):
     tool = tool or Path(argv[0]).name
     argv = debug.redact_command(argv)
     if details is None:
-        details = []
+        options = {}
         for index, arg in enumerate(argv[1:], 1):
             option, equals, _ = arg.partition("=")
             if option in VALUE_OPTIONS.get(tool, ()):
-                details.append(arg if equals else " ".join(argv[index:index + 2]))
+                options[option] = arg if equals else " ".join(argv[index:index + 2])
             elif arg in ("--split-3", "--check-md5sums", "--force", "-g"):
-                details.append(arg)
+                options[arg] = arg
+        details = options.values()
     label = tool + (f" ({', '.join(details)})" if details else "")
     route = network.proxy_description()
     if log is not None:
@@ -70,13 +72,13 @@ def record_tool(a, run, source, argv, log, *, tool=None, details=None):
         rep.tool(run, source, tool, label, route)
 
 
-def record_fallback(a, run, src, why, nxt, log, *, failed=True, backend=False):
+def record_fallback(a, run, src, why, nxt, log, *, failed=True, backend=False, history=None):
     why = " ".join(debug.sanitize(why).split())
     note = f"{src} -> {why} -> {nxt}"
     if log is not None:
         log.write(f"# 回退 {note}\n")
         log.flush()
-    history = getattr(a, "download_history", None)
+    history = history or getattr(a, "download_history", None)
     if history:
         history(run, "fallback_backend" if backend else "fallback", nxt, 0, note)
     rep = current(a)
@@ -227,7 +229,11 @@ class Reporter:
             if info:
                 src = src or info["source"]
                 dn = info.get("tool_label", dn or info["dl"])
+            files = [self.fq / p for p in row.get("files", "").split(";") if p]
             size = float(row.get("size_Gb") or 0) * 1e9
+            if files:
+                with contextlib.suppress(OSError):
+                    size = sum(path.stat().st_size for path in files)
             note = row.get("note", "")
             if sec and size and not note.startswith("已有"):
                 spd = progress.fmt_speed(size / sec)
@@ -243,8 +249,8 @@ class Reporter:
                 parts.append(row["verify"])
             if tgt and note:
                 parts.append(note)
-            files = ";".join(str(self.fq / p) for p in row.get("files", "").split(";") if p)
-            self.line(f"{self._tag(run)} | " + " | ".join(parts) + (f" -> {files}" if files else ""), color="32")
+            outputs = ";".join(map(str, files))
+            self.line(f"{self._tag(run)} | " + " | ".join(parts) + (f" -> {outputs}" if outputs else ""), color="32")
         elif st in ("failed", "skipped"):
             self.n_bad += 1
             why = LOGREF.sub("", row.get("note", "")).strip() or "未知原因"
@@ -395,10 +401,10 @@ class Reporter:
     # ---------- 后台刷新
     def tick(self):
         """一次刷新 (后台线程每 TTY_SEC 调用一次; 测试可直接调用)."""
-        if self.quiet or not self.active:
-            return
-        self.sample()
         with self.lock:
+            if self.quiet or not self.active:
+                return
+            self.sample()
             if self.tty:
                 self._erase()
                 self._draw()

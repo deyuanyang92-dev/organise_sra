@@ -32,6 +32,12 @@ from ..transports.base import SIDECARS, connection_count, hit_slow
 from ..transports.external import EXE, engine_cmd
 from .base import FIXED, Capabilities, Outcome, Probe, log_pos, log_since, register
 
+HTTP_AUTH_ERROR = re.compile(
+    r"\b(?:HTTP(?:/\d(?:\.\d)?)?(?:\s+error)?\s+|(?:status|error)\s*[:=]?\s*|response\s+)40[137]\b"
+    r"|\b(?:401\s+Unauthorized|403\s+Forbidden|407\s+Proxy Authentication Required)\b",
+    re.I,
+)
+
 
 def md5_file(p):
     h = hashlib.md5()
@@ -92,15 +98,25 @@ def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, g
     watchdog = watch_options(name, dest, a)
     details = [f"max-rate={cmd[5]}", f"min-speed={cmd[6]}", f"window={cmd[7]}s"] if name == "urllib" else None
     log.write(f"# {state}: {dest.name}\n")
-    rc, slow = 1, False
+    rc, slow, output, terminal_error = 1, False, "", ""
     for k in range(FILE_TRIES):
         record_tool(a, run or dest.name, source or "https", cmd, log,
                     tool="urllib" if name == "urllib" else EXE[name], details=details)
         pos = log_pos(log)
         rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, **watchdog).returncode
+        output = log_since(log, pos)
         if rc == 0 or procs.STOP.is_set():
             break
-        output = log_since(log, pos)
+        kind = progress_mod.classify_failure(rc, output)
+        if kind == "interrupted":
+            break
+        if kind in ("notfound", "disk") or HTTP_AUTH_ERROR.search(output):
+            terminal_error = next((line for line in reversed(output.splitlines())
+                                   if (kind in ("notfound", "disk") and progress_mod.classify_failure(None, line) == kind)
+                                   or HTTP_AUTH_ERROR.search(line)), "")
+            log.write("# 确定性错误，停止文件重试\n")
+            log.flush()
+            break
         if speed_kw(a)["min_speed"] and hit_slow(name, rc, output):
             slow = True                    # 慢速熔断: 原地重试只会继续慢, 直接放弃这个源 (残留文件保留续传)
             log.write("# slow_speed: 慢速熔断, 不原地重试, 换下一个源\n")
@@ -113,7 +129,7 @@ def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, g
         if k + 1 < FILE_TRIES:
             sleep(RETRY_WAIT)
     if rc != 0:
-        tail = debug.sanitize(progress_mod.summarize_error(log_since(log, pos)))
+        tail = debug.sanitize(progress_mod.summarize_error(terminal_error or output))
         if slow:
             return False, (f"slow_speed: {name} 低于 {a.min_speed_bytes} B/s 持续 {speed_kw(a)['min_time']}s: {dest.name}"
                            + (f" ({tail})" if tail else "")), " ".join(cmd)
