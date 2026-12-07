@@ -17,6 +17,8 @@ DEFAULT_MAX_RUNS = 5000
 ACC_BATCH = 70            # 按 run 号 efetch 每批个数 (~1 KB, 直连不超 eutils.DIRECT_MAX)
 
 # 选项组: (组名, [(属性, 选项名)])
+SCOPES = ["organism", "all"]
+METAGENOME_TXID = "408169"
 TAXON_GROUP = [("taxon", "--taxon"), ("taxid", "--taxid"), ("query", "--query")]
 FILE_GROUP = [("runinfo_file", "--runinfo-file")]
 LIST_GROUP = [("runs", "--runs"), ("run_identifiers", "-r"), ("bioprojects", "-p")]
@@ -27,6 +29,11 @@ def add_taxon_arguments(p):
     g.add_argument("--taxon", help="类群名 (如 Polynoidae), 按 NCBI Taxonomy 子树检索")
     g.add_argument("--taxid", help="NCBI TaxID (不给则按 --taxon 解析)")
     g.add_argument("--query", help="附加的 Entrez 检索式, 与类群用 AND 连接; 须和 --taxon 或 --taxid 一起用")
+    g.add_argument("--scope", choices=SCOPES, default="organism",
+                   help="检索范围: organism = 只取 Organism 属于该类群子树的记录; all = 另加 \"<类群名>\"[All Fields] 命中的记录 "
+                        "(差集写入 lists/runs_scope_extra.tsv; 须用 --taxon) [organism]")
+    g.add_argument("--include-metagenome", action="store_true",
+                   help="--scope all 时不剔除宏基因组 (默认追加 NOT txid408169[Organism:exp])")
 
 
 def add_file_argument(p):
@@ -45,6 +52,23 @@ def add_list_arguments(p):
                    help=f"单个项目展开的 run 数超过此值时停止, 防止误展开 [{DEFAULT_MAX_RUNS}]")
 
 
+def organism_term(taxid, query=None):
+    """类群子树检索式 (scope=organism)."""
+    return f"txid{taxid}[Organism:exp]" + (f" AND ({query})" if query else "")
+
+
+def scope_term(taxid, taxon, scope="organism", include_metagenome=False, query=None):
+    """-> 检索式. all: (txid OR "名"[All Fields]) [NOT 宏基因组], 括号保证 Entrez 自左向右求值不串."""
+    if scope != "all":
+        return organism_term(taxid, query)
+    if not taxon:
+        raise UsageError("--scope all 须用 --taxon 给类群名 (用于 [All Fields] 检索)")
+    core = f'(txid{taxid}[Organism:exp] OR "{taxon}"[All Fields])'
+    if not include_metagenome:
+        core += f" NOT txid{METAGENOME_TXID}[Organism:exp]"
+    return f"({core}) AND ({query})" if query else core
+
+
 def add_source_arguments(p):
     add_taxon_arguments(p)
     add_file_argument(p)
@@ -58,6 +82,8 @@ def _used(a, group):
 def check(a, need=False):
     """只看参数, 不碰文件和网络: 三组互斥 (冲突时两个选项都列出); --query 须配类群; need 时至少要有一个输入源."""
     t, f, li = _used(a, TAXON_GROUP), _used(a, FILE_GROUP), _used(a, LIST_GROUP)
+    if getattr(a, "scope", "organism") == "all" and (f or li):
+        raise UsageError("--scope all 只用于类群检索 (--taxon), 不能配 --runinfo-file / --runs / -r / -p")
     if t == ["--query"] and not (f or li):
         raise UsageError("--query 须和 --taxon 或 --taxid 一起用")
     used = [g for g in (t, f, li) if g]
@@ -164,6 +190,10 @@ def forward_attrs(a):
             out[attr] = list(getattr(a, attr))
     if getattr(a, "max_runs", None) is not None:
         out["max_runs"] = a.max_runs
+    if getattr(a, "scope", "organism") != "organism":
+        out["scope"] = a.scope
+    if getattr(a, "include_metagenome", False):
+        out["include_metagenome"] = True
     return out
 
 

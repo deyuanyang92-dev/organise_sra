@@ -92,6 +92,20 @@ def update_taxon(eu, term, old, old_rows, old_uids):
     return cur, fetched + keep, [r["Run"] for r in fetched], removed, note
 
 
+def write_scope_extra(eu, out, m, df, cols, uids, a):
+    """scope=all: 与 organism 范围的差集 (只靠 All Fields 命中的 run) -> lists/runs_scope_extra.tsv. -> 差集 run 数 (organism 时 0)."""
+    f = layout.at(out, "runs_scope_extra.tsv")
+    if m.get("scope") != "all":
+        f.unlink(missing_ok=True)
+        return 0
+    inside = set(eu.esearch_ids("sra", source.organism_term(m["taxid"], a.query)))
+    extra_uids = [u for u in (uids or eu.esearch_ids("sra", m["term"])) if u not in inside]
+    exps = set(eu.sra_experiments(extra_uids).values()) if extra_uids else set()
+    rows = [r for r in df if r.get("Experiment") in exps]
+    write_tsv(layout.out(out, "runs_scope_extra.tsv"), cols, rows)
+    return len(rows)
+
+
 def log_changes(out, added, changed, removed, reason):
     """update_history.tsv 追加: 日期, 动作, Run, Experiment, 原因 (删除的行在此留底)."""
     f = layout.out(out, "update_history.tsv")
@@ -126,6 +140,7 @@ def run(a, eutils=None):
          "not_found": 0, "problems": []}
     hard = []                                       # 使结果不可信的问题 -> ok=false, 退出码 1
     prev, refetched, removed, uids, t0 = None, None, [], None, time.time()
+    all_uids = []
     write_list(layout.at(out, "runs_not_found.txt"), [])      # 清掉上次 --runs 留下的清单
     try:
         if a.runinfo_file:
@@ -178,14 +193,19 @@ def run(a, eutils=None):
         else:
             m["mode"] = "taxon"
             m["taxid"] = a.taxid or resolve_taxid(eu, a.taxon)
-            term = f"txid{m['taxid']}[Organism:exp]" + (f" AND ({a.query})" if a.query else "")
-            m["term"] = m["key"] = term
-            prev = None if a.full else previous(out, "taxon", term, a.full_days)
+            scope = getattr(a, "scope", "organism") or "organism"
+            meta = bool(getattr(a, "include_metagenome", False))
+            term = source.scope_term(m["taxid"], a.taxon, scope, meta, a.query)
+            m["scope"], m["include_metagenome"] = scope, meta
+            m["term"] = term
+            m["key"] = term if scope == "organism" else f"scope=all|{term}"   # organism 保持旧 key, 已有项目不必全量重取
+            prev = None if a.full else previous(out, "taxon", m["key"], a.full_days)
             old_uids = layout.at(out, "sra_uids.txt").read_text().split() if layout.at(out, "sra_uids.txt").exists() else []
             res = update_taxon(eu, term, prev[0], prev[1], old_uids) if prev and old_uids else None
             if res:
                 uids, rows, refetched, removed, m["update"] = res
                 m["esearch_count"] = len(uids)
+                all_uids = list(uids)
             else:
                 prev = None
         if m["mode"] == "taxon" and not prev:
@@ -200,6 +220,7 @@ def run(a, eutils=None):
             n, rows = fetch(eu, term, r)
             m["history"] = {"webenv": r["webenv"], "query_key": r["query_key"], "count": n,
                             "time": time.time()}            # 02 annotate 复用, 省一次 esearch
+            all_uids = list(uids)
             if len(uids) != n:                              # UID 列表与 history 不同步 (中途有新提交): 下次全量
                 uids = []
     except EutilsError as e:
@@ -223,6 +244,12 @@ def run(a, eutils=None):
             print(f"[01_runinfo] 增量结果 Experiment {m['experiments']} != {m['esearch_count']}, 改为全量")
             return run(argparse.Namespace(**{**vars(a), "full": True}), eutils=eu)
         hard.append(f"唯一 Experiment {m['experiments']} != esearch Count {m['esearch_count']}")
+    if m["mode"] == "taxon":
+        try:
+            m["scope_extra"] = write_scope_extra(eu, out, m, df, cols, all_uids, a)
+        except EutilsError as e:
+            print(f"[01_runinfo] 失败: {e}")
+            return 1
     m["problems"] = hard + m["problems"]
     m["ok"] = not hard
     m["incremental"] = bool(prev)
@@ -265,6 +292,8 @@ def run(a, eutils=None):
              f"{m['experiments']} experiment / {m['runs']} run; BioProject 为空 {m['empty_bioproject']}",
              f"{how}; {time.time() - t0:.1f} s" + ("; 新 run 见 state/runs_new.txt" if added and old_rows else ""),
              f"-> {out / 'runinfo.tsv'}"]
+    if m.get("scope") == "all":
+        lines.append(f"scope=all: 另有 {m['scope_extra']} 个 run 只靠 [All Fields] 命中 (lists/runs_scope_extra.tsv)")
     lines += [f"警告: {x}" for x in m["problems"]]
     summary("01_runinfo", lines)
     return 0 if m["ok"] else 1

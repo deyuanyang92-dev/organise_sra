@@ -78,6 +78,8 @@ def ensure_inventory(a, run):
                       ("--ncbi-proxy", a.ncbi_proxy)):
         if val:
             argv += [flag, str(val)]
+    if getattr(a, "scope", "organism") == "all":
+        argv += ["--scope", "all"] + (["--include-metagenome"] if getattr(a, "include_metagenome", False) else [])
     if a.worms:
         argv.append("--worms")
     print(f"[1/3 盘点] organise-sra {' '.join(argv)}")
