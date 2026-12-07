@@ -41,7 +41,7 @@ def test_network_policy_does_not_change_process_environment(monkeypatch):
     assert dict(os.environ) == before
 
 
-def test_dead_auto_proxy_degrades_without_environment_mutation(monkeypatch):
+def test_dead_auto_proxy_requires_opt_in_without_environment_mutation(monkeypatch):
     before = dict(os.environ)
     monkeypatch.setattr(network, "_proxy_items", lambda env=None: {"http_proxy": "http://127.0.0.1:9001"})
 
@@ -50,6 +50,10 @@ def test_dead_auto_proxy_degrades_without_environment_mutation(monkeypatch):
 
     monkeypatch.setattr(network.socket, "create_connection", refused)
     network.configure("auto")
+    with pytest.raises(OSError, match="--proxy-fallback-direct"):
+        network.require_route()
+    assert network.current_policy() == "auto"
+    network.configure("auto", fallback_direct=True)
     assert network.status()["policy"] == "direct"
     assert dict(os.environ) == before
 
@@ -113,7 +117,11 @@ def test_cli_proxy_overrides_config_and_config_overrides_auto(monkeypatch):
     monkeypatch.setattr(network.socket, "create_connection", lambda *a, **k: _SocketContext())
     policies = []
     configure = network.configure
-    monkeypatch.setattr(network, "configure", lambda policy, ipv4="auto": (policies.append(policy), configure(policy, ipv4))[1])
+    def track(policy, *args):
+        policies.append(policy)
+        return configure(policy, *args)
+
+    monkeypatch.setattr(network, "configure", track)
     assert cli.main(["doctor", "--no-proxy"]) == 0
     assert cli.main(["doctor"]) == 0
     assert policies[:3] == ["direct", "auto", "env"]
@@ -258,13 +266,18 @@ def test_closed_proxy_and_explicit_direct_are_loopback_only(monkeypatch, local_h
         port = closed.getsockname()[1]
         monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{port}")
         start = time.monotonic()
+        with pytest.raises(OSError, match="ConnectionRefusedError"):
+            network.open_url(target)
+        assert network.current_policy() == "auto"
+        assert not requests
+        network.configure("auto", fallback_direct=True)
         network.require_route()
         assert time.monotonic() - start <= 0.5
         assert network.current_policy() == "direct"
         assert "connection refused" in capsys.readouterr().err
 
         for policy in ("env", f"http://127.0.0.1:{port}"):
-            network.configure(policy)
+            network.configure(policy, fallback_direct=True)
             with pytest.raises(OSError, match="ConnectionRefusedError"):
                 network.open_url(target)
             assert network.current_policy() == policy
@@ -290,9 +303,23 @@ def test_auto_proxy_only_falls_back_on_refused(monkeypatch, error):
         raise error
 
     monkeypatch.setattr(network.socket, "create_connection", fail)
+    network.configure("auto", fallback_direct=True)
     with pytest.raises(OSError, match="proxy unavailable"):
         network.require_route()
     assert network.current_policy() == "auto"
+
+
+def test_socks_diagnostics_are_read_only_and_redacted(monkeypatch):
+    monkeypatch.setenv("ALL_PROXY", "socks5://user:secret@127.0.0.1:8080")
+    before = dict(os.environ)
+    with pytest.raises(OSError, match=r"ALL_PROXY=socks5://\*\*\*@127"):
+        network.require_route()
+    monkeypatch.setattr(network.socket, "create_connection", lambda *a, **k: pytest.fail("unexpected probe"))
+
+    hint = network.failure_debug_hint("HTTP(S) proxy required", transport="aria2")
+    assert "ACTIVE" in hint and "归类: network" in hint and "aria2c" in hint
+    assert "secret" not in hint
+    assert dict(os.environ) == before and network.current_policy() == "auto"
 
 
 def test_auto_ipv4_with_unavailable_ipv6(monkeypatch, local_http):

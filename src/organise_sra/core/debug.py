@@ -82,6 +82,25 @@ def proxy_diff(before, after):
     return changes or "no proxy environment changes"
 
 
+def failure_debug_hint(kind, backend="", source="", transport="", *, route, policy, ipv4):
+    """Format a download failure from a read-only network snapshot."""
+    lines = [f"[Debug] 代理: {route} | policy={policy} | "
+             f"ipv4_only={ipv4 if ipv4 is not None else 'auto'} | 归类: {kind}"]
+    details = " / ".join(filter(None, (backend, source, transport)))
+    if details:
+        lines.append(f"[Debug] 下载路径: {details}")
+    if kind in ("network", "slow_speed"):
+        lines.append("[Debug] " + ("检查代理连通性，或显式使用 --no-proxy 测试直连。" if route.startswith("ACTIVE")
+                                   else "检查当前网络，或用 --proxy http://host:port 指定代理。"))
+    if "aria2" in (backend + " " + transport).lower() and "socks" in route.lower():
+        lines.append("[Debug] aria2c 需要 HTTP(S) 代理；请配置 HTTP 代理端口，或使用 curl 并配置其 SOCKS 代理。")
+    if kind == "notfound":
+        lines.append("[Debug] 数据源没有该资源，请核对 Run 编号和数据源。")
+    if kind == "disk":
+        lines.append("[Debug] 检查下载目录和临时目录的磁盘空间或配额。")
+    return sanitize("\n".join(lines))
+
+
 def sratoolkit_proxy_setting():
     path = Path.home() / ".ncbi" / "user-settings.mkfg"
     if not path.is_file():

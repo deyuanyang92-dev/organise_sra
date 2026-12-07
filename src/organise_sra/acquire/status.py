@@ -5,6 +5,7 @@
 import sys
 from pathlib import Path
 
+from ..core import network, runlog
 from ..core.io.tsv import write_list, write_tsv
 from ..core.paths import summary
 from . import merge
@@ -73,6 +74,13 @@ def finalize(a, d, fq, rows, runs, excl, src_desc, merge_key, merge_meta, interr
     if bad_runs:
         lines.append(f"未完成 {len(bad_runs)} 个 -> {d / 'failed_runs.txt'}; 重跑: organise-sra download {d / 'failed_runs.txt'}")
     summary("06_download", lines)
+    failed = next((r for r in rows if r["status"] in ("failed", "skipped", "missing", "incomplete")), None)
+    if failed is not None or breaker:
+        detail = breaker["why"] if breaker else failed.get("note", "") or failed["status"]
+        hint = network.failure_debug_hint(detail, getattr(a, "backend_name", ""))
+        print(hint, file=sys.stderr)
+        if runlog.active():
+            runlog.info(hint)
     resume = f"organise-sra download {d / 'failed_runs.txt'}" if bad_runs else "重跑同一命令"
     if interrupted:
         print(f"[06_download] 被中断: 已停止派发新任务并终止活跃下载, .aria2 / .sra 残留保留; 续传: 重跑同一命令"

@@ -4,27 +4,29 @@ import base64
 import http.client
 import os
 import socket
-import sys
 import threading
 import time
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
-from . import debug
+from . import debug, progress
 from .proxy_tls import HTTPSProxyConnection
 
 _POLICY = "auto"
 _IPV4 = "auto"
 _DIRECT = False
+_FALLBACK_DIRECT = False
+_FALLBACK_NOTICE = ""
 _PROBES: dict = {}
 _LOCK = threading.Lock()
 _IPV6 = None
 
 
-def configure(policy="auto", ipv4="auto"):
-    global _POLICY, _IPV4, _DIRECT, _IPV6
-    _POLICY, _IPV4 = policy, ipv4
-    _DIRECT, _IPV6 = False, None
+def configure(policy="auto", ipv4="auto", fallback_direct=False, fallback_notice=""):
+    global _POLICY, _IPV4, _DIRECT, _IPV6, _FALLBACK_DIRECT, _FALLBACK_NOTICE
+    _POLICY, _IPV4, _FALLBACK_DIRECT = policy, ipv4, fallback_direct
+    _FALLBACK_NOTICE = fallback_notice
+    _DIRECT, _IPV6 = bool(fallback_notice), None
     _PROBES.clear()
 
 
@@ -33,7 +35,11 @@ def current_policy():
 
 
 def settings():
-    return _POLICY, _IPV4
+    return _POLICY, _IPV4, _FALLBACK_DIRECT, _FALLBACK_NOTICE
+
+
+def fallback_notice():
+    return _FALLBACK_NOTICE
 
 
 def _proxy_items(env=None):
@@ -52,14 +58,16 @@ def _effective(env=None):
     proxies = {k[:-6]: v for k, v in values.items() if v.lower().startswith(("http://", "https://"))}
     common = proxies.get("all") or proxies.get("https") or proxies.get("http")
     if not common and (values or _POLICY == "env"):
-        raise OSError("HTTP(S) proxy required: no usable proxy in the environment")
+        variables = ", ".join(f"{key}={debug.sanitize(value)}" for key, value in items.items())
+        raise OSError(f"HTTP(S) proxy required: {variables or 'no proxy environment variables'}. "
+                      "urllib / aria2c 需要 HTTP(S) 代理，请配置 HTTP 代理端口或显式使用 --no-proxy。")
     if common:
         return {scheme: proxies.get(scheme, common) for scheme in ("http", "https")}
     return {}
 
 
 def _preflight():
-    global _DIRECT
+    global _DIRECT, _FALLBACK_NOTICE
     with _LOCK:
         proxies = _effective()
         failures = []
@@ -88,23 +96,31 @@ def _preflight():
                 failures.append((endpoint, error))
         if not failures:
             return proxies
-        if _POLICY == "auto" and len(failures) == len(endpoints) and all(
+        if _POLICY == "auto" and _FALLBACK_DIRECT and len(failures) == len(endpoints) and all(
             isinstance(error, ConnectionRefusedError) for _, error in failures
         ):
             _DIRECT = True
             hosts = ", ".join(f"{host}:{port}" for (host, port), _ in failures)
-            print(f"[network] proxy connection refused ({hosts}); using direct for this process", file=sys.stderr)
+            _FALLBACK_NOTICE = (f"!! proxy connection refused ({hosts}); using direct for this process "
+                                "(--proxy-fallback-direct)")
+            debug.emit(_FALLBACK_NOTICE)
             return {}
         endpoint, error = failures[0]
-        raise OSError(f"proxy unavailable at {endpoint[0]}:{endpoint[1]}: {type(error).__name__}: {error}") from error
+        hint = "请检查代理是否运行；如需直连请显式使用 --no-proxy。"
+        if _POLICY == "auto" and isinstance(error, ConnectionRefusedError):
+            hint += "也可使用 --proxy-fallback-direct 允许代理连接均被拒时回退直连。"
+        raise OSError(f"proxy unavailable at {endpoint[0]}:{endpoint[1]}: {type(error).__name__}: "
+                      f"{debug.sanitize(error)}. {hint}") from error
 
 
-def ipv4_only():
+def ipv4_only(probe=True):
     global _IPV6
     if _IPV4 != "auto":
         return _IPV4
     if current_policy() != "direct":
         return False
+    if _IPV6 is None and not probe:
+        return None
     with _LOCK:
         if _IPV6 is None:
             try:
@@ -262,6 +278,24 @@ def using_proxy():
 def require_route():
     """Fail early for unavailable proxies before entering a fallback chain."""
     _preflight()
+
+
+def proxy_description():
+    """Describe the selected route without testing or changing it."""
+    if current_policy() == "direct":
+        return "DIRECT" + (" (代理回退)" if _DIRECT else "")
+    if _POLICY not in ("auto", "env"):
+        return "ACTIVE (" + debug.sanitize(_POLICY) + ")"
+    items = _proxy_items()
+    if not items:
+        return "DIRECT (未检测到代理环境变量)"
+    return "ACTIVE (" + ", ".join(f"{key}={debug.sanitize(value)}" for key, value in items.items()) + ")"
+
+
+def failure_debug_hint(why, backend="", source="", transport=""):
+    """Explain a failure without probing or changing network settings."""
+    return debug.failure_debug_hint(progress.classify_failure(None, why), backend, source, transport,
+                                   route=proxy_description(), policy=current_policy(), ipv4=ipv4_only(probe=False))
 
 
 def status():

@@ -20,7 +20,7 @@ import time
 from collections import Counter, deque
 from pathlib import Path
 
-from ..core import paths, progress
+from ..core import debug, network, paths, progress, runlog
 
 STATUS_SEC = 30          # 非 TTY 汇总行间隔
 TTY_SEC = 1.0            # TTY 刷新间隔
@@ -167,13 +167,19 @@ class Reporter:
             if tgt and note:
                 parts.append(note)
             self.line(f"{self._tag(run)} | " + " | ".join(parts), force=False)
-        elif st == "failed":
+        elif st in ("failed", "skipped"):
             self.n_bad += 1
             why = LOGREF.sub("", row.get("note", "")).strip() or "未知原因"
-            self.streak.append(RUNID.sub("<run>", why))
+            why = progress.clean_line(debug.sanitize(why), 600)
+            src, tool = (info["source"], info["dl"]) if info else split_method(row.get("method", ""))
             log = os.path.relpath(self.fq / "logs" / f"{run}.log")
-            self.line(f"{self._tag(run)} failed | {why} | log: {log}", force=True)
-            self._warn_streak()
+            hint = network.failure_debug_hint(why, self.backend, src, tool)
+            self.line(f"{self._tag(run)} {st} | {why}\n{hint}\n  log: {log}", force=True)
+            if self.quiet and runlog.active():
+                runlog.info(f"{run} {st}: {why}\n{hint}\n  log: {log}")
+            if st == "failed":
+                self.streak.append(RUNID.sub("<run>", why))
+                self._warn_streak()
         else:
             self.line(f"{self._tag(run)} {st}" + (f" | {row['note']}" if row.get("note") else ""))
         self._status_now()
@@ -185,7 +191,7 @@ class Reporter:
             top = Counter(self.streak).most_common(3)
             why = "; ".join(f"{w} (x{c})" for w, c in top)
             self.line(f"!! 连续 {n} 个 run 失败。最常见原因: {why}\n"
-                      f"!! 请检查网络 / 代理 / 磁盘空间, 或换 --downloader / --source 重试; 未中止, 可继续等待或 Ctrl+C。",
+                      + network.failure_debug_hint(top[0][0], self.backend),
                       force=True)
         elif not self.streak:
             self.warned = 0

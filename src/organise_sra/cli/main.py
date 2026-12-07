@@ -104,7 +104,7 @@ def _run_ns(ns, argv):
     policy = config_file.check_proxy(policy)
     ipv4 = getattr(ns, "ipv4_only", stored_network.get("ipv4_only", "auto"))
     previous_network, previous_debug = network.settings(), debug.ENABLED
-    network.configure(policy, ipv4)
+    network.configure(policy, ipv4, getattr(ns, "proxy_fallback_direct", False))
     debug.enable(getattr(ns, "debug", False))
     try:
         return _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_network)
@@ -120,7 +120,11 @@ def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_networ
             network.require_route()
         except OSError as exc:
             debug.trace(f"network snapshot: {proxy_before}")
-            raise DataError(debug.sanitize(exc)) from exc
+            message = debug.sanitize(exc)
+            if ns.cmd == "download":
+                message += "\n" + network.failure_debug_hint(
+                    message, getattr(ns, "backend", ""), getattr(ns, "source", ""), getattr(ns, "downloader", ""))
+            raise DataError(message) from exc
     if hasattr(ns, "run_identifiers") or hasattr(ns, "taxon"):      # 输入源参数先查, 出错时不建任何文件
         need = ns.cmd in ("fetch", "genome") or (ns.cmd == "inventory" and "runinfo" in pipeline.plan_steps(ns))
         source.preflight(ns, need=need)
@@ -141,6 +145,8 @@ def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_networ
     out = outdir_of(ns)
     if out is not None and not cfg.no_log:
         runlog.start(out, argv, __version__, cfg.verbose)
+        if network.fallback_notice():
+            runlog.current().write(network.fallback_notice(), echo=False)
     sink_token = None
     if proxy_before is not None:
         if runlog.active():

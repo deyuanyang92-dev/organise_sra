@@ -201,6 +201,8 @@ def add_arguments(p):
     pt.add_argument("--chunks", type=int, default=1,
                     help="sra-chunks: >1 时目标量均分到头/中/尾 N 个等距区间 (需总 spots), 避开线粒体 reads 在文件头成簇的偏差 [%(default)s]")
     run = p.add_argument_group("运行")
+    run.add_argument("--proxy-fallback-direct", action="store_true",
+                     help="auto 策略下，代理连接均被拒时允许本进程回退为直连 [默认关闭]")
     run.add_argument("--fastq-dir", help="下载目录 [<outdir>/fastq]")
     run.add_argument("--retries", type=int, default=dft["retries"], help=f"失败后重试次数 [{dft['retries']}]")
     run.add_argument("--min-free-gb", type=float, default=dft["min_free_gb"],
