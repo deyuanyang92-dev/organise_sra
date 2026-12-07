@@ -18,6 +18,7 @@ fill 由次优项目补齐并标 fill_from_other_project; each 每个项目各�
 输入: table.tsv. 输出: lists/selected_<tag>.tsv, lists/run_list_<tag>.txt (没有选中的 run 时清单不写)
 """
 import json
+import sys
 
 from ..core import layout
 from ..core.args import parse_strict
@@ -27,6 +28,7 @@ from ..core.runlog import info
 from ..taxonomy.wormsmap import add_worms_argument, load_worms, wants_worms
 from . import exportruns
 from .contract import load_table
+from .excluded import exclusion_line
 from .selection import add_selection_options, auto_tag, condition_text, params, run_ids, select_units
 
 
@@ -62,6 +64,8 @@ def run(a):
     unit = "样本" if p["per"] == "sample" else "run"
     cond = condition_text(p)
     info(cond)
+    if getattr(a, "cmd", None) != "inventory":
+        print("[select] " + exclusion_line(table, p), file=sys.stderr)    # 一行, 不落盘, 走 stderr 以免污染 --export-runs -
     summary("05_select", [cond, f"{len(sel)} 个{unit}, {len(runs)} run, 约 {gb:.1f} Gb", f"-> {out}",
                           f"下载: organise-sra download {d}" + (f" --tag {tag}" if tag != "default" else "")][:3 + (getattr(a, "cmd", None) != "download")])
     return 0
