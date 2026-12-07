@@ -40,12 +40,14 @@ from ..ncbi.options import identity
 from ..ncbi.parse import norm_taxid
 from ..taxonomy.lineage import Resolver
 from ..taxonomy.options import add_taxonomy_arguments
+from .definitions import COLS as DEF_COLS
+from .definitions import definition_rows
 from .fieldfilter import apply_fields, field_note, parse_fields
 from .selection import expand_types, norm_type
 
 USAGE = "organise-sra stats (类群名 | 项目目录 | table.tsv | RunInfo 文件 | --taxon/--taxid/--runinfo-file) [选项]"
 RANKS = ["none", "phylum", "class", "order", "family", "genus", "species"]
-MODES = ["auto", "coarse", "fine"]
+MODES = ["auto", "coarse", "fine", "raw"]
 NO_RANK = "(unassigned)"
 FILE_SUFFIXES = (".tsv", ".csv", ".txt", ".xlsx")
 # 粗口径下强依赖 annotate 注释才能拆开的类型 (规范化名)
@@ -60,7 +62,7 @@ def add_arguments(p):
     source.add_taxon_arguments(p)
     source.add_file_argument(p)
     p.add_argument("--mode", choices=MODES, default="auto",
-                   help="auto: 输入是带 category_derived 的 table.tsv 用 fine, 否则 coarse; coarse 只用 RunInfo 列; fine 用 table 细分类 [auto]")
+                   help="auto: 输入是带 category_derived 的 table.tsv 用 fine, 否则 coarse; coarse 只用 RunInfo 列; fine 用 table 细分类; raw 直接按 NCBI 原始 LibraryStrategy [auto]")
     p.add_argument("--rank", choices=RANKS, default="none", help="按该阶元分组并加 n_taxids 列 [none]")
     p.add_argument("--type", help="只统计这些数据类型 (逗号分隔, 同 select --type, 含别名)")
     p.add_argument("--field", action="append", metavar="COL:PATTERN",
@@ -174,6 +176,12 @@ def _type_filter(spec, coarse):
     return keep, (risky if coarse else [])
 
 
+def _raw_keep(spec):
+    """raw 模式的 --type: 逗号分隔的原始 LibraryStrategy, 不区分大小写, 不展开别名."""
+    want = {x.strip().lower() for x in spec.split(",") if x.strip()}
+    return lambda t: t.lower() in want
+
+
 def _ranks(rows, rank, a, eutils):
     """{TaxID: 阶元名}; 粗口径用 Resolver (taxdump -> 缓存 -> NCBI)."""
     tids = sorted({norm_taxid(r.get("TaxID")) for r in rows if r.get("TaxID")})
@@ -185,9 +193,10 @@ def _ranks(rows, rank, a, eutils):
     return {t: (recs[t].get(rank) or NO_RANK) if recs[t]["status"] == "ok" else NO_RANK for t in tids}
 
 
-def summarize(rows, rank, coarse, group_of=None):
-    """rows 已带 _type. -> (cols, 行 dict 列表, 合计行); 纯函数."""
-    order = COARSE_ORDER if coarse else DIST_ORDER
+def summarize(rows, rank, coarse, group_of=None, order=None):
+    """rows 已带 _type. -> (cols, 行 dict 列表, 合计行); 纯函数. order 缺省按口径取固定顺序 (raw 模式传 [] 即字母序)."""
+    if order is None:
+        order = COARSE_ORDER if coarse else DIST_ORDER
     g = {}
     for r in rows:
         k = ((group_of(r) if rank != "none" else ""), r["_type"])
@@ -209,10 +218,16 @@ def summarize(rows, rank, coarse, group_of=None):
     return cols, out, agg(rows)
 
 
-def notes(coarse, n_empty, n_size0, dropped_type=0):
-    n = ["口径: " + ("coarse, 只用 RunInfo 列 (LibraryStrategy / LibrarySource / Platform / bases); 短读长 RNA-Seq 记 "
-                     "RNA-Seq_unsplit (未拆分 bulk 与 scRNA, 仅 LibrarySource 为单细胞来源时记 scRNA); 长读长基因组记 "
-                     "long_read_WGS (不分 HiFi/CLR/ONT)" if coarse else "fine, 用 table.tsv 的细分类 (dist_type)"),
+def notes(coarse, n_empty, n_size0, dropped_type=0, raw=False):
+    if raw:
+        how = "raw, 直接按 NCBI 原始 LibraryStrategy 聚合, 不做重分类 (空值记 (empty))"
+    elif coarse:
+        how = ("coarse, 只用 RunInfo 列 (LibraryStrategy / LibrarySource / Platform / bases); 短读长 RNA-Seq 记 "
+               "RNA-Seq_unsplit (未拆分 bulk 与 scRNA, 仅 LibrarySource 为单细胞来源时记 scRNA); 长读长基因组记 "
+               "long_read_WGS (不分 HiFi/CLR/ONT)")
+    else:
+        how = "fine, 用 table.tsv 的细分类 (dist_type)"
+    n = ["口径: " + how,
          f"download_GB = size_MB * 1048576 / 1e9 (MiB 换算); size_MB=0 的 run {n_size0} 个 (<1 MB 的小库, 下载量略低估)",
          f"bases=0 的 run {n_empty} 个不统计"]
     if dropped_type:
@@ -231,14 +246,19 @@ def _print_table(cols, rows, total):
         print("  ".join(v.rjust(w[i]) if v.replace(".", "", 1).isdigit() else v.ljust(w[i]) for i, v in enumerate(x)))
 
 
-def _write_out(path, cols, rows, note_lines):
+def _write_out(path, cols, rows, note_lines, defs=None):
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     ext = p.suffix.lower()
     if ext == ".xlsx":
-        write_report(p.with_suffix(""), {"Stats": (cols, rows), "Notes": (["note"], [{"note": x} for x in note_lines])}, "xlsx")
+        sheets = {"Stats": (cols, rows), "Notes": (["note"], [{"note": x} for x in note_lines])}
+        if defs is not None:
+            sheets["Definitions"] = (DEF_COLS, defs)
+        write_report(p.with_suffix(""), sheets, "xlsx")
     elif ext in (".tsv", ".csv"):
         write_delimited(p, cols, rows, "," if ext == ".csv" else "\t")
+        if defs is not None:
+            write_delimited(p.with_suffix(".definitions.tsv"), DEF_COLS, defs, "\t")
     else:
         raise UsageError(f"--out 只支持 .tsv / .csv / .xlsx, 收到 {path}")
 
@@ -262,6 +282,9 @@ def run(a, eutils=None):
     for c in ("Run", "bases"):
         if c not in cols_in:
             raise DataError(f"输入缺少列 {c}: 不是 RunInfo / table.tsv?")
+    raw = mode == "raw"
+    if raw and "LibraryStrategy" not in cols_in:
+        raise DataError("--mode raw 需要 LibraryStrategy 列: 不是 RunInfo / table.tsv?")
     coarse = mode == "coarse"
     if coarse:
         rows = classify_runs(rows, load_rules())
@@ -273,10 +296,10 @@ def run(a, eutils=None):
         ok = apply_fields(ok, list(cols_in) + sorted({k for r in ok[:1] for k in r} - set(cols_in)), fields)
         n_field = n0 - len(ok)
     for r in ok:
-        r["_type"] = dist_type(r, coarse=coarse)
+        r["_type"] = (r.get("LibraryStrategy") or "").strip() or "(empty)" if raw else dist_type(r, coarse=coarse)
     dropped = 0
     if a.type:
-        keep, risky = _type_filter(a.type, coarse)
+        keep, risky = _type_filter(a.type, coarse) if not raw else (_raw_keep(a.type), [])
         if risky:
             print(f"[stats] 警告: 粗口径下 --type {','.join(risky)} 依赖 annotate 注释, 结果不完整 "
                   f"(只能靠 RunInfo 列识别); 先运行 organise-sra inventory 再用精口径", file=sys.stderr)
@@ -285,7 +308,7 @@ def run(a, eutils=None):
         dropped = n0 - len(ok)
     group_of = None
     if a.rank != "none":
-        if coarse:
+        if coarse or raw:
             m = _ranks(ok, a.rank, a, eutils)
 
             def group_of(r):
@@ -293,14 +316,15 @@ def run(a, eutils=None):
         else:
             def group_of(r):
                 return r.get(a.rank) or NO_RANK
-    cols, out, total = summarize(ok, a.rank, coarse, group_of)
-    note_lines = notes(coarse, len(empty), sum(num(r.get("size_MB")) == 0 for r in ok), dropped)
+    cols, out, total = summarize(ok, a.rank, coarse, group_of, order=[] if raw else None)
+    note_lines = notes(coarse, len(empty), sum(num(r.get("size_MB")) == 0 for r in ok), dropped, raw)
     if fields:
         note_lines.append(f"{field_note(fields)} 过滤掉 {n_field} 个 run")
     _print_table(cols, out, total)
     for x in note_lines:
         print("# " + x)
     if a.out:
-        _write_out(a.out, cols, out, note_lines)
+        seen = list(dict.fromkeys(r["data_type"] for r in out))          # 与统计表同序
+        _write_out(a.out, cols, out, note_lines, definition_rows(seen, load_rules(), raw=raw))
         print(f"[stats] -> {a.out}")
     return 0
