@@ -19,6 +19,7 @@ from ..core.exceptions import UsageError
 from ..core.io.tsv import num
 from ..ncbi.parse import norm_taxid
 from ..taxonomy.wormsmap import apply_row
+from .fieldfilter import is_internal
 
 TYPE_ALIASES = {"RNA": ["bulk_RNA", "scRNA", "spatial_RNA", "long_RNA"], "WGS": ["shallow_WGS", "deep_WGS"],
                 "long-read": list(LONG_GENOMIC), "short-RNA": ["bulk_RNA", "scRNA", "spatial_RNA"], "sc-RNA": ["scRNA"]}
@@ -310,8 +311,9 @@ def _by_policy(units, p, sp):
     return out
 
 
-def _match_fields(row, required, alternatives, excluded):
-    values = [str(value) for value in row.values() if value not in (None, "")]
+def _match_fields(row, required, alternatives, excluded, skip_internal=False):
+    values = [str(value) for key, value in row.items()
+              if value not in (None, "") and not (skip_internal and is_internal(key))]
 
     def hits(pattern):
         return any(pattern.search(value) for value in values)
@@ -325,7 +327,8 @@ def select_units(table, cols, p, worms=None):
     ok, _ = split_empty(table)
     fields = p.get("all_fields", ())
     if any(fields):
-        ok = [row for row in ok if _match_fields(row, *fields)]
+        skip = bool(p.get("exclude_internal"))
+        ok = [row for row in ok if _match_fields(row, *fields, skip_internal=skip)]
     if p["require_biosample"]:
         ok = [r for r in ok if (r.get("BioSample") or "").strip()]
     n_in = _runs_in_sample(ok)

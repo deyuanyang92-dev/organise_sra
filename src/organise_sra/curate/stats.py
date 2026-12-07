@@ -40,6 +40,7 @@ from ..ncbi.options import identity
 from ..ncbi.parse import norm_taxid
 from ..taxonomy.lineage import Resolver
 from ..taxonomy.options import add_taxonomy_arguments
+from .fieldfilter import apply_fields, field_note, parse_fields
 from .selection import expand_types, norm_type
 
 USAGE = "organise-sra stats (类群名 | 项目目录 | table.tsv | RunInfo 文件 | --taxon/--taxid/--runinfo-file) [选项]"
@@ -62,6 +63,8 @@ def add_arguments(p):
                    help="auto: 输入是带 category_derived 的 table.tsv 用 fine, 否则 coarse; coarse 只用 RunInfo 列; fine 用 table 细分类 [auto]")
     p.add_argument("--rank", choices=RANKS, default="none", help="按该阶元分组并加 n_taxids 列 [none]")
     p.add_argument("--type", help="只统计这些数据类型 (逗号分隔, 同 select --type, 含别名)")
+    p.add_argument("--field", action="append", metavar="COL:PATTERN",
+                   help="按列过滤 (可重复, 之间取 AND; 不区分大小写的正则; 别名 title/accession/instrument); 列不存在则报错")
     p.add_argument("--out", metavar="FILE", help="结果文件 (.tsv / .csv / .xlsx); 不给则只打印")
     p.add_argument("--keep", nargs="?", const="", metavar="FILE",
                    help="类群检索时保存现取的 RunInfo [默认不落盘; 只写 --keep 则存 ./<name>_runinfo.tsv]")
@@ -262,7 +265,13 @@ def run(a, eutils=None):
     coarse = mode == "coarse"
     if coarse:
         rows = classify_runs(rows, load_rules())
+    fields = parse_fields(a.field)                  # 正则非法先于任何取数报错
     ok, empty = split_empty(rows)
+    n_field = 0
+    if fields:                                      # 在 split_empty 之后、聚合之前
+        n0 = len(ok)
+        ok = apply_fields(ok, list(cols_in) + sorted({k for r in ok[:1] for k in r} - set(cols_in)), fields)
+        n_field = n0 - len(ok)
     for r in ok:
         r["_type"] = dist_type(r, coarse=coarse)
     dropped = 0
@@ -286,6 +295,8 @@ def run(a, eutils=None):
                 return r.get(a.rank) or NO_RANK
     cols, out, total = summarize(ok, a.rank, coarse, group_of)
     note_lines = notes(coarse, len(empty), sum(num(r.get("size_MB")) == 0 for r in ok), dropped)
+    if fields:
+        note_lines.append(f"{field_note(fields)} 过滤掉 {n_field} 个 run")
     _print_table(cols, out, total)
     for x in note_lines:
         print("# " + x)

@@ -17,6 +17,8 @@ fill 由次优项目补齐并标 fill_from_other_project; each 每个项目各�
 纯 SRA 清单: --export-runs 清单.txt, 或 --export-runs - 输出到标准输出 (日志转标准错误), 可接 organise-sra download - / kingfisher / prefetch.
 输入: table.tsv. 输出: lists/selected_<tag>.tsv, lists/run_list_<tag>.txt (没有选中的 run 时清单不写)
 """
+import json
+
 from ..core import layout
 from ..core.args import parse_strict
 from ..core.io.tsv import num, write_list, write_tsv
@@ -44,6 +46,10 @@ def main(argv):
 def run(a):
     d = data_dir(a)
     p = params(a)
+    try:
+        p["exclude_internal"] = json.loads(layout.at(d, "manifest.json").read_text(encoding="utf-8")).get("scope") == "all"
+    except (OSError, ValueError):
+        p["exclude_internal"] = False             # --scope all 的项目: All Fields 不搜内部列 (download_path / *Hash / *_rule_derived)
     cols, table = load_table("select", table_path(a, d))
     cols, sel = select_units(table, cols, p, load_worms(d, a) if wants_worms(a) else None)
     tag = a.tag or ("default" if getattr(a, "cmd", None) == "inventory" else auto_tag(p))
