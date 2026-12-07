@@ -29,6 +29,7 @@
    "ATAC-seq",
    "ChIA-PET",
    "FAIRE-seq",
+   "GBS",
    "Hi-C",
    "ncRNA-Seq",
    "RAD-Seq",
@@ -307,7 +308,7 @@
   "_doc": "assay_type_derived=RAD-seq 的判别, 排在 methylation 之后. 范围: LibrarySource 在 sources 且 LibraryStrategy 不在 exclude_strategies (Hi-C / 甲基化 / RNA / ATAC). 级联: strategy = LibraryStrategy 在 strategies; text = text_fields 命中 patterns; selection = LibraryStrategy 在 selection_strategies 且 LibrarySelection 在 selections.",
   "sources": ["GENOMIC"],
   "exclude_strategies": ["Hi-C", "Bisulfite-Seq", "MBD-Seq", "MeDIP-Seq", "MRE-Seq", "RNA-Seq", "ATAC-seq"],
-  "strategies": ["RAD-Seq"],
+  "strategies": ["RAD-Seq", "GBS"],
   "text_fields": ["experiment_title", "study_title", "design_description", "study_abstract"],
   "patterns": [
    "\\b(?:ddrad(?:[- _]?seq)?|rad[- _]?seq|2b[- _]?rad|ezrad|slaf[- _]?seq|genotyping[- ]by[- ]sequencing|gbs)\\b"
@@ -473,6 +474,14 @@
    "LibraryStrategy": [
     "AMPLICON"
    ]
+  },
+  "wgs-other-platform": {
+   "desc": "WGS/WGA 但平台非高通量 (如 CAPILLARY 毛细管); 不属二代 wgs, 也不是 AMPLICON",
+   "category_derived": ["WGS_other_platform"]
+  },
+  "other-rna": {
+   "desc": "其余 RNA 类策略 (EST / FL-cDNA / miRNA-Seq / ssRNA-seq); 不并入 bulk_RNA, 与 select 的 other_RNA 同义",
+   "LibraryStrategy": ["EST", "FL-cDNA", "miRNA-Seq", "ssRNA-seq"]
   }
  }
 }

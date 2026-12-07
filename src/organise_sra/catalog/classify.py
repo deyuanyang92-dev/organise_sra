@@ -279,11 +279,15 @@ def classify_runs(rows, rules):
             else:
                 c, rng = "deep_WGS", f">= {hi:g}"
             w = f"{sn} & {_v(r, 'LibrarySelection').upper()} & short & {g:.2f} Gb {rng} -> {c}"
+        elif s == "WGS" and t == "other":       # CAPILLARY 等非高通量平台: 不当二代 WGS, 也不并入 AMPLICON
+            c, w = "WGS_other_platform", f"{sn} & {_v(r, 'Platform')} (non-high-throughput) -> WGS_other_platform"
         elif s == "RNA-SEQ" and t == "long":
             c, w = "long_read_RNA", "RNA-Seq & long -> long_read_RNA"
         else:
             c, w = raw or "unknown", f"LibraryStrategy={raw}"
         r["category_derived"], r["category_rule_derived"] = c, w
+        # 提示用标记, 不改分类: WGS/WGA 却标 TRANSCRIPTOMIC 来源 (多为登记错误或 RNA 数据误标)
+        r["qc_flag_derived"] = "WGS_with_TRANSCRIPTOMIC_source" if gs == "WGS" and src in TRANSCRIPTOMIC_SOURCES else ""
         # 能否拼线粒体基因组 (经验阈值, 未确证): 仅对非宏基因组的 WGS/WGA (短读长或长读长) 判, 其余 na
         mt = float(rules.get("mt_min_gb", 2))
         if s == "WGS" and not excluded and t in ("short", "long"):
@@ -370,13 +374,16 @@ def summarize_species(samples, tax_cols, taxonomy):
     return cols, out
 
 
+OTHER_RNA_STRATEGIES = ("EST", "FL-cDNA", "miRNA-Seq", "ssRNA-seq")     # 与 typedict presets.other-rna 一致 (tests/test_other_types.py 核对)
+OTHER_RNA = "other_RNA"
+TRANSCRIPTOMIC_SOURCES = ("TRANSCRIPTOMIC", "TRANSCRIPTOMIC SINGLE CELL")
 LONG_GENOMIC = ("HiFi", "CLR", "ONT", "PacBio_unknown")
 DIST_ORDER = ["shallow_WGS", "deep_WGS", "HiFi", "CLR", "PacBio_unknown", "ONT", "bulk_RNA", "scRNA", "spatial_RNA", "long_RNA", "Hi-C",
-              "methylation", "RAD-seq", "RAD-Seq", "AMPLICON", "WGS_metagenomic"]
+              "methylation", "RAD-seq", "RAD-Seq", "AMPLICON", "WGS_metagenomic", "WGS_other_platform", OTHER_RNA]
 
 
 COARSE_ORDER = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq_unsplit", "scRNA", "long_RNA", "Hi-C", "AMPLICON",
-                "WGS_metagenomic"]
+                "WGS_metagenomic", "WGS_other_platform"]
 RNA_UNSPLIT = "RNA-Seq_unsplit"
 
 
@@ -409,4 +416,6 @@ def dist_type(r, coarse=False):
     if cat == "RNA-Seq":     # 短读长转录组按 rna_type_derived 拆 (字典 single_cell 判定)
         rt = r.get("rna_type_derived")
         return rt if rt in ("scRNA", "spatial_RNA") else "bulk_RNA"
+    if cat.upper() in {x.upper() for x in OTHER_RNA_STRATEGIES}:
+        return OTHER_RNA
     return "long_RNA" if cat == "long_read_RNA" else cat

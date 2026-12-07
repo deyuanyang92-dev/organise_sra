@@ -32,10 +32,10 @@ from .classify import (
 )
 
 CAT_SHEETS = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq", "Hi-C"]
-QC_CATS = ["WGS_metagenomic"]
+QC_CATS = ["WGS_metagenomic", "WGS_other_platform"]
 DERIVED = ["platform_type_derived", "sample_key_derived", "BioProject_derived", "sample_total_Gb_derived", "category_derived",
            "category_rule_derived", "rna_type_derived", "rna_type_rule_derived", "assay_type_derived", "assay_type_rule_derived", "long_type_derived", "long_type_rule_derived",
-           "mt_assembly_derived", "id_level_derived", "id_qualifier_derived"]
+           "mt_assembly_derived", "id_level_derived", "id_qualifier_derived", "qc_flag_derived"]
 
 
 def lines_of(path):
@@ -86,6 +86,9 @@ def qc_table(cols, t, d, manifest, rules):
     PCR = {x.upper() for x in rules["pcr_selections"]}
     rows = [{"issue": r["category_derived"], "Run": r["Run"], "detail": r["category_rule_derived"]}
             for r in t if r.get("category_derived") in QC_CATS]
+    rows += [{"issue": r["qc_flag_derived"], "Run": r["Run"],
+              "detail": f"LibraryStrategy={r.get('LibraryStrategy', '')}, LibrarySource={r.get('LibrarySource', '')}; category unchanged ({r['category_derived']})"}
+             for r in t if r.get("qc_flag_derived")]
     if "LibrarySelection" in cols:
         rows += [{"issue": "WGS_selection_PCR", "Run": r["Run"],
                   "detail": f"LibrarySelection=PCR, classified as {r['category_derived']}"}

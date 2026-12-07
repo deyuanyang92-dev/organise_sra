@@ -32,6 +32,8 @@ ROWS = [
     run("RAD-seq", category_derived="RAD-Seq", assay_type_derived="RAD-seq", LibraryStrategy="RAD-Seq"),
     run("AMPLICON", category_derived="AMPLICON", LibraryStrategy="AMPLICON"),
     run("WGS_metagenomic", category_derived="WGS_metagenomic", LibrarySource="METAGENOMIC"),
+    run("WGS_other_platform", category_derived="WGS_other_platform", platform_type_derived="other"),
+    run("other_RNA", category_derived="EST", LibraryStrategy="EST", LibrarySource="TRANSCRIPTOMIC"),
 ]
 NAMES = classify.DIST_ORDER + list(selection.TYPE_ALIASES)
 
