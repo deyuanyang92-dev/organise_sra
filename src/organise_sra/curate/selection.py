@@ -9,7 +9,10 @@
 - --sample-runs all (默认) 选中样本的全部 run 都下载; best 同一样本同一类型只留数据量最大的 1 个 run.
 纯函数, 无网络.
 """
+import hashlib
+import json
 import random
+import re
 
 from ..catalog.classify import CATEGORY_ORDER, DIST_ORDER, LONG_GENOMIC, dist_type, split_empty, summarize_samples
 from ..core.exceptions import UsageError
@@ -28,8 +31,10 @@ POLICIES = ("strict", "fill", "each")
 SAMPLE_RUNS = ("all", "best")
 ALIASES_HELP = "; ".join(f"{k}={','.join(v)}" for k, v in TYPE_ALIASES.items())
 EXTRA_COLS = ["species_key", "sample_key_kind", "runs_in_sample", "fill_from_other_project"]
+PATTERN_FIELDS = ("all_fields", "all_fields_any", "exclude_all_fields")
+MATCH_FIELDS = PATTERN_FIELDS + ("all_fields_regex", "all_fields_case_sensitive")
 SELECT_FIELDS = ("type", "platform", "layout", "top", "per", "min_gb", "max_gb", "order", "seed", "group_by",
-                 "max_per_project", "project_policy", "sample_runs", "require_biosample")
+                 "max_per_project", "project_policy", "sample_runs", "require_biosample") + MATCH_FIELDS
 
 
 def _v(r, name):
@@ -165,6 +170,11 @@ def add_selection_options(p, skip=()):
     add("sample-runs", choices=SAMPLE_RUNS,
         help="同一样本有多个 run 时: all 全下 (默认, 可配 --merge sample); best 只留数据量最大的 1 个 [all]")
     add("require-biosample", action="store_true", help="排除没有 BioSample 的 run (默认保留, 以 Run 号作样本键并标 run_fallback)")
+    add("all-fields", action="append", metavar="PATTERN", help="All Fields：在每列检索子串，可重复（全部须命中）")
+    add("all-fields-any", action="append", metavar="PATTERN", help="All Fields：可重复（至少命中一项）")
+    add("exclude-all-fields", action="append", metavar="PATTERN", help="All Fields：可重复（命中任一项则排除）")
+    add("all-fields-regex", action="store_true", help="将 All Fields 模式解释为 Python 正则表达式")
+    add("all-fields-case-sensitive", action="store_true", help="All Fields 匹配区分大小写")
     add("tag", help="输出文件名标签: selected_<tag>.tsv, run_list_<tag>.txt [按条件自动生成, 如 hifi_top3]")
 
 
@@ -172,7 +182,7 @@ def given(a):
     """用户是否显式给了任何筛选条件 (download <目录> 据此决定读默认清单还是现场筛选)."""
     return any(getattr(a, f, None) is not None and getattr(a, f, None) is not False for f in
                ("type", "platform", "top", "all", "min_gb", "max_gb", "project_policy", "group_by", "sample_runs",
-                "require_biosample", "max_per_project", "seed")) or getattr(a, "order", "largest") != "largest" \
+                "require_biosample", "max_per_project", "seed") + MATCH_FIELDS) or getattr(a, "order", "largest") != "largest" \
         or getattr(a, "per", "sample") != "sample" or getattr(a, "layout", "PAIRED") != "PAIRED"
 
 
@@ -206,7 +216,15 @@ def params(a, default_types=DEFAULT_TYPES):
     if order == "random" and seed is None:
         seed = random.SystemRandom().randrange(2 ** 31)
     plats = [x.strip() for x in a.platform.split(",")] if getattr(a, "platform", None) else None
-    return {"types": types, "platforms": plats, "layout": getattr(a, "layout", "PAIRED"), "top": top,
+    patterns = tuple(tuple(getattr(a, field, None) or ()) for field in PATTERN_FIELDS)
+    regex = getattr(a, "all_fields_regex", False)
+    sensitive = getattr(a, "all_fields_case_sensitive", False)
+    try:
+        compiled = tuple(tuple(re.compile(pattern if regex else re.escape(pattern),
+                                          0 if sensitive else re.IGNORECASE) for pattern in group) for group in patterns)
+    except re.error as exc:
+        raise UsageError(f"All Fields 正则表达式无效: {exc.pattern!r}: {exc}") from exc
+    return {"all_fields": compiled, "all_fields_spec": (patterns, regex, sensitive), "types": types, "platforms": plats, "layout": getattr(a, "layout", "PAIRED"), "top": top,
             "per": getattr(a, "per", "sample"), "min_gb": lo, "max_gb": hi, "order": order, "seed": seed,
             "group_by": gb, "max_per_project": mpp, "policy": policy,
             "sample_runs": getattr(a, "sample_runs", None) or "all",
@@ -221,7 +239,12 @@ def auto_tag(p):
     """没给 --tag 时按条件生成清单标签, 如 hifi_top3; 不同条件不互相覆盖."""
     t = "-".join(x.strip().lower().replace("_", "-") for x in (p["spec"] or "default").split(",") if x.strip())
     tag = f"{t}_" + ("all" if p["top"] >= UNLIMITED else f"top{p['top']}") + ("_run" if p["per"] == "run" else "")
-    return "".join(c if c.isalnum() or c in "-_" else "-" for c in tag)[:60]
+    tag = "".join(c if c.isalnum() or c in "-_" else "-" for c in tag)
+    spec = p.get("all_fields_spec")
+    if spec and any(spec[0]):
+        digest = hashlib.sha256(json.dumps(spec).encode("ascii")).hexdigest()[:12]
+        return f"{tag[:40]}_fields-{digest}"
+    return tag[:60]
 
 
 def species_keys(table, worms=None):
@@ -287,9 +310,22 @@ def _by_policy(units, p, sp):
     return out
 
 
+def _match_fields(row, required, alternatives, excluded):
+    values = [str(value) for value in row.values() if value not in (None, "")]
+
+    def hits(pattern):
+        return any(pattern.search(value) for value in values)
+
+    return (all(map(hits, required)) and (not alternatives or any(map(hits, alternatives)))
+            and not any(map(hits, excluded)))
+
+
 def select_units(table, cols, p, worms=None):
     """table.tsv 行 -> (列, 入选单元, 说明). 单元 = 样本 × 细类型 (--per run 时为 run)."""
     ok, _ = split_empty(table)
+    fields = p.get("all_fields", ())
+    if any(fields):
+        ok = [row for row in ok if _match_fields(row, *fields)]
     if p["require_biosample"]:
         ok = [r for r in ok if (r.get("BioSample") or "").strip()]
     n_in = _runs_in_sample(ok)
@@ -328,6 +364,11 @@ def condition_text(p):
          + (f" (group-by {p['group_by']})" if p["policy"] == "each" else "")
          + (f" | sample-runs {p['sample_runs']}" if p["sample_runs"] != "all" else "")
          + (" | 须有 BioSample" if p["require_biosample"] else ""))
+    patterns, regex, sensitive = p.get("all_fields_spec", (((), (), ()), False, False))
+    if any(patterns):
+        terms = [f"{label} {', '.join(map(repr, group))}" for label, group in zip(("AND", "OR", "排除"), patterns) if group]
+        s += " | All Fields " + " / ".join(terms)
+        s += f" ({'正则' if regex else '子串'}, {'区分大小写' if sensitive else '忽略大小写'})"
     return s
 
 

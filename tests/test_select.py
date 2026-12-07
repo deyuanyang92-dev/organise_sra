@@ -164,3 +164,20 @@ def test_per_run_with_no_runs(project):
     put(project, [])
     assert load_step("05_select").main(["--name", TAXON, "--per", "run"]) == 0
     assert not (project / "lists" / "run_list_default.txt").exists()
+
+
+@pytest.mark.parametrize("command", ["select", "download"])
+def test_all_fields_cli(project, command, capsys):
+    from organise_sra.cli.main import main
+
+    project.mkdir(parents=True)
+    write_tsv(project / "table.tsv", COLS + ["study_abstract"],
+              [dict(r("SRR1", 1), study_abstract="Coastal"), r("SRR2", 2)])
+    extra = ["--dry-run"] if command == "download" else []
+    argv = [command, str(project), "--no-proxy", *extra]
+    assert main(argv + ["--all-fields", "[", "--all-fields-regex"]) == 2
+    assert "All Fields 正则表达式无效" in capsys.readouterr().err
+    assert main(argv + ["--all-fields", "coastal"]) == 0
+    assert "All Fields" in capsys.readouterr().out
+    lists = list((project / "lists").glob("run_list_*_fields-*.txt"))
+    assert len(lists) == 1 and lists[0].read_text().split() == ["SRR1"]

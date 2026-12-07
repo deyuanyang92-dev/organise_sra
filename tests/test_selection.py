@@ -138,3 +138,22 @@ def test_inventory_taxon_positional_equals_option(monkeypatch):
     from organise_sra.cli.parser import build_parser
     ns = build_parser().parse_args(["inventory", TAXON])
     assert ns.taxon_pos == TAXON and ns.cmd == "inventory"
+
+
+def test_all_fields_filters_complete_run_rows_before_sample_aggregation():
+    rows = [
+        dict(r("R1", 1, sample="S"), study_abstract="Coastal survey", custom_attribute="TIDAL"),
+        dict(r("R2", 4, sample="S"), study_abstract="Coastal", custom_attribute="Excluded TIDAL"),
+        dict(r("R3", 2), study_abstract="Coastal survey", custom_attribute="inland"),
+    ]
+    settings = dict(all_fields=["coastal", "survey"], all_fields_any=["tidal", "estuary"],
+                    exclude_all_fields=["excluded"], platform="ILLUMINA", type="shallow_WGS")
+    assert selection.run_ids(run(rows, **settings)) == ["R1"]
+    assert not run(rows, **dict(settings, platform="PACBIO_SMRT"))
+    assert not run(rows, **dict(settings, type="bulk_RNA"))
+    assert not run(rows, all_fields=["surveyTIDAL"])
+    assert not run(rows, all_fields=["tidal"], all_fields_case_sensitive=True)
+    assert selection.run_ids(run(rows, all_fields=[r"^tidal$"], all_fields_regex=True)) == ["R1"]
+    p = P(**settings)
+    assert "All Fields AND" in selection.condition_text(p)
+    assert selection.auto_tag(p) != selection.auto_tag(P(type="shallow_WGS"))
