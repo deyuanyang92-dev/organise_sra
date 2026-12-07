@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..core import network, runlog
 from ..core.io.tsv import write_list, write_tsv
-from ..core.paths import summary
+from ..core.paths import emit, summary
 from . import merge
 from .pool import read_done
 
@@ -74,6 +74,9 @@ def finalize(a, d, fq, rows, runs, excl, src_desc, merge_key, merge_meta, interr
     if bad_runs:
         lines.append(f"未完成 {len(bad_runs)} 个 -> {d / 'failed_runs.txt'}; 重跑: organise-sra download {d / 'failed_runs.txt'}")
     summary("06_download", lines)
+    if not (a.dry_run or a.check_only):
+        label = "interrupted" if interrupted else "stopped" if breaker else "finished"
+        emit([f"==================== {d.name} download {label} (done {n['done']}/{len(runs) - n['excluded']}) ===================="])
     failed = next((r for r in rows if r["status"] in ("failed", "skipped", "missing", "incomplete")), None)
     if failed is not None or breaker:
         detail = breaker["why"] if breaker else failed.get("note", "") or failed["status"]

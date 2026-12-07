@@ -13,13 +13,14 @@ import contextvars
 import hashlib
 import os
 import platform
+import shlex
 import sys
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
-from .debug import sanitize
+from .debug import redact_command, sanitize
 
 SECRET = ("api_key", "api-key", "email", "password", "token")
 MD5_MAX = 300 * 1024 * 1024
@@ -27,6 +28,7 @@ LIST_MAX = 50                                  # 非 verbose 时 "created or cha
 INTERNAL = ("ena_cache",)                      # 步骤内部塞进 Namespace 的字段, 不是命令行参数
 OPTION_DEST: dict = {}                             # 选项串 -> dest, 由 StrictParser 登记
 _CUR = contextvars.ContextVar("runlog", default=None)
+TOOL_OPTIONS = ("--backend-args", "--fasterq-args")
 
 
 def stamp():
@@ -93,6 +95,11 @@ def active():
     return _CUR.get() is not None
 
 
+def terminal_stream(stream):
+    """Bypass the plain-text log tee for terminal redraws."""
+    return stream.real if isinstance(stream, _Tee) else stream
+
+
 def start(outdir, argv, version, verbose=False):
     """打开 <outdir>/run.log (追加) 并写页眉; 日志实例存进 ContextVar."""
     lg = RunLogger(outdir, argv, version, verbose)
@@ -116,7 +123,7 @@ def redact_argv(argv):
     out, hide = [], False
     for x in argv:
         if hide:
-            out.append(sanitize(x) if hide == "proxy" else "***")
+            out.append(sanitize(x) if hide == "proxy" else _tool_args(x) if hide == "tool" else "***")
             hide = False
         elif x in ("--api-key", "--email"):
             out.append(x)
@@ -124,6 +131,12 @@ def redact_argv(argv):
         elif x == "--proxy":
             out.append(x)
             hide = "proxy"
+        elif x in TOOL_OPTIONS:
+            out.append(x)
+            hide = "tool"
+        elif x.split("=", 1)[0] in TOOL_OPTIONS and "=" in x:
+            option, value = x.split("=", 1)
+            out.append(f"{option}={_tool_args(value)}")
         elif x.startswith(("--api-key=", "--email=")):
             out.append(x.split("=", 1)[0] + "=***")
         elif x.startswith(("--proxy=http://", "--proxy=https://")):
@@ -131,6 +144,13 @@ def redact_argv(argv):
         else:
             out.append(sanitize(x))
     return out
+
+
+def _tool_args(value):
+    try:
+        return shlex.join(redact_command(shlex.split(value)))
+    except ValueError:
+        return "***"
 
 
 def explicit_dests(argv):
@@ -157,6 +177,10 @@ def params(ns):
             continue
         if not lg.verbose and (k not in given or k in INTERNAL or k.endswith("_list")):
             continue
+        if k in ("backend_args", "fasterq_args") and v:
+            v = [_tool_args(item) for item in v]
+        if k in ("backend_args_list", "fasterq_args_list") and v:
+            v = redact_command(v)
         lg.write(f"    {k:<14} = {'***' if k in ('api_key', 'email') and v else v!r}")
 
 

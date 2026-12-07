@@ -25,8 +25,7 @@ from .longread import confirm_long_read, confirm_reused, export_plan, plan_stem,
 from .plan import print_types
 from .pool import LOCK, read_done, run_pool, target_text, write_done
 from .registry import REGISTRY
-from .reporter import Reporter
-from .reporter import current as current_reporter
+from .reporter import Reporter, record_fallback
 from .reporter import start_run as reporter_start
 from .request import DEFAULT_METHODS, bioproject_runs, planned, read_exclude
 from .sources.ena import ENA_CHUNK, ena_batch
@@ -224,9 +223,11 @@ def run(a, eutils=None):
         hist.write_text("time\tRun\tevent\tmethod\tseconds\tnote\n")
 
     def history(run, event, method, sec, note):
+        note = " ".join(debug.sanitize(note).split())
         with LOCK, open(hist, "a", encoding="utf-8") as fh:
             fh.write(f"{datetime.datetime.now():%F %T}\t{run}\t{event}\t{method}\t{sec}\t{note}\n")
 
+    a.download_history = history
     ran_batch = False
     if a.backend_name in ENGINES and a.source in ("auto", "ena-fastq", "ena-sra") and not a.check_only:
         need = [r for r in todo if (a.force or not (fq / ".done" / f"{r}.json").exists()) and r not in a.ena_cache]
@@ -246,8 +247,9 @@ def run(a, eutils=None):
     for r in todo:
         if not sizes.get(r) and a.ena_cache.get(r):
             sizes[r] = sum(int(x[2] or 0) for x in a.ena_cache[r])
-    if use_plan:
-        save_plan(a, d, fq, inputs, dec, runs, projects, src_desc, sizes, proj_rows, excl, ran_batch)
+    saved = save_plan(a, d, fq, inputs, dec, runs, projects, src_desc, sizes, proj_rows, excl, ran_batch) if use_plan else None
+    if not (a.dry_run or a.check_only):
+        summary_mod.run_preview(todo, sizes, saved or src_desc)
     a.reporter = Reporter(todo, a.jobs, fq, sizes, backend=a.backend_name, source=a.source,
                           live=not getattr(a, "no_live", False))
     if a.max_consecutive_failures < 0:
@@ -273,15 +275,19 @@ def download_one(run, a, kf, env, fq, history):
         return row
     notes = [f"{a.backend_name}: {row['note']}"]
     sf = [row["source_failures"]] if row.get("source_failures") else []     # 各后端的逐源失败原因
+    previous = a.backend_name
     for fb in getattr(a, "fallbacks", []):
         b = copy.copy(a)                               # a 在线程池里共享, 每次回退用副本
-        debug.trace(f"backend fallback {run}: {a.backend_name} failed ({row['note']}); trying {fb}")
+        with (fq / "logs" / f"{run}.log").open("a", encoding="utf-8") as log:
+            record_fallback(a, run, previous, row["note"], fb, log, backend=True)
         b.backend_name = fb
-        history(run, "fallback_backend", fb, 0, f"{a.backend_name} 失败; 改用 {fb}")
         row = _download_one(run, b, kf, child_env(kf) if fb == "kingfisher" and kf else env, fq, history)
-        if row["status"] != "failed" or procs.STOP.is_set():
+        if row["status"] == "done":
             row["note"] = "; ".join([*notes, f"回退 {fb} 成功", row["note"]]).strip("; ")
             return row
+        if row["status"] != "failed" or procs.STOP.is_set():
+            return row
+        previous = fb
         notes.append(f"{fb}: {row['note']}")
         if row.get("source_failures"):
             sf.append(row["source_failures"])
@@ -419,16 +425,6 @@ def download_backend(run, a, fq, history, row, files, done):
             fh.flush()
             out = REGISTRY["iseq" if name == "iseq" else "native"].fetch(
                 run, FetchContext(a=a, fq=fq, log=fh, tools=tools, gz_check=gz_ok, dry=a.dry_run, extra=extra))
-            if name not in ("sra-tools", "iseq"):
-                for k, (_src, why) in enumerate(out.hops):
-                    nxt = out.hops[k + 1][0] if k + 1 < len(out.hops) else (out.method or "下一个源")
-                    history(run, "fallback", name, 0, f"{why}; 改用 {nxt}")
-                    if current_reporter(a):
-                        current_reporter(a).fallback(run, _src, why, nxt, failed=_src in out.failed)
-                    else:
-                        with LOCK:
-                            word = "失败" if _src in out.failed else "无资源"
-                            print(f"[06_download] {run}: {_src} {word} -> 回退 {nxt} ({why})")
         elapsed = time.time() - t0
         sec = round(elapsed)
         debug.trace(f"download run={run} backend={name} attempt={attempt}/{a.retries + 1} "

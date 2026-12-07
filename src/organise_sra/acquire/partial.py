@@ -20,6 +20,7 @@ from pathlib import Path
 from ..core import network, procs, tool_env
 from ..core.exceptions import DataError, UsageError
 from .backends.base import run_tmp
+from .reporter import record_tool
 from .sources import ena
 
 MODES = ["auto", "ena-stream", "sra-chunks"]
@@ -82,12 +83,15 @@ def read_record(f):
 class Writer:
     """gzip 写出: 有 pigz 用 pigz -c (多线程), 否则 gzip 模块."""
 
-    def __init__(self, path, pigz=None, threads=4):
+    def __init__(self, path, pigz=None, threads=4, on_tool=None):
         self.path = Path(path)
         self.proc = None
         if pigz:
             self.fh = open(self.path, "wb")
-            self.proc = procs.spawn([pigz, "-c", "-p", str(threads)], stdin=subprocess.PIPE, stdout=self.fh)
+            cmd = [pigz, "-c", "-p", str(threads)]
+            if on_tool:
+                on_tool(cmd, "pigz")
+            self.proc = procs.spawn(cmd, stdin=subprocess.PIPE, stdout=self.fh)
             self.out = self.proc.stdin
         else:
             self.out = gzip.open(self.path, "wb")
@@ -264,7 +268,7 @@ def describe(run, spec, mode, meta, fq, exe=None):
     return f"partial sra-chunks {spec.label} (目标 {n} spots, 总 {meta['spots'] or '未知'}): {cmds}"
 
 
-def stream_one(run, spec, meta, fq, tools, threads):
+def stream_one(run, spec, meta, fq, tools, threads, on_tool=None):
     """ena-stream: -> (spots, bases, exhausted, [输出路径]). 先写 .partial 临时文件, 校验通过才改名."""
     fl = pick_files(run, meta["files"])
     if not fl:
@@ -273,9 +277,11 @@ def stream_one(run, spec, meta, fq, tools, threads):
     resps, writers = [], []
     try:
         for url, _ in fl:
+            if on_tool:
+                on_tool(["urllib", url], "urllib", [spec.label])
             resps.append(open_url(url))
         readers = [gzip.GzipFile(fileobj=r) for r in resps]
-        writers = [Writer(t, tools.get("pigz"), threads) for t in tmps]
+        writers = [Writer(t, tools.get("pigz"), threads, on_tool) for t in tmps]
         try:
             spots, bases, exhausted = truncate(readers, writers, spec.head_bases, spec.max_spots or 0)
         except (OSError, EOFError) as e:
@@ -303,7 +309,7 @@ def stream_one(run, spec, meta, fq, tools, threads):
                 t.unlink()
 
 
-def chunks_one(run, spec, meta, fq, exe, env, log):
+def chunks_one(run, spec, meta, fq, exe, env, log, on_tool=None):
     """sra-chunks: -> (spots, bases, exhausted, [输出路径])."""
     n = target_spots(spec, meta)
     rngs = chunk_ranges(meta["spots"], n, spec.chunks)
@@ -313,8 +319,8 @@ def chunks_one(run, spec, meta, fq, exe, env, log):
             d = tmp / f"c{i}"
             d.mkdir()
             cmd = fastq_dump_cmd(exe, run, s, x, d)
-            log.write(f"# {' '.join(cmd)}\n")
-            log.flush()
+            if on_tool:
+                on_tool(cmd, "fastq-dump")
             rc = run_cmd(cmd, log, {**(env or os.environ), "TMPDIR": str(tmp)})
             if rc:
                 raise DataError(f"fastq-dump 退出码 {rc} (区间 {s}-{x})")
@@ -380,10 +386,14 @@ def download_partial(run, a, fq, history, row, done, write_done, run_files, gb):
         try:
             with open(log, "a", encoding="utf-8") as fh:
                 fh.write(f"\n# attempt {attempt}: partial {mode} {spec.label}\n")
+
+                def on_tool(cmd, name, details=None):
+                    record_tool(a, run, mode, cmd, fh, tool=name, details=details)
+
                 if mode == "ena-stream":
-                    spots, bases, exh, outs = stream_one(run, spec, meta, fq, a.tools, a.threads)
+                    spots, bases, exh, outs = stream_one(run, spec, meta, fq, a.tools, a.threads, on_tool)
                 else:
-                    spots, bases, exh, outs = chunks_one(run, spec, meta, fq, exe, None, fh)
+                    spots, bases, exh, outs = chunks_one(run, spec, meta, fq, exe, None, fh, on_tool)
         except (DataError, OSError) as e:
             why = str(e)
             history(run, "failed", f"partial:{mode}", round(time.time() - t0), why)

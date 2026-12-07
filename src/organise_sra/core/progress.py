@@ -5,6 +5,8 @@
 - parse_progress: 从 aria2c / curl / wget / ascp 的进度行取 已下 / 总量 / 速度
 - fmt_size / fmt_speed / fmt_time: 统一的人类可读格式
 """
+import contextvars
+import os
 import re
 import sys
 import time
@@ -14,6 +16,7 @@ from . import paths
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 UNITS = {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4, "P": 1024 ** 5}
 _SZ = r"([\d.]+)\s*([KMGTP]?)i?B?"
+live_output = contextvars.ContextVar("live terminal output", default=True)
 
 
 def fmt_size(n):
@@ -167,7 +170,8 @@ class StepProgress:
         self.action, self.total = action, total
         self.now, self.t0 = now, now()
         self.out = out or sys.stdout
-        self.tty = bool(self.out.isatty()) if tty is None else tty
+        is_tty = bool(self.out.isatty()) if tty is None else tty
+        self.tty = is_tty and live_output.get() and os.environ.get("TERM") != "dumb"
         self.quiet = paths._QUIET if quiet is None else quiet
         self.stride = stride or max(1, total // 10)
         self._open = False

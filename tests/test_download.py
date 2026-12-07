@@ -307,6 +307,25 @@ def test_method_from_current_attempt_only(project, tmp_path):
     assert status(project)["SRR1"]["method"] == "ena-ascp"
 
 
+def test_tool_audit_records_redacted_arguments_and_plan(project, tmp_path, capsys):
+    from organise_sra.cli.main import main
+
+    kf = fake_kf(tmp_path)
+    assert main(["download", "SRR1", "-o", str(project), "--kingfisher-bin", kf,
+                 "--no-proxy", "--no-check", "--no-live", "--verbose", "-m", "aws-http",
+                 "--backend-args=--proxy-user user:private-value"]) == 0
+    log = (project / "fastq" / "logs" / "SRR1.log").read_text()
+    history = (project / "state" / "download_history.tsv").read_text()
+    runlog = (project / "run.log").read_text()
+    out = capsys.readouterr()
+    assert "Tool: kingfisher (-m aws-http" in out.out and "download finished (done 1/1)" in out.out
+    assert "download_plan.json" in out.out and (project / "state" / "download_plan.json").is_file()
+    assert "\ttool\tkingfisher\t0\tSource: aws-http" in history
+    assert "Tool: kingfisher" in runlog and "--proxy-user '***'" in log
+    for output in (out.out, out.err, log, history, runlog):
+        assert "private-value" not in output and "\x1b" not in output and "\r" not in output
+
+
 def test_other_project_preserves_legacy_expanded_runinfo(project, tmp_path, monkeypatch):
     import json
 

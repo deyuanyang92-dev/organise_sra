@@ -6,13 +6,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from ...core import procs
+from ...core import debug, procs
 from ...core.tool_env import subprocess_env
 from ..backends.base import FIXED, Outcome
 from ..formats import plain_fastq, sra_only
+from ..reporter import record_tool
 
 
-def finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method):
+def finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method, source="sra-tools"):
     """.sra -> fasterq-dump --split-3 -> pigz / gzip -> 删 sra_dir. 每个 run 用自己的 sra_dir/.tmp, 并发互不干扰."""
     if sra_only(a):                                        # -f sra: 只留 .sra, 不转换
         os.replace(sra, fq / f"{run}.sra")
@@ -25,8 +26,7 @@ def finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method):
     fq_extra = list(getattr(a, "fasterq_args_list", []) or [])
     (sra_dir / ".tmp").mkdir(parents=True, exist_ok=True)
     c = [tools["fasterq-dump"], *FIXED["fasterq-dump"], "-e", th, *fq_extra, "-O", str(fq), "-t", str(sra_dir / ".tmp"), str(sra)]
-    log.write("# " + " ".join(c) + "\n")
-    log.flush()
+    record_tool(a, run, source, c, log, tool="fasterq-dump")
     rc = runner(c, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
     if rc != 0:
         return Outcome(False, f"{Path(c[0]).name} 退出码 {rc}", method=method)
@@ -40,8 +40,7 @@ def finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method):
         return Outcome(True, method=method)
     zipper = ([tools["pigz"], *FIXED["pigz"], "-p", th] if tools["pigz"] else [tools["gzip"] or "gzip", *FIXED["gzip"]])
     zcmd = [*zipper, *map(str, fastqs)]
-    log.write("# " + " ".join(zcmd) + "\n")
-    log.flush()
+    record_tool(a, run, source, zcmd, log, tool="pigz" if tools["pigz"] else "gzip")
     rc = runner(zcmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
     if rc != 0:
         return Outcome(False, f"压缩退出码 {rc}", method=method)
@@ -64,11 +63,11 @@ def run_sratools(run, a, tools, fq, log, runner=None, dry=False, extra=()):
     if dry:
         conv = [tools["fasterq-dump"], *FIXED["fasterq-dump"], "-e", th, *fq_extra, "-O", str(fq),
                 "-t", str(sra_dir / ".tmp"), str(sra)]
-        return Outcome(True, "; ".join(" ".join(c) for c in (pre, conv)), method="sra-tools")
+        return Outcome(True, "; ".join(" ".join(debug.redact_command(c)) for c in (pre, conv)), method="sra-tools")
     sra_dir.mkdir(parents=True, exist_ok=True)
-    log.write("# " + " ".join(pre) + "\n")
-    log.flush()
-    rc = runner(pre, stdout=log, stderr=subprocess.STDOUT, env=subprocess_env(tools["prefetch"])).returncode
+    env = subprocess_env(tools["prefetch"])
+    record_tool(a, run, "sra-tools", pre, log, tool="prefetch")
+    rc = runner(pre, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
     if rc != 0:
         return Outcome(False, f"{Path(pre[0]).name} 退出码 {rc}", method="sra-tools")
     return finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, "sra-tools")

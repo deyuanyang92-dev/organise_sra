@@ -14,6 +14,7 @@ from ...core import debug, network, procs, progress
 from ...core.exceptions import UsageError
 from ...core.tool_env import ascp_key, conda_bases, env_prefix, find_tool, subprocess_env
 from .. import envprobe
+from ..reporter import record_tool
 from ..transports.base import MAX_CONNECTIONS
 from .base import FIXED, Capabilities, Outcome, Probe, log_pos, log_since, register, run_tmp
 
@@ -179,10 +180,15 @@ class KingfisherBackend:
         """单次尝试: kingfisher get -r <run> ...; 读本次尝试写入日志的部分, 解析 'Method X worked'. 重试由 engine 负责."""
         cmd = kingfisher_cmd(ctx.kf, run, ctx.a, ctx.fq, ctx.force, ctx.extra)
         if ctx.dry:
-            return Outcome(True, " ".join(cmd), method="kingfisher")
+            return Outcome(True, " ".join(debug.redact_command(cmd)), method="kingfisher")
+        start = cmd.index("-m") + 1
+        stop = cmd.index("-f", start)
+        methods = cmd[start:stop]
+        record_tool(ctx.a, run, ",".join(methods), cmd, ctx.log, tool="kingfisher",
+                    details=["-m " + " ".join(methods), f"-t {ctx.a.threads}",
+                             f"--download-threads {cmd[cmd.index('--download-threads') + 1]}",
+                             *(["--check-md5sums"] if "--check-md5sums" in cmd else [])])
         pos = log_pos(ctx.log)
-        ctx.log.write("# " + " ".join(cmd) + "\n")
-        ctx.log.flush()
         with run_tmp(ctx.fq, run) as tmp:
             rc = (ctx.runner or procs.run)(cmd, stdout=ctx.log, stderr=subprocess.STDOUT,
                                            env={**(ctx.env or os.environ), "TMPDIR": str(tmp)}).returncode
@@ -195,7 +201,7 @@ class KingfisherBackend:
         return Outcome(True, method=method)
 
     def dry_run_cmd(self, run, ctx):
-        return " ".join(kingfisher_cmd(ctx.kf, run, ctx.a, ctx.fq, ctx.force, ctx.extra))
+        return " ".join(debug.redact_command(kingfisher_cmd(ctx.kf, run, ctx.a, ctx.fq, ctx.force, ctx.extra)))
 
 
 register(KingfisherBackend())

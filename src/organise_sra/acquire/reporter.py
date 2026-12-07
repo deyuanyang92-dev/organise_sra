@@ -13,6 +13,7 @@
 """
 import os
 import re
+import shlex
 import shutil
 import sys
 import threading
@@ -30,6 +31,57 @@ TAIL = 8192
 LOGREF = re.compile(r"\s*\(见 [^)]*\)\s*$")
 RUNID = re.compile(r"\b[SDE]RR\d+\b")
 ENGINES = ("aria2", "axel", "curl", "wget", "urllib")
+VALUE_OPTIONS = {
+    "aria2c": ("-x", "-s", "--lowest-speed-limit", "--max-download-limit", "--timeout", "--max-tries"),
+    "axel": ("-n", "--max-speed"),
+    "curl": ("-C", "--speed-limit", "--speed-time", "--limit-rate", "--retry"),
+    "wget": ("--limit-rate",),
+    "prefetch": ("--max-size",),
+    "fasterq-dump": ("-e", "--mem", "--threads"),
+    "iseq": ("-t",),
+    "fastq-dump": ("-N", "-X"),
+    "pigz": ("-p",),
+}
+
+
+def record_tool(a, run, source, argv, log, *, tool=None, details=None):
+    """Record the actual invocation before starting a transfer or conversion."""
+    tool = tool or Path(argv[0]).name
+    argv = debug.redact_command(argv)
+    if details is None:
+        details = []
+        for index, arg in enumerate(argv[1:], 1):
+            option, equals, _ = arg.partition("=")
+            if option in VALUE_OPTIONS.get(tool, ()):
+                details.append(arg if equals else " ".join(argv[index:index + 2]))
+            elif arg in ("--split-3", "--check-md5sums", "--force", "-g"):
+                details.append(arg)
+    label = tool + (f" ({', '.join(details)})" if details else "")
+    route = network.proxy_description()
+    if log is not None:
+        log.write(f"# Source: {source} | Tool: {label} | Proxy: {route}\n")
+        log.write("# " + shlex.join(argv).replace("\r", "\\r").replace("\n", "\\n") + "\n")
+        log.flush()
+    history = getattr(a, "download_history", None)
+    if history:
+        history(run, "tool", tool, 0, f"Source: {source} | Tool: {label} | Proxy: {route}")
+    rep = current(a)
+    if rep:
+        rep.tool(run, source, tool, label, route)
+
+
+def record_fallback(a, run, src, why, nxt, log, *, failed=True, backend=False):
+    why = " ".join(debug.sanitize(why).split())
+    note = f"{src} -> {why} -> {nxt}"
+    if log is not None:
+        log.write(f"# 回退 {note}\n")
+        log.flush()
+    history = getattr(a, "download_history", None)
+    if history:
+        history(run, "fallback_backend" if backend else "fallback", nxt, 0, note)
+    rep = current(a)
+    if rep:
+        rep.fallback(run, src, why, nxt, failed=failed)
 
 
 def split_method(method):
@@ -54,11 +106,12 @@ class Reporter:
         self.jobs, self.fq = max(1, jobs), Path(fq)
         self.sizes = sizes or {}                 # {run: 字节}
         self.backend, self.source = backend, source
-        self.out = out or sys.stdout
+        self.out = runlog.terminal_stream(out or sys.stdout)
         if tty is None:
-            tty = bool(self.out.isatty()) and os.environ.get("TERM", "") != "dumb"
-        self.tty = bool(tty) and live           # --no-live / 非 TTY / TERM=dumb: 纯文本
+            tty = bool(self.out.isatty())
+        self.tty = bool(tty) and live and os.environ.get("TERM") != "dumb"
         self.quiet = paths._QUIET if quiet is None else quiet
+        self.color = self.tty and not self.quiet and "NO_COLOR" not in os.environ
         self.now = now
         self.t0 = now()
         self.finished = set()
@@ -90,8 +143,11 @@ class Reporter:
             self._write("\n".join(rows))
             self.panel = len(rows)
 
-    def line(self, msg, force=False):
+    def line(self, msg, force=False, color=""):
         """打印一整行; TTY 下先擦掉刷新区、打印、再画回."""
+        msg = debug.sanitize(msg).replace("\r", "")
+        if runlog.active():
+            runlog.current().write("    | " + msg, echo=False)
         if self.quiet and not force:
             return
         if self.quiet:                                # -q: 失败行与连续失败预警仍要看到, 走 stderr
@@ -100,7 +156,7 @@ class Reporter:
             return
         with self.lock:
             self._erase()
-            self._write(msg + "\n")
+            self._write((f"\x1b[{color}m{msg}\x1b[0m" if self.color and color else msg) + "\n")
             if self.tty and self.active and not self.quiet:
                 self._draw()
 
@@ -115,7 +171,22 @@ class Reporter:
         with self.lock:
             self.active[run] = {"t0": self.now(), "source": src, "dl": dn, "pos": pos, "speed": None, "bytes": 0,
                                 "pct": None, "total": None, "hist": deque([(self.now(), 0)])}
-        self.line(f"{self._tag(run)} | {progress.fmt_size(self.sizes.get(run))} | {src} / {dn} | 开始")
+        self.line(f"{self._tag(run)} | File size: {progress.fmt_size(self.sizes.get(run))} | Source: {src} | 开始")
+
+    def tool(self, run, source, tool, label, route):
+        with self.lock:
+            st = self.active.get(run)
+            if st:
+                st.update(source=source, dl=tool, tool_label=label)
+        self.line(f"{self._tag(run)} | File size: {progress.fmt_size(self.sizes.get(run))} | "
+                  f"Source: {source} | Tool: {label} | Proxy: {route}")
+
+    def transfer_file(self, run, offset, total):
+        with self.lock:
+            st = self.active.get(run)
+            if st:
+                self._reset_rate(run, st)
+                st.update(offset=offset, total=total)
 
     def fallback(self, run, src, why, nxt, failed=False):
         short = progress.clean_line(why, 80)
@@ -136,8 +207,10 @@ class Reporter:
             st["pos"] = 0
         st["speed"] = None
         st["pct"] = None
+        st["total"] = None
         st["lsz"] = None
         st.pop("payload", None)
+        st.pop("offset", None)
         st["hist"] = deque([(self.now(), self._run_bytes(run))])
 
     def finish(self, run, row):
@@ -151,8 +224,9 @@ class Reporter:
             self.n_done += 1
             self.streak = []
             src, dn = split_method(row.get("method", ""))
-            if not src and info:
-                src, dn = info["source"], info["dl"]
+            if info:
+                src = src or info["source"]
+                dn = info.get("tool_label", dn or info["dl"])
             size = float(row.get("size_Gb") or 0) * 1e9
             note = row.get("note", "")
             if sec and size and not note.startswith("已有"):
@@ -160,13 +234,17 @@ class Reporter:
             else:
                 spd = "-"
             tgt = row.get("partial_target")
-            parts = [progress.fmt_size(size), f"{src or '-'} / {dn or '-'}"]
+            result = "已有文件" if sec == 0 and not info else "download successful"
+            parts = [result, progress.fmt_size(size), f"{src or '-'} / {dn or '-'}"]
             if tgt:
                 parts.insert(1, f"目标 {tgt}")
-            parts += [spd, progress.fmt_time(sec), row.get("verify") or "ok"]
+            parts += [spd, progress.fmt_time(sec)]
+            if row.get("verify"):
+                parts.append(row["verify"])
             if tgt and note:
                 parts.append(note)
-            self.line(f"{self._tag(run)} | " + " | ".join(parts), force=False)
+            files = ";".join(str(self.fq / p) for p in row.get("files", "").split(";") if p)
+            self.line(f"{self._tag(run)} | " + " | ".join(parts) + (f" -> {files}" if files else ""), color="32")
         elif st in ("failed", "skipped"):
             self.n_bad += 1
             why = LOGREF.sub("", row.get("note", "")).strip() or "未知原因"
@@ -174,15 +252,12 @@ class Reporter:
             src, tool = (info["source"], info["dl"]) if info else split_method(row.get("method", ""))
             log = os.path.relpath(self.fq / "logs" / f"{run}.log")
             hint = network.failure_debug_hint(why, self.backend, src, tool)
-            self.line(f"{self._tag(run)} {st} | {why}\n{hint}\n  log: {log}", force=True)
-            if self.quiet and runlog.active():
-                runlog.info(f"{run} {st}: {why}\n{hint}\n  log: {log}")
+            self.line(f"{self._tag(run)} {st} | {why} | log: {log}\n{hint}", force=True, color="31")
             if st == "failed":
                 self.streak.append(RUNID.sub("<run>", why))
                 self._warn_streak()
         else:
             self.line(f"{self._tag(run)} {st}" + (f" | {row['note']}" if row.get("note") else ""))
-        self._status_now()
 
     def _warn_streak(self):
         n = len(self.streak)
@@ -240,8 +315,9 @@ class Reporter:
             cur = self._run_bytes(run)
             if prog:
                 if prog["done"] is not None:
-                    st["payload"] = prog["done"]
-                st["pct"], st["total"] = prog["pct"], prog["total"] or st["total"]
+                    st["payload"] = st.get("offset", 0) + prog["done"]
+                if "offset" not in st:
+                    st["pct"], st["total"] = prog["pct"], prog["total"] or st["total"]
             cur = max(cur, st.get("payload", 0))
             total = self._total(run)
             if total:
@@ -284,35 +360,37 @@ class Reporter:
 
     def live_text(self):
         """-j 1: 单 run 实时行; -j >1: 总览行 + 每个活跃 run 一行."""
+        cols = shutil.get_terminal_size((100, 24)).columns
+        width = max(3, min(32, cols - 63))
         if self.jobs == 1 and len(self.active) == 1:
             run, st = next(iter(self.active.items()))
-            total = self._total(run)
-            done = st["bytes"]
-            pct = st["pct"] if st["pct"] is not None else (int(100 * done / total) if total else None)
-            parts = [run, f"{pct}%" if pct is not None else "--%",
-                     f"{progress.fmt_size(done)}/{progress.fmt_size(total)}",
-                     progress.fmt_speed(st["speed"]) if st["speed"] is not None else "? MB/s",
-                     progress.fmt_time(self.now() - st["t0"]),
-                     "ETA " + self.eta(total - done if total else None, st["speed"])]
-            return "  ".join(parts)
+            return self._run_text(run, st, width)
         rows = [self.status_text()]
         if self.tty:
             for run, st in self.active.items():
-                total = self._total(run)
-                rows.append(f"  {run}  {st['source']}/{st['dl']}  "
-                            f"{progress.fmt_size(st['bytes'])}/{progress.fmt_size(total)}  "
-                            f"{progress.fmt_speed(st['speed']) if st['speed'] is not None else '? MB/s'}  "
-                            f"ETA {self.eta(total - st['bytes'] if total else None, st['speed'])}")
+                rows.append("  " + self._run_text(run, st, min(width, 14)))
         return "\n".join(rows)
+
+    def _run_text(self, run, st, width):
+        total, done = self._total(run), st["bytes"]
+        meter = f"--%[{' ' * width}]"
+        if total:
+            percent = max(0, min(100, st["pct"] if st["pct"] is not None else int(100 * done / total)))
+            filled = width * percent // 100
+            bar = "=" * filled
+            if 0 < percent < 100:
+                bar += ">"
+            meter = f"{percent:3d}%[{bar:<{width}}]"
+        return "  ".join([run, meter, f"{progress.fmt_size(done)}/{progress.fmt_size(total)}",
+                          progress.fmt_speed(st["speed"]) if st["speed"] is not None else "? MB/s",
+                          "in " + progress.fmt_time(self.now() - st["t0"]),
+                          "ETA " + self.eta(total - done if total else None, st["speed"])])
 
     def status_text(self):
         speed = sum(s["speed"] or 0 for s in self.active.values())
         failed = f"  失败 {self.n_bad}" if self.n_bad else ""
         return (f"下载 done {self.n_done}/{self.total}  活跃 {len(self.active)}{failed}  合计 {progress.fmt_speed(speed)}  "
                 f"已用 {progress.fmt_time(self.now() - self.t0)}  ETA {self.overall_eta()}")
-
-    def _status_now(self):
-        pass
 
     # ---------- 后台刷新
     def tick(self):

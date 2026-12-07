@@ -22,6 +22,7 @@ from ...core import debug, procs
 from ...core import progress as progress_mod
 from ...core.tool_env import subprocess_env
 from ..formats import plain_fastq, sra_only
+from ..reporter import current, record_fallback, record_tool
 from ..sources import ena
 from ..sources.base import SOURCE_CHAIN, effective_chain
 from ..sources.ncbi_sdl import SDL_API, sdl_sra
@@ -79,7 +80,7 @@ def connections_for(a, name, source):
     return connection_count(name, requested, source)
 
 
-def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, gz_check=None, source=None):
+def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, gz_check=None, source=None, run=None):
     """用引擎 name 把 url 下到 dest, 带原地快速重试 (代理下 TLS 握手会偶发失败, 续传无损) 与大小 / md5 校验.
     -> (是否成功, 失败原因, 命令串); 通过校验后文件已就位. md5 校验失败当场删文件."""
     env = subprocess_env(exe)
@@ -89,10 +90,12 @@ def fetch_file(name, exe, url, dest, a, log, runner, extra=(), md5="", size=0, g
     cmd = engine_cmd(name, url, dest, connections_for(a, name, source), getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
     cmd[0] = exe
     watchdog = watch_options(name, dest, a)
-    log.write(debug.sanitize(f"# {state}: {' '.join(cmd)}\n"))
-    log.flush()
+    details = [f"max-rate={cmd[5]}", f"min-speed={cmd[6]}", f"window={cmd[7]}s"] if name == "urllib" else None
+    log.write(f"# {state}: {dest.name}\n")
     rc, slow = 1, False
     for k in range(FILE_TRIES):
+        record_tool(a, run or dest.name, source or "https", cmd, log,
+                    tool="urllib" if name == "urllib" else EXE[name], details=details)
         pos = log_pos(log)
         rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, **watchdog).returncode
         if rc == 0 or procs.STOP.is_set():
@@ -164,17 +167,23 @@ def run_ena(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dry
     runner = runner or procs.run
     exe = engine_exe(name, tools)
     cmds = []
+    total = sum(size for _, _, size in files) if all(size for _, _, size in files) else None
+    finished = 0
+    rep = current(a)
     for (url, md5, size), output in zip(files, ena_output_names(run, files)):
         path = fq / output
         if dry:
             cmd = engine_cmd(name, url, path, connections_for(a, name, "ena-fastq"),
                              getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
             cmd[0] = exe
-            cmds.append(" ".join(cmd))
+            cmds.append(" ".join(debug.redact_command(cmd)))
             continue
-        ok, why, _ = fetch_file(name, exe, url, path, a, log, runner, extra, md5, size, gz_check, "ena-fastq")
+        if rep and len(files) > 1:
+            rep.transfer_file(run, finished, total)
+        ok, why, _ = fetch_file(name, exe, url, path, a, log, runner, extra, md5, size, gz_check, "ena-fastq", run)
         if not ok:
             return Outcome(False, why, method=f"ena-{name}")
+        finished += size or path.stat().st_size
     if dry:
         return Outcome(True, debug.sanitize("; ".join(cmds)), method=f"ena-{name}")
     return Outcome(True, verified=not a.no_md5 and all(md5 for _, md5, _ in files), method=f"ena-{name}")
@@ -199,17 +208,17 @@ def run_sra_http(src, name, run, a, tools, fq, log, locate, runner=None, dry=Fal
     if dry:
         cmd = engine_cmd(name, url, sra, connections_for(a, name, src), getattr(a, "max_rate_bytes", None), extra, **speed_kw(a))
         cmd[0] = exe
-        description = " ".join(cmd)
+        description = " ".join(debug.redact_command(cmd))
         if not sra_only(a):
             conv = [tools["fasterq-dump"] or "fasterq-dump", *FIXED["fasterq-dump"],
                     "-e", str(max(1, a.threads)), "-O", str(fq), str(sra)]
-            description += "; " + " ".join(conv)
+            description += "; " + " ".join(debug.redact_command(conv))
         return Outcome(True, debug.sanitize(description), method=method)
     sra_dir.mkdir(parents=True, exist_ok=True)
-    ok, why, _ = fetch_file(name, exe, url, sra, a, log, runner, extra, md5, size, source=src)
+    ok, why, _ = fetch_file(name, exe, url, sra, a, log, runner, extra, md5, size, source=src, run=run)
     if not ok:
         return Outcome(False, why, method=method)       # .sra 残留保留, 重试时续传
-    out = finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method)
+    out = finish_sra(run, sra, a, tools, fq, log, runner, sra_dir, method, source=src)
     return out
 
 
@@ -230,6 +239,9 @@ def run_http(name, run, a, tools, fq, log, gz_check, fetch=None, runner=None, dr
         f"min_speed={getattr(a, 'min_speed', None)} min_speed_time={getattr(a, 'min_speed_time', None)}"
     )
     for src in chain:
+        if hops and not dry:
+            previous, why = hops[-1]
+            record_fallback(a, run, previous, why, src, log, failed=previous in failed)
         debug.trace(f"source attempt run={run} source={src} transport={name}")
         if src == "ena-fastq" and sra_only(a):
             out = Outcome(False, "ena-fastq: -f sra 只要 .sra, 该源只有 fastq.gz", missing=True)

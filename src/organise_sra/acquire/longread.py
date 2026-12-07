@@ -310,5 +310,6 @@ def save_plan(a, d, fq, inputs, dec, runs, projects, src_desc, sizes, proj_rows,
         path = plan_mod.save(d, plan)
         if path.name != plan_mod.NAME:
             print(f"[06_download] 独立下载计划: {path}")
+        return path
     except OSError as e:
         print(f"[06_download] 警告: 无法写入 download_plan.json ({e})", file=sys.stderr)

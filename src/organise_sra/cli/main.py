@@ -31,7 +31,7 @@ from .. import __version__
 from ..acquire import envprobe, tablemode
 from ..catalog import source
 from ..core import config as config_file
-from ..core import debug, network, paths, runlog
+from ..core import debug, network, paths, progress, runlog
 from ..core.args import Config
 from ..core.exceptions import DataError, OrganiseSraError, UsageError
 from ..curate import pipeline
@@ -106,11 +106,13 @@ def _run_ns(ns, argv):
     previous_network, previous_debug = network.settings(), debug.ENABLED
     network.configure(policy, ipv4, getattr(ns, "proxy_fallback_direct", False))
     debug.enable(getattr(ns, "debug", False))
+    live = progress.live_output.set(progress.live_output.get() and not getattr(ns, "no_live", False))
     try:
         return _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_network)
     finally:
         network.configure(*previous_network)
         debug.enable(previous_debug)
+        progress.live_output.reset(live)
 
 
 def _run_with_network(ns, argv, cfg, explicit_proxy, legacy_proxy, stored_network):

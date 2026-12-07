@@ -29,7 +29,7 @@ from ...acquire.request import FORMATS, METHODS, OLD_METHODS
 from ...acquire.sources.base import SOURCES
 from ...acquire.transports.external import ENGINES
 from ...catalog.source import add_file_argument, add_list_arguments, add_taxon_arguments
-from ...core import config, tool_env
+from ...core import config, progress, tool_env
 from ...core.args import parse_strict
 from ...core.paths import add_common
 from ...curate import exportruns, selection
@@ -221,4 +221,9 @@ def add_arguments(p):
 
 def main(argv, eutils=None):
     """直接调用本步骤 (测试 / 脚本); 命令行经 cli.parser 统一解析."""
-    return run(parse_strict(argv, add_arguments, "download"), eutils=eutils)
+    args = parse_strict(argv, add_arguments, "download")
+    live = progress.live_output.set(progress.live_output.get() and not args.no_live)
+    try:
+        return run(args, eutils=eutils)
+    finally:
+        progress.live_output.reset(live)

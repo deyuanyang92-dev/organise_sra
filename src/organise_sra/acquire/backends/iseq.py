@@ -1,10 +1,11 @@
 """iseq 后端: iseq -i <run> -o <fq> -t <线程> [-g]; 日志、完成标记与 gzip 校验与其它后端共用 (调用方负责)."""
 import subprocess
 
-from ...core import procs
+from ...core import debug, procs
 from ...core import progress as progress_mod
 from ...core.tool_env import subprocess_env
 from ..formats import plain_fastq, sra_only
+from ..reporter import record_tool
 from .base import Capabilities, Outcome, Probe, log_pos, log_since, register, run_tmp
 
 
@@ -23,13 +24,12 @@ def run_iseq(run, a, tools, fq, log, runner=None, dry=False, extra=()):
         return Outcome(False, "iseq 只输出 fastq / fastq.gz, 不支持 -f sra", missing=True, method="iseq")
     cmd = iseq_cmd(tools["iseq"], run, a, fq, extra)
     if dry:
-        return Outcome(True, " ".join(cmd), method="iseq")
-    log.write("# " + " ".join(cmd) + "\n")
-    log.flush()
+        return Outcome(True, " ".join(debug.redact_command(cmd)), method="iseq")
     pos = log_pos(log)
     with run_tmp(fq, run) as tmp:
         env = subprocess_env(tools["iseq"])
         env["TMPDIR"] = str(tmp)
+        record_tool(a, run, "iseq (自动选源)", cmd, log, tool="iseq")
         rc = runner(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
     if rc != 0:
         tail = progress_mod.summarize_error(log_since(log, pos))

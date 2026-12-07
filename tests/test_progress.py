@@ -117,11 +117,13 @@ def mk(tmp_path, tty, jobs=1, runs=("ERR1", "ERR2"), **kw):
 def test_start_and_done_lines_show_source_downloader_size_speed(tmp_path):
     r, o = mk(tmp_path, False)
     r.start("ERR1")
+    r.tool("ERR1", "ena-fastq", "aria2c", "aria2c (-x 4)", "DIRECT")
     r.finish("ERR1", {"Run": "ERR1", "status": "done", "method": "ena-aria2", "seconds": 592, "size_Gb": 11.489,
                       "verify": "md5 ok"})
-    a, b = o.getvalue().splitlines()
-    assert a == "[1/2] ERR1 | 10.7 GiB | auto / aria2 | 开始"
-    assert b.startswith("[1/2] ERR1 | 10.7 GiB | ena-fastq / aria2 | 18.5 MB/s | 09:52 | md5 ok")
+    a, tool, b = o.getvalue().splitlines()
+    assert a == "[1/2] ERR1 | File size: 10.7 GiB | Source: auto | 开始"
+    assert "Source: ena-fastq | Tool: aria2c (-x 4) | Proxy: DIRECT" in tool
+    assert "download successful | 10.7 GiB | ena-fastq / aria2c (-x 4) | 18.5 MB/s | 09:52 | md5 ok" in b
     assert "\r" not in o.getvalue()
 
 
@@ -154,7 +156,7 @@ def test_failed_line_has_reason_and_log_path(tmp_path):
                       "note": "ena-fastq/aria2 (aria2 退出码 3: a.gz (Resource not found)) (见 logs/ERR1.log)"})
     t = o.getvalue()
     assert t.startswith("[1/2] ERR1 failed | ena-fastq/aria2 (aria2 退出码 3") and "| log: " in t
-    assert t.rstrip().endswith("logs/ERR1.log") and "(见" not in t
+    assert "logs/ERR1.log" in t and "(见" not in t and "[Debug]" in t and "归类: notfound" in t
 
 
 def test_quiet_failure_and_streak_lines_go_to_stderr(tmp_path, capsys):
@@ -176,7 +178,7 @@ def test_streak_warning_after_five_failures_then_reset(tmp_path):
         r.finish(x, {"Run": x, "status": "failed", "note": f"aria2 退出码 3: {x}.gz (Resource not found)"})
     t = o.getvalue()
     assert t.count("!! 连续 5 个 run 失败") == 1
-    assert "Resource not found" in t and "--downloader" in t and "--source" in t
+    assert "Resource not found" in t and "归类: notfound" in t
     r.finish("ERR6", {"Run": "ERR6", "status": "done", "method": "ena-aria2", "seconds": 1, "size_Gb": 1})
     r.finish("ERR7", {"Run": "ERR7", "status": "failed", "note": "x"})
     assert o.getvalue().count("!! 连续") == 1    # 中间成功过, 计数清零
@@ -192,7 +194,8 @@ def test_non_consecutive_failures_do_not_warn(tmp_path):
     assert "!! 连续" not in o.getvalue()
 
 
-def test_tty_single_job_live_line_uses_cr_and_log_progress(tmp_path):
+def test_tty_single_job_live_line_uses_cr_and_log_progress(tmp_path, monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
     r, o = mk(tmp_path, True)
     r.start("ERR1")
     log = tmp_path / "logs" / "ERR1.log"
@@ -200,8 +203,9 @@ def test_tty_single_job_live_line_uses_cr_and_log_progress(tmp_path):
     r.tick()
     t = o.getvalue()
     assert "\r\x1b[J" in t
-    assert "50%" in t and "5.0 GiB/10.0 GiB" in t and "18.0 MB/s" in t
+    assert "50%[=" in t and "> " in t and "5.0 GiB/10.0 GiB" in t and "18.0 MB/s" in t
     r.finish("ERR1", {"Run": "ERR1", "status": "done", "method": "ena-aria2", "seconds": 5, "size_Gb": 1})
+    assert "\x1b[32m" in o.getvalue()
 
 
 def test_non_tty_single_job_has_no_live_output(tmp_path):
@@ -223,7 +227,7 @@ def test_multi_job_status_line_non_tty_and_tty(tmp_path):
     r2, o2 = mk(tmp_path, True, jobs=4)
     r2.start("ERR1")
     r2.tick()
-    assert "下载 done 0/2  活跃 1" in o2.getvalue() and "  ERR1  auto/aria2" in o2.getvalue()
+    assert "下载 done 0/2  活跃 1" in o2.getvalue() and "  ERR1    0%[" in o2.getvalue()
 
 
 def test_run_pool_uses_reporter_and_isolates_exceptions(tmp_path):
@@ -254,7 +258,8 @@ def _log(tmp_path, run, done, total, speed_mib):
         f"[#a1 {done}MiB/{total}MiB({100 * done // total}%) CN:4 DL:{speed_mib}MiB]\n")
 
 
-def test_panel_three_concurrent_runs_with_md5_failure(tmp_path):
+def test_panel_three_concurrent_runs_with_md5_failure(tmp_path, monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
     clock = [1000.0]
     runs = ["ERR1", "ERR2", "ERR3"]
     (tmp_path / "logs").mkdir()
@@ -272,8 +277,8 @@ def test_panel_three_concurrent_runs_with_md5_failure(tmp_path):
     r.tick()
     t = o.getvalue()
     assert "下载 done 0/3  活跃 3  合计 34.0 MB/s  已用 00:05  ETA " in t
-    assert "ERR1  auto/aria2  50.0 MiB/100.0 MiB  10.0 MB/s  ETA 00:05" in t
-    assert "ERR3  auto/aria2  40.0 MiB/400.0 MiB  4.0 MB/s  ETA 01:30" in t
+    assert "ERR1   50%[=" in t and "50.0 MiB/100.0 MiB  10.0 MB/s  in 00:05  ETA 00:05" in t
+    assert "ERR3   10%[=" in t and "40.0 MiB/400.0 MiB  4.0 MB/s  in 00:05  ETA 01:30" in t
     assert t.count("\n") == 3                                  # 首行 + 3 个 run 共 4 行, 最后一行不换行
     o.truncate(0)
     o.seek(0)
@@ -283,7 +288,7 @@ def test_panel_three_concurrent_runs_with_md5_failure(tmp_path):
     assert "\x1b[3A\x1b[J" in t                               # 先擦掉上一次的 4 行面板
     fail_at = t.index("[2/3] ERR2 failed | ena-fastq/aria2 (md5 不符")
     assert t.index("下载 done 0/3  活跃 2  失败 1") > fail_at     # 异常行在前, 面板在后重画
-    assert "| log: " in t and t.count("ERR2  auto") == 0       # 失败的 run 不再出现在面板
+    assert "| log: " in t and "\x1b[31m" in t and "ERR2   50%[" not in t
 
 
 def test_eta_is_dashes_when_size_or_speed_unknown(tmp_path):
@@ -296,7 +301,25 @@ def test_eta_is_dashes_when_size_or_speed_unknown(tmp_path):
     assert r.eta(None, 5.0) == "--" and r.eta(100, None) == "--" and r.eta(100, 0) == "--"
     r.tick()
     assert r.overall_eta() == "--"                 # A2 大小未知, 不编造
-    assert "ETA --" in r.live_text().splitlines()[2]
+    assert "--%[" in r.live_text().splitlines()[2] and "ETA --" in r.live_text().splitlines()[2]
+
+
+def test_no_color_keeps_progress_bar_and_plain_result(tmp_path, monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "")
+    r, o = mk(tmp_path, True)
+    r.start("ERR1")
+    r.finish("ERR1", {"status": "done", "size_Gb": 1, "seconds": 3})
+    assert "0%[" in o.getvalue() and "\x1b[32m" not in o.getvalue()
+
+
+def test_paired_files_use_run_total_for_progress(tmp_path):
+    r, _ = mk(tmp_path, True)
+    r.start("ERR1")
+    mib = 1024 ** 2
+    r.transfer_file("ERR1", 60 * mib, 100 * mib)
+    _log(tmp_path, "ERR1", 20, 40, 4)
+    r.sample()
+    assert "80%[" in r.live_text() and "80.0 MiB/100.0 MiB" in r.live_text()
 
 
 def test_fallback_and_stalled_log_do_not_keep_stale_speed(tmp_path):

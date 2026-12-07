@@ -59,7 +59,7 @@ def spawn(cmd, **kw):
         executable = shutil.which(cmd[0], path=env.get("PATH")) or cmd[0]
         prefix = Path(executable).parent.parent
         conda = str(prefix) if (prefix / "conda-meta").is_dir() else ""
-        debug.trace(f"child start path={executable} conda={conda} argv={cmd}")
+        debug.trace(f"child start path={executable} conda={conda} argv={debug.redact_command(cmd)}")
     try:
         p = subprocess.Popen(cmd, **kw)
     except OSError:

@@ -10,6 +10,14 @@ from pathlib import Path
 
 _ANSI = re.compile(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-_])")
 _SECRET = re.compile(r"([a-z][a-z0-9+.-]*://)[^/?#@\s'\"]+@", re.I)
+_CREDENTIAL_OPTIONS = frozenset({
+    "-u", "-U", "--user", "--proxy-user", "--http-user", "--http-passwd", "--http-password",
+    "--https-user", "--https-passwd", "--https-password", "--all-proxy-user", "--all-proxy-passwd",
+    "--all-proxy-password", "--http-proxy-user", "--http-proxy-passwd", "--http-proxy-password",
+    "--https-proxy-user", "--https-proxy-passwd", "--https-proxy-password", "--proxy-password",
+    "--password", "--api-key", "--token", "--access-token", "--email", "--bearer", "--oauth2-bearer",
+    "-H", "--header", "--proxy-header", "--cookie", "-b",
+})
 _STARTED = time.monotonic()
 ENABLED = False
 log_sink = contextvars.ContextVar("debug log sink", default=None)
@@ -32,6 +40,26 @@ def sanitize(value):
         value,
     )
     return value
+
+
+def redact_command(argv):
+    """Copy a subprocess argv for logging and hide credentials passed as options."""
+    safe = []
+    hide = False
+    for value in argv:
+        arg = str(value)
+        option, equals, _ = arg.partition("=")
+        if hide:
+            safe.append("***")
+            hide = False
+        elif option in _CREDENTIAL_OPTIONS:
+            safe.append(option + ("=***" if equals else ""))
+            hide = not equals
+        elif arg.startswith(("-u", "-U", "-H")) and not arg.startswith("--"):
+            safe.append(arg[:2] + "***")
+        else:
+            safe.append(sanitize(arg))
+    return safe
 
 
 def emit(message, logfile=None):
