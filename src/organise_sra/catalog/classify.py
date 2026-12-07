@@ -383,7 +383,11 @@ DIST_ORDER = ["shallow_WGS", "deep_WGS", "HiFi", "CLR", "PacBio_unknown", "ONT",
 
 
 COARSE_ORDER = ["shallow_WGS", "deep_WGS", "long_read_WGS", "RNA-Seq_unsplit", "scRNA", "long_RNA", "Hi-C", "AMPLICON",
-                "WGS_metagenomic", "WGS_other_platform"]
+                "WGS_metagenomic", "WGS_other_platform", "RAD-seq", "methylation", OTHER_RNA]
+# 粗口径只按 LibraryStrategy 归并 (不依赖 annotate); 原值视角用 stats --mode raw
+COARSE_MERGE = {**{s.upper(): "RAD-seq" for s in ("GBS", "RAD-Seq")},
+                **{s.upper(): OTHER_RNA for s in OTHER_RNA_STRATEGIES},
+                **{s.upper(): "methylation" for s in ("Bisulfite-Seq", "MeDIP-Seq", "MBD-Seq", "MRE-Seq")}}
 RNA_UNSPLIT = "RNA-Seq_unsplit"
 
 
@@ -398,7 +402,9 @@ def coarse_type(r):
     cat = r.get("category_derived", "")
     if cat == "RNA-Seq":
         return "scRNA" if _v(r, "LibrarySource").upper() in _single_cell_sources() else RNA_UNSPLIT
-    return "long_RNA" if cat == "long_read_RNA" else cat
+    if cat == "long_read_RNA":
+        return "long_RNA"
+    return COARSE_MERGE.get(cat.upper(), cat)
 
 
 def dist_type(r, coarse=False):

@@ -203,7 +203,7 @@ def summarize(rows, rank, coarse, group_of=None, order=None):
         g.setdefault(k, []).append(r)
 
     def agg(rs):
-        out = {"n_samples": len({r.get("sample_key_derived") or r.get("Run") for r in rs}), "n_runs": len(rs),
+        out = {"n_samples": len({r.get("sample_key_derived") or (r.get("BioSample") or "").strip() or r.get("Run") for r in rs}), "n_runs": len(rs),
                "total_Gb": round(math.fsum(num(r.get("bases")) for r in rs) / 1e9, 3),
                "download_GB": round(math.fsum(num(r.get("size_MB")) for r in rs) * 1048576 / 1e9, 3)}
         if rank != "none":

@@ -33,6 +33,19 @@ def test_apply_and_semantics_and_alias():
     assert [r["Run"] for r in fieldfilter.apply_fields(rows, cols, f)] == ["SRR2"]
 
 
+def test_instrument_alias_matches_platform_or_model():
+    rows = [{"Run": "1", "Platform": "PACBIO_SMRT", "Model": "Sequel II"},
+            {"Run": "2", "Platform": "OXFORD_NANOPORE", "Model": "PromethION"},
+            {"Run": "3", "Platform": "ILLUMINA", "Model": "NovaSeq 6000"}]
+    cols = ["Run", "Platform", "Model"]
+    for pat, want in (("PacBio", ["1"]), ("Oxford", ["2"]), ("promethion", ["2"]), ("NovaSeq", ["3"])):
+        f = fieldfilter.parse_fields([f"instrument:{pat}"])
+        assert [r["Run"] for r in fieldfilter.apply_fields(rows, cols, f)] == want
+    only_model = fieldfilter.apply_fields([{"Run": "x", "Model": "Sequel II"}], ["Run", "Model"],
+                                          fieldfilter.parse_fields(["instrument:sequel"]))
+    assert len(only_model) == 1                       # 缺 Platform 列也能过滤
+
+
 def test_missing_column_errors_with_alias_hint():
     f = fieldfilter.parse_fields(["title:coral"])
     with pytest.raises(UsageError, match="experiment_title.*别名 title"):

@@ -44,3 +44,31 @@ def test_raw_type_filter_and_field(tmp_path, capsys):
     stats.main([str(_ri(tmp_path)), "--mode", "raw", "--type", "wgs,est", "--field", "Platform:illumina", "--out", str(out)])
     rows = list(csv.DictReader(open(out, encoding="utf-8"), delimiter="\t"))
     assert {r["data_type"] for r in rows} == {"EST", "WGS"}
+
+
+def test_raw_n_samples_dedups_by_biosample(tmp_path):
+    cols = ["Run", "bases", "size_MB", "LibraryStrategy", "LibrarySource", "Platform", "LibraryLayout", "BioSample", "TaxID"]
+    rows = [["R1", "1000000000", "1", "WGS", "GENOMIC", "ILLUMINA", "PAIRED", "S1", "1"],
+            ["R2", "1000000000", "1", "WGS", "GENOMIC", "ILLUMINA", "PAIRED", " S1 ", "1"],      # 同 BioSample (含空白)
+            ["R3", "1000000000", "1", "WGS", "GENOMIC", "ILLUMINA", "PAIRED", "", "1"],           # 空 BioSample -> 用 Run
+            ["R4", "1000000000", "1", "WGS", "GENOMIC", "ILLUMINA", "PAIRED", "", "1"]]
+    p = tmp_path / "ri.tsv"
+    p.write_text("\n".join("\t".join(r) for r in [cols] + rows) + "\n", encoding="utf-8")
+    out = tmp_path / "s.tsv"
+    stats.main([str(p), "--mode", "raw", "--out", str(out)])
+    r = next(x for x in csv.DictReader(open(out, encoding="utf-8"), delimiter="\t") if x["data_type"] == "WGS")
+    assert (r["n_runs"], r["n_samples"]) == ("4", "3")
+
+
+def test_coarse_merges_by_library_strategy(tmp_path):
+    strat = ["GBS", "RAD-Seq", "EST", "FL-cDNA", "miRNA-Seq", "ssRNA-seq", "Bisulfite-Seq", "MeDIP-Seq", "MBD-Seq", "MRE-Seq"]
+    cols = ["Run", "bases", "size_MB", "LibraryStrategy", "LibrarySource", "Platform", "LibraryLayout", "BioSample", "TaxID"]
+    rows = [[f"R{i}", "1000000000", "1", s, "GENOMIC", "ILLUMINA", "SINGLE", f"S{i}", "1"] for i, s in enumerate(strat)]
+    p = tmp_path / "ri.tsv"
+    p.write_text("\n".join("\t".join(r) for r in [cols] + rows) + "\n", encoding="utf-8")
+    out = tmp_path / "c.tsv"
+    stats.main([str(p), "--mode", "coarse", "--out", str(out)])
+    got = {r["data_type"]: r["n_runs"] for r in csv.DictReader(open(out, encoding="utf-8"), delimiter="\t")}
+    assert got == {"RAD-seq": "2", "other_RNA": "4", "methylation": "4"}
+    defs = {d["data_type"]: d for d in csv.DictReader(open(tmp_path / "c.definitions.tsv", encoding="utf-8"), delimiter="\t")}
+    assert defs["RAD-seq"]["raw_strategies"] == "RAD-Seq; GBS" and "MRE-Seq" in defs["methylation"]["raw_strategies"]
