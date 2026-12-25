@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..core.exceptions import DataError, UsageError
 from ..core.io.intable import Ids, classify, read_ids, split_cell
+from ..ncbi.eutils import EutilsError
 from ..ncbi.parse import parse_runinfo
 
 DEFAULT_MAX_RUNS = 5000
@@ -142,8 +143,11 @@ def _ncbi_rows(eu, acc, max_runs):
     if r["count"] > max_runs:           # experiment 数已超, run 数只会更多
         raise _too_many(acc, r["count"], max_runs)
     rows = []
+    before_skipped = len(getattr(eu, "skipped", []))
     for page in eu.efetch_history("sra", r["webenv"], r["query_key"], r["count"], rettype="runinfo", retmode="text"):
         rows += parse_runinfo(page)
+    if len(getattr(eu, "skipped", [])) > before_skipped:
+        raise EutilsError(f"项目 {acc} 的 RunInfo 记录 NCBI 无法完整返回; 项目输入不做部分展开")
     if acc.startswith("SAM"):
         rows = [x for x in rows if x.get("BioSample") == acc]
     elif acc[1:3] == "RS":

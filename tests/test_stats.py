@@ -1,5 +1,7 @@
 """stats: 类群 SRA 数据类型分布 (粗 / 精口径), 全离线."""
 import csv
+import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -124,3 +126,270 @@ def test_taxon_source_fetches_without_saving(tmp_path, monkeypatch, capsys):
     assert cli.main(["stats", "Polynoidae", "--no-log", "--keep", "k/r.tsv"]) == 0
     assert (tmp_path / "k" / "r.tsv").exists()
     capsys.readouterr()
+
+
+def test_partial_taxon_preserves_metadata_in_notes_and_sidecars(tmp_path, monkeypatch, capsys):
+    """stats 的类群检索遇到不可返回 UID: 统计 Notes 与保存的 RunInfo 都保留 partial 信息."""
+    monkeypatch.chdir(tmp_path)
+
+    def fake_run(ns, eutils=None):
+        out = Path(ns.outdir)
+        (out / "runinfo.tsv").write_text(
+            "Run\tbases\tsize_MB\tLibraryStrategy\tLibrarySource\tLibrarySelection\tPlatform\tBioSample\tTaxID\n"
+            "SRR1\t1000000000\t10\tWGS\tGENOMIC\tRANDOM\tILLUMINA\tS1\t1\n", encoding="utf-8")
+        (out / "state").mkdir()
+        (out / "lists").mkdir()
+        (out / "state" / "manifest.json").write_text(json.dumps(
+            {"partial": True, "problems": ["1 条记录 NCBI 无法返回, 已跳过 (见 lists/records_skipped.txt)"]}), encoding="utf-8")
+        (out / "lists" / "records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(stats.runinfo, "run", fake_run)
+    monkeypatch.setattr("organise_sra.core.network.require_route", lambda **k: None)
+    out = tmp_path / "s.xlsx"
+    keep = tmp_path / "kept" / "r.tsv"
+    assert cli.main(["stats", "Polynoidae", "--no-log", "--out", str(out), "--keep", str(keep)]) == 0
+    captured = capsys.readouterr().out
+    assert "RunInfo 不完整 (partial)" in captured and "已跳过" in captured
+    with zipfile.ZipFile(out) as z:
+        blob = "".join(z.read(n).decode("utf-8", errors="ignore") for n in z.namelist() if n.endswith(".xml"))
+    assert "RunInfo 不完整 (partial)" in blob and "已跳过" in blob
+    assert (keep.with_name(keep.name + ".records_skipped.txt")).read_text(encoding="utf-8").split() == ["1", "22"]
+    saved = json.loads((keep.with_name(keep.name + ".manifest.json")).read_text(encoding="utf-8"))
+    assert saved["partial"] is True
+    assert (out.with_name(out.name + ".records_skipped.txt")).exists()
+    assert (out.with_name(out.name + ".manifest.json")).exists()
+
+
+def test_saved_partial_runinfo_relays_metadata_to_notes_and_export(tmp_path, capsys):
+    runinfo = tmp_path / "partial.tsv"
+    runinfo.write_text(
+        "Run\tbases\tsize_MB\tLibraryStrategy\tLibrarySource\tPlatform\tBioSample\tTaxID\n"
+        "SRR1\t1000000000\t10\tWGS\tGENOMIC\tILLUMINA\tS1\t1\n", encoding="utf-8")
+    (tmp_path / "partial.tsv.manifest.json").write_text(json.dumps({
+        "partial": True,
+        "problems": ["1 条记录 NCBI 无法返回, 已跳过 (见 partial.tsv.records_skipped.txt)"],
+    }), encoding="utf-8")
+    (tmp_path / "partial.tsv.records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+    out = tmp_path / "stats.xlsx"
+
+    assert cli.main(["stats", str(runinfo), "--out", str(out)]) == 0
+    captured = capsys.readouterr().out
+    assert "RunInfo 不完整 (partial)" in captured and "已跳过" in captured
+    with zipfile.ZipFile(out) as z:
+        blob = "".join(z.read(n).decode("utf-8", errors="ignore") for n in z.namelist() if n.endswith(".xml"))
+    assert "RunInfo 不完整 (partial)" in blob and "已跳过" in blob
+
+
+def test_project_state_partial_metadata_reaches_stats_and_export(tmp_path, capsys):
+    d = tmp_path / "Proj_sra"
+    d.mkdir()
+    table(d, [{"Run": "R1", "bases": "1e9", "size_MB": "5", "BioSample": "S", "TaxID": "1", "category_derived": "deep_WGS"}])
+    (d / "state").mkdir()
+    (d / "lists").mkdir()
+    (d / "state" / "manifest.json").write_text(json.dumps({
+        "partial": True,
+        "problems": ["1 条记录 NCBI 无法返回, 已跳过 (见 lists/records_skipped.txt)"],
+    }), encoding="utf-8")
+    (d / "lists" / "records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+    out = tmp_path / "project.xlsx"
+
+    assert cli.main(["stats", str(d), "--out", str(out)]) == 0
+    captured = capsys.readouterr().out
+    assert "RunInfo 不完整 (partial)" in captured and "已跳过" in captured
+    with zipfile.ZipFile(out) as z:
+        blob = "".join(z.read(n).decode("utf-8", errors="ignore") for n in z.namelist() if n.endswith(".xml"))
+    assert "RunInfo 不完整 (partial)" in blob and "已跳过" in blob
+    assert (out.with_name(out.name + ".manifest.json")).exists()
+    assert (out.with_name(out.name + ".records_skipped.txt")).read_text(encoding="utf-8").split() == ["1", "22"]
+
+
+def test_inventory_runinfo_partial_metadata_reaches_stats_and_export(tmp_path, capsys):
+    d = tmp_path / "Proj_sra"
+    d.mkdir()
+    (d / "runinfo.tsv").write_text(
+        "Run\tbases\tsize_MB\tLibraryStrategy\tLibrarySource\tLibrarySelection\tPlatform\tBioSample\tTaxID\n"
+        "SRR1\t1000000000\t10\tWGS\tGENOMIC\tRANDOM\tILLUMINA\tS1\t1\n", encoding="utf-8")
+    (d / "state").mkdir()
+    (d / "lists").mkdir()
+    (d / "state" / "manifest.json").write_text(json.dumps({
+        "partial": True,
+        "problems": ["1 条记录 NCBI 无法返回, 已跳过 (见 lists/records_skipped.txt)"],
+    }), encoding="utf-8")
+    (d / "lists" / "records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+    out = tmp_path / "inventory-stats.xlsx"
+
+    assert cli.main(["stats", str(d / "runinfo.tsv"), "--out", str(out)]) == 0
+    captured = capsys.readouterr().out
+    assert "RunInfo 不完整 (partial)" in captured and "已跳过" in captured
+    with zipfile.ZipFile(out) as z:
+        blob = "".join(z.read(n).decode("utf-8", errors="ignore") for n in z.namelist() if n.endswith(".xml"))
+    assert "RunInfo 不完整 (partial)" in blob and "已跳过" in blob
+    assert json.loads((out.with_name(out.name + ".manifest.json")).read_text(encoding="utf-8"))["partial"] is True
+    assert (out.with_name(out.name + ".records_skipped.txt")).read_text(encoding="utf-8").split() == ["1", "22"]
+
+
+def test_inventory_overwrite_clears_stale_filename_sidecars(tmp_path, capsys):
+    from conftest import FIX, TAXON
+
+    d = tmp_path / "Proj_sra"
+    d.mkdir()
+    (d / "runinfo.tsv").write_text("Run\nSRR0\n", encoding="utf-8")
+    (d / "runinfo.tsv.manifest.json").write_text(json.dumps({
+        "partial": True,
+        "problems": ["old partial fetch"],
+    }), encoding="utf-8")
+    (d / "runinfo.tsv.records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+
+    assert cli.main(["inventory", "--only", "runinfo", "--name", TAXON,
+                     "--runinfo-file", str(FIX / "runinfo.csv"), "--outdir", str(d)]) == 0
+    capsys.readouterr()
+    assert not (d / "runinfo.tsv.manifest.json").exists()
+    assert not (d / "runinfo.tsv.records_skipped.txt").exists()
+
+    out = tmp_path / "inventory-stats.xlsx"
+    assert cli.main(["stats", str(d / "runinfo.tsv"), "--out", str(out)]) == 0
+    captured = capsys.readouterr().out
+    assert "RunInfo 不完整 (partial)" not in captured
+    assert "已跳过" not in captured
+    assert not (out.with_name(out.name + ".manifest.json")).exists()
+    assert not (out.with_name(out.name + ".records_skipped.txt")).exists()
+
+    # Even if a stale filename sidecar reappears, project state wins for a project runinfo.tsv.
+    (d / "runinfo.tsv.manifest.json").write_text(json.dumps({"partial": True}), encoding="utf-8")
+    (d / "runinfo.tsv.records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+    assert cli.main(["stats", str(d / "runinfo.tsv"), "--out", str(out)]) == 0
+    captured = capsys.readouterr().out
+    assert "RunInfo 不完整 (partial)" not in captured
+    assert not (out.with_name(out.name + ".manifest.json")).exists()
+
+
+def test_fetch_over_inventory_runinfo_updates_project_provenance(tmp_path, monkeypatch, capsys):
+    from conftest import FIX, TAXON
+
+    import organise_sra.catalog.runinfo_file as runinfo_file
+
+    d = tmp_path / "Proj_sra"
+    d.mkdir()
+    assert cli.main(["inventory", "--only", "runinfo", "--name", TAXON,
+                     "--runinfo-file", str(FIX / "runinfo.csv"), "--outdir", str(d)]) == 0
+    capsys.readouterr()
+
+    def fake_run(ns, eutils=None, skipped_path=None):
+        st = Path(ns.outdir)
+        st.mkdir(parents=True, exist_ok=True)
+        (st / "runinfo.tsv").write_text(
+            "Run\tbases\tsize_MB\tLibraryStrategy\tLibrarySource\tPlatform\tBioSample\tTaxID\n"
+            "SRR1\t1000000000\t10\tWGS\tGENOMIC\tILLUMINA\tS1\t1\n", encoding="utf-8")
+        (st / "state").mkdir(exist_ok=True)
+        (st / "state" / "manifest.json").write_text(json.dumps({
+            "partial": True,
+            "problems": ["1 条记录 NCBI 无法返回, 已跳过 (见 runinfo.tsv.records_skipped.txt)"],
+        }), encoding="utf-8")
+        if skipped_path is not None:
+            Path(skipped_path).write_text("1\t22\n", encoding="utf-8")
+        else:
+            (st / "lists").mkdir(exist_ok=True)
+            (st / "lists" / "records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(runinfo_file.runinfo, "run", fake_run)
+    out_file = d / "runinfo.tsv"
+    assert runinfo_file.main(["--taxon", TAXON, "--taxid", "46593", "--out", str(out_file)]) == 0
+    capsys.readouterr()
+    project_manifest = json.loads((d / "state" / "manifest.json").read_text(encoding="utf-8"))
+    assert project_manifest["partial"] is True
+    assert (d / "lists" / "records_skipped.txt").read_text(encoding="utf-8").split() == ["1", "22"]
+
+    stats_out = tmp_path / "fresh-fetch-stats.xlsx"
+    assert cli.main(["stats", str(out_file), "--out", str(stats_out)]) == 0
+    captured = capsys.readouterr().out
+    assert "RunInfo 不完整 (partial)" in captured
+    assert json.loads(stats_out.with_name(stats_out.name + ".manifest.json").read_text(encoding="utf-8"))["partial"] is True
+    assert stats_out.with_name(stats_out.name + ".records_skipped.txt").read_text(encoding="utf-8").split() == ["1", "22"]
+
+
+def test_stats_keep_writes_complete_project_manifest_and_clears_skipped(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    d = tmp_path / "Proj_sra"
+    d.mkdir()
+    (d / "runinfo.tsv").write_text(
+        "Run\tbases\tsize_MB\tLibraryStrategy\tLibrarySource\tLibrarySelection\tPlatform\tBioSample\tTaxID\n"
+        "SRR1\t1000000000\t10\tWGS\tGENOMIC\tRANDOM\tILLUMINA\tS1\t1\n", encoding="utf-8")
+    (d / "state").mkdir()
+    (d / "lists").mkdir()
+    (d / "state" / "manifest.json").write_text(json.dumps({"partial": True}), encoding="utf-8")
+    (d / "lists" / "records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+    complete = {"partial": False, "ok": True, "scope": "all", "key": "scope=all|txid46593", "incremental": False}
+
+    def fake_run(ns, eutils=None):
+        out = Path(ns.outdir)
+        (out / "runinfo.tsv").write_text(
+            "Run\tbases\tsize_MB\tLibraryStrategy\tLibrarySource\tLibrarySelection\tPlatform\tBioSample\tTaxID\n"
+            "SRR1\t1000000000\t10\tWGS\tGENOMIC\tRANDOM\tILLUMINA\tS1\t1\n", encoding="utf-8")
+        (out / "state").mkdir()
+        (out / "state" / "manifest.json").write_text(json.dumps(complete), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(stats.runinfo, "run", fake_run)
+    monkeypatch.setattr("organise_sra.core.network.require_route", lambda **k: None)
+    assert cli.main(["stats", "Polynoidae", "--no-log", "--keep", str(d / "runinfo.tsv")]) == 0
+    capsys.readouterr()
+    assert json.loads((d / "state" / "manifest.json").read_text(encoding="utf-8")) == complete
+    assert not (d / "lists" / "records_skipped.txt").exists()
+    assert not (d / "runinfo.tsv.manifest.json").exists()
+    assert not (d / "runinfo.tsv.records_skipped.txt").exists()
+
+
+def test_stats_keep_existing_project_invalidates_annotations(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    d = tmp_path / "Proj_sra"
+    d.mkdir()
+    (d / "runinfo.tsv").write_text("Run\nSRR1\n", encoding="utf-8")
+    (d / "annotate.tsv").write_text("Run\nSRR1\n", encoding="utf-8")
+    (d / "state").mkdir()
+    (d / "lists").mkdir()
+    (d / "state" / "manifest.json").write_text(json.dumps({"date": "2026-12-01", "incremental": True}), encoding="utf-8")
+    (d / "state" / "runs_changed.txt").write_text("SRR9\n", encoding="utf-8")
+    complete = {"partial": False, "date": "2026-12-24", "incremental": True, "key": "scope=all|txid46593"}
+
+    def fake_run(ns, eutils=None):
+        out = Path(ns.outdir)
+        (out / "runinfo.tsv").write_text(
+            "Run\tbases\tsize_MB\tLibraryStrategy\tLibrarySource\tLibrarySelection\tPlatform\tBioSample\tTaxID\n"
+            "SRR1\t1000000000\t10\tWGS\tGENOMIC\tRANDOM\tILLUMINA\tS1\t1\n"
+            "SRR2\t1000000000\t10\tWGS\tGENOMIC\tRANDOM\tILLUMINA\tS2\t1\n", encoding="utf-8")
+        (out / "state").mkdir()
+        (out / "state" / "manifest.json").write_text(json.dumps(complete), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(stats.runinfo, "run", fake_run)
+    monkeypatch.setattr("organise_sra.core.network.require_route", lambda **k: None)
+    assert cli.main(["stats", "Polynoidae", "--no-log", "--keep", str(d / "runinfo.tsv")]) == 0
+    capsys.readouterr()
+    assert json.loads((d / "state" / "manifest.json").read_text(encoding="utf-8")) == complete
+    changed = (d / "state" / "runs_changed.txt").read_text(encoding="utf-8").split()
+    assert changed == ["SRR9", "SRR1", "SRR2"]
+
+
+def test_file_stats_export_syncs_and_clears_partial_sidecars(tmp_path, capsys):
+    partial = tmp_path / "partial.tsv"
+    partial.write_text(
+        "Run\tbases\tsize_MB\tLibraryStrategy\tLibrarySource\tPlatform\tBioSample\tTaxID\n"
+        "SRR1\t1000000000\t10\tWGS\tGENOMIC\tILLUMINA\tS1\t1\n", encoding="utf-8")
+    (tmp_path / "partial.tsv.manifest.json").write_text(json.dumps({
+        "partial": True,
+        "problems": ["1 条记录 NCBI 无法返回, 已跳过 (见 partial.tsv.records_skipped.txt)"],
+    }), encoding="utf-8")
+    (tmp_path / "partial.tsv.records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+    out = tmp_path / "stats.csv"
+
+    assert cli.main(["stats", str(partial), "--out", str(out)]) == 0
+    assert "RunInfo 不完整 (partial)" in capsys.readouterr().out
+    assert json.loads((tmp_path / "stats.csv.manifest.json").read_text(encoding="utf-8"))["partial"] is True
+    assert (tmp_path / "stats.csv.records_skipped.txt").read_text(encoding="utf-8").split() == ["1", "22"]
+
+    assert cli.main(["stats", str(FIX), "--out", str(out)]) == 0
+    capsys.readouterr()
+    assert not (tmp_path / "stats.csv.manifest.json").exists()
+    assert not (tmp_path / "stats.csv.records_skipped.txt").exists()

@@ -117,6 +117,26 @@ def test_dist_splits_rna_and_drops_empty(project, capsys):
     assert "SRR4" not in (d / "dist.tsv").read_text() and "P9" in capsys.readouterr().out
 
 
+def test_dist_propagates_partial_runinfo_to_notes_and_sidecars(project, capsys):
+    d = setup(project, ROWS, None, TAX)
+    assert load_step("04_table").main(["--name", TAXON]) == 0
+    (d / "state" / "manifest.json").write_text(json.dumps({
+        "partial": True,
+        "problems": ["1 条记录 NCBI 无法返回, 已跳过 (见 lists/records_skipped.txt)"],
+    }), encoding="utf-8")
+    (d / "lists" / "records_skipped.txt").write_text("1\t22\n", encoding="utf-8")
+    assert cli.main(["report", "dist", "--name", TAXON]) == 0
+    assert "RunInfo 不完整 (partial)" in capsys.readouterr().out
+    report = next((project / "reports").glob("*_dist_*.xlsx"))
+    wb = Book(report)
+    assert "Notes" in wb.sheetnames
+    assert any("RunInfo 不完整 (partial)" in str(row) for row in wb.values("Notes"))
+    for out in (report, d / "dist.tsv", d / "dist_summary.tsv"):
+        assert out.with_name(out.name + ".records_skipped.txt").read_text(encoding="utf-8").split() == ["1", "22"]
+        manifest = json.loads(out.with_name(out.name + ".manifest.json").read_text(encoding="utf-8"))
+        assert manifest["partial"] is True
+
+
 def test_clean_keeps_incremental_inputs(project):
     d = setup(project, ROWS, None, TAX)
     (d / "state").mkdir(exist_ok=True)

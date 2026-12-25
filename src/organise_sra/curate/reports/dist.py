@@ -12,6 +12,7 @@ bases=0 (或空) 的 run 不进统计 (只看 bases, 不看 size_MB), 终端提�
 """
 import math
 
+from ...catalog import runinfo_meta
 from ...catalog.classify import DIST_ORDER, dist_type, empty_notice, split_empty
 from ...core.args import parse_strict
 from ...core.io.sheets import write_report
@@ -129,15 +130,29 @@ def main(argv):
 
 def run(a):
     d = data_dir(a)
-    table, empty = split_empty(load_table("dist", table_path(a, d))[1])
+    source_table = table_path(a, d)
+    run_meta = runinfo_meta.saved_run_meta(source_table)
+    table, empty = split_empty(load_table("dist", source_table)[1])
     for line in empty_notice(empty, "dist 统计"):
         print(line)
+    note_lines = []
+    if run_meta.get("partial"):
+        skipped = run_meta.get("skipped", 0)
+        where = run_meta.get("skipped_report")
+        msg = f"RunInfo 不完整 (partial): NCBI 无法返回 {skipped} 条记录, 已跳过"
+        if where:
+            msg += f" (见 {where})"
+        note_lines.append(msg)
+        extra = [p for p in run_meta.get("problems", []) if "跳过" not in p and "records_skipped" not in p]
+        note_lines += [f"RunInfo 警告: {p}" for p in extra]
     worms = load_worms(d, a) if wants_worms(a) else None
     cols = COLS + EXTRA_COLS if worms is not None else COLS
     rows = dist_rows(table, worms)
     write_tsv(d / "dist.tsv", cols, rows)
+    runinfo_meta.sync_sidecars(d / "dist.tsv", run_meta)
     s_cols, s_rows = summary_table(apply_table(table, worms) if worms is not None else table)
     write_tsv(d / "dist_summary.tsv", s_cols, s_rows)
+    runinfo_meta.sync_sidecars(d / "dist_summary.tsv", run_meta)
     cut = 0
     xrows = []
     for r in rows:
@@ -146,11 +161,16 @@ def run(a):
             x["accessions"] = x["accessions"][:MAX_CELL - 40].rsplit(";", 1)[0] + ";...(truncated, see dist.tsv)"
             cut += 1
         xrows.append(x)
-    path = write_report(report_dir(a) / f"{name_of(a)}_dist_{today()}", {"Summary": (s_cols, s_rows), "Long": (cols, xrows),
-                                                                    "Matrix": matrix(rows)},
-                        a.report_format)[0]
+    sheets = {"Summary": (s_cols, s_rows), "Long": (cols, xrows), "Matrix": matrix(rows)}
+    if note_lines:
+        sheets["Notes"] = (["note"], [{"note": x} for x in note_lines])
+    paths = write_report(report_dir(a) / f"{name_of(a)}_dist_{today()}", sheets, a.report_format)
+    for exported in paths:
+        runinfo_meta.sync_sidecars(exported, run_meta)
+    path = paths[0]
     tot = s_rows[-1]
     top = ", ".join(f"{t} {tot[t]}" for t in s_cols[2:] if not t.startswith("Gb_") and t != "n_samples" and tot[t])
     summary("dist", [f"{len(rows)} 行 (TaxID × 数据类型), {len({r['TaxID'] for r in rows})} 个 TaxID, 样本 {tot['n_samples']}",
-                     f"样本数 (按类型): {top}", f"-> {path}"] + ([f"{cut} 个 Run 单元格超 Excel 上限已截断, 全量见 dist.tsv"] if cut else []))
+                     f"样本数 (按类型): {top}", f"-> {path}"] + ([f"{cut} 个 Run 单元格超 Excel 上限已截断, 全量见 dist.tsv"] if cut else [])
+            + note_lines)
     return 0

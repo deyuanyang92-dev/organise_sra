@@ -62,6 +62,19 @@ def test_step02_taxon_mode_reuses_term(project):
     assert "retmax=100" in t.urls[1]
 
 
+def test_step02_refreshes_rejected_cached_history(project):
+    import time
+    d = write_runinfo(project, ["SRR37048088"])
+    (d / "state").mkdir(exist_ok=True)
+    (d / "state" / "manifest.json").write_text(json.dumps({
+        "mode": "taxon", "term": "txid46593[Organism:exp]",
+        "history": {"webenv": "OLD", "query_key": "1", "count": 1, "time": time.time()}}))
+    eu, t = fake_eutils([("WebEnv=OLD", ""), ("esearch", ESEARCH), ("efetch", XML)])
+    assert load_step("02_annotate").main(["--name", TAXON], eutils=eu) == 0
+    assert any("WebEnv=OLD" in u for u in t.urls) and any("esearch" in u for u in t.urls)
+    assert (d / "annotate.tsv").read_text(encoding="utf-8").splitlines()[1].startswith("SRR37048088")
+
+
 def test_xml_entity_declaration_rejected():
     import pytest
 

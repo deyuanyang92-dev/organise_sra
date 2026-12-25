@@ -27,7 +27,7 @@ from ..core.args import parse_strict
 from ..core.io.tsv import columns, read_tsv, write_list, write_tsv
 from ..core.paths import add_common, data_dir, name_of, summary, today
 from ..core.progress import query_progress
-from ..ncbi.eutils import Eutils, EutilsError, resolve_taxid
+from ..ncbi.eutils import Eutils, EutilsError, _fatal_efetch_error, resolve_taxid
 from ..ncbi.options import identity
 from ..ncbi.parse import parse_runinfo
 from . import source
@@ -49,6 +49,68 @@ def fetch(eu, term, r=None):
     return r["count"], rows
 
 
+def fill_missing(eu, uids, rows, history=None, snapshot=None):
+    """esummary 列出全部 UID 的 Experiment, 与已取到的行对比; 缺的按 UID 重取 (失败批二分).
+    history: 若是同一次检索的 {"webenv", "query_key", "count"}, UID 与 Experiment
+    都取自该 history 快照, 不用独立 UID 检索的旧列表.
+    snapshot: 可选 dict; 使用 history 时写入其 UID 列表供调用方更新状态.
+    -> (rows + 补取的行, [(retstart, uid)], 已恢复的 UID 集合): 重试后仍取不到的 UID."""
+    if not uids and not history:
+        return rows, [], set()
+    try:
+        if history:
+            uids, exp = eu.sra_history_experiments(history["webenv"], history["query_key"], history["count"])
+            if len(uids) != history["count"]:
+                # A short ESummary snapshot cannot verify UID order, so UID repairs
+                # (and the history offsets they would filter) must wait for a full one.
+                return rows, [], set()
+            if snapshot is not None:
+                snapshot["uids"] = list(uids)
+        else:
+            exp = eu.sra_experiments(uids)
+    except EutilsError as exc:
+        if _fatal_efetch_error(exc):
+            raise
+        return rows, [], set()
+    have = {r.get("Experiment") for r in rows if r.get("Experiment")}
+    missing = [u for u in uids if exp.get(u) and exp[u] not in have]
+    if not missing:
+        recovered = {u for u in uids if exp.get(u) and exp[u] in have}
+        return rows, [], recovered
+    skipped = []
+
+    def fetch_batch(batch, retries):
+        try:
+            got = parse_runinfo(eu.efetch_ids("sra", batch, rettype="runinfo", retmode="text", retries=retries))
+        except EutilsError as exc:
+            if _fatal_efetch_error(exc):
+                raise
+            if len(batch) <= 1:
+                skipped.append(batch[0])
+                return []
+            mid = len(batch) // 2
+            return fetch_batch(batch[:mid], 2) + fetch_batch(batch[mid:], 2)
+        found = {r.get("Experiment") for r in got if r.get("Experiment")}
+        omitted = [u for u in batch if exp.get(u) and exp[u] not in found]
+        if not omitted:
+            return got
+        if len(omitted) == len(batch):
+            if len(batch) <= 1:
+                skipped.append(batch[0])
+                return got
+            mid = len(batch) // 2
+            return fetch_batch(batch[:mid], 2) + fetch_batch(batch[mid:], 2)
+        return got + fetch_batch(omitted, 2)
+
+    extra = []
+    for i in range(0, len(missing), UID_BATCH):
+        extra += fetch_batch(missing[i:i + UID_BATCH], eu.retries)
+    final_have = {r.get("Experiment") for r in rows + extra if r.get("Experiment")}
+    recovered = {u for u in uids if exp.get(u) and exp[u] in final_have}
+    pos = {u: i for i, u in enumerate(uids)}
+    return rows + extra, [(pos.get(u, ""), u) for u in skipped], recovered
+
+
 def previous(out, mode, key, full_days):
     """上次同模式、同检索式的成功结果 -> (manifest, 行); 不能增量时 None."""
     try:
@@ -56,7 +118,7 @@ def previous(out, mode, key, full_days):
         rows = read_tsv(out / "runinfo.tsv", required=False)[1]
     except (OSError, ValueError):
         return None
-    if old.get("mode") != mode or old.get("key") != key or not old.get("ok") or not rows:
+    if old.get("mode") != mode or old.get("key") != key or not old.get("ok") or old.get("partial") or not rows:
         return None
     try:
         age = (datetime.date.fromisoformat(today()) - datetime.date.fromisoformat(old["last_full"])).days
@@ -119,6 +181,33 @@ def log_changes(out, added, changed, removed, reason):
                         f"{reason if act == 'removed' else ''}\n")
 
 
+def _input_skip_metadata(path):
+    """Read partial/skip sidecars beside an imported RunInfo file."""
+    base = Path(path)
+    skipped_path = base.with_name(base.name + ".records_skipped.txt")
+    manifest_path = base.with_name(base.name + ".manifest.json")
+    entries = []
+    if skipped_path.is_file():
+        for line in skipped_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            pos, sep, uid = line.partition("\t")
+            if sep:
+                pos = pos.strip()
+                entries.append((int(pos) if pos.lstrip("-").isdigit() else pos, uid.strip()))
+            else:
+                entries.append(("", line.strip()))
+    partial = bool(entries)
+    if manifest_path.is_file():
+        try:
+            md = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            md = {}
+        if isinstance(md, dict) and md.get("partial"):
+            partial = True
+    return entries, partial
+
+
 def add_arguments(p):
     add_common(p)
     add_source_arguments(p)
@@ -132,15 +221,18 @@ def main(argv, eutils=None):
     return run(parse_strict(argv, add_arguments, "runinfo"), eutils=eutils)
 
 
-def run(a, eutils=None):
+def run(a, eutils=None, skipped_path=None):
     source.check(a, need=True)
     eu = eutils or Eutils(*identity(a))
+    skipped_start = len(eu.skipped)
     out = data_dir(a)
     m = {"taxon": name_of(a), "date": today(), "taxid": "", "term": "", "esearch_count": None,
          "not_found": 0, "problems": []}
     hard = []                                       # 使结果不可信的问题 -> ok=false, 退出码 1
     prev, refetched, removed, uids, t0 = None, None, [], None, time.time()
     all_uids = []
+    skipped_records = []                            # [(retstart, SRA UID)] NCBI 无法返回而跳过的记录
+    input_partial = False                           # --runinfo-file 输入自带 partial/skip sidecar
     write_list(layout.at(out, "runs_not_found.txt"), [])      # 清掉上次 --runs 留下的清单
     try:
         if a.runinfo_file:
@@ -151,6 +243,7 @@ def run(a, eutils=None):
                 print(f"[01_runinfo] {a.runinfo_file} 不是 NCBI SraRunInfo 表 (0 行或缺列 {', '.join(lack)}); "
                       "请用网页 Send to → File → RunInfo 导出的 csv")
                 return 1
+            skipped_records, input_partial = _input_skip_metadata(a.runinfo_file)
         elif a.runs or a.run_identifiers or a.bioprojects:
             m["mode"] = "runs"
             ids = source.read_inputs(a)
@@ -223,6 +316,37 @@ def run(a, eutils=None):
             all_uids = list(uids)
             if len(uids) != n:                              # UID 列表与 history 不同步 (中途有新提交): 下次全量
                 uids = []
+                all_uids = []                               # 失效快照不能用于补取或范围差集
+            have_experiments = {r.get("Experiment") for r in rows if r.get("Experiment")}
+            history = {"webenv": r["webenv"], "query_key": r["query_key"], "count": n} \
+                if r.get("webenv") and r.get("query_key") else None
+            recovered = set()
+            missing_skipped = []
+            if all_uids and len(have_experiments) < n:
+                snapshot = {}
+                rows, missing_skipped, recovered = fill_missing(eu, all_uids, rows, history=history, snapshot=snapshot)
+                if snapshot.get("uids") is not None:
+                    uids = list(snapshot["uids"])
+                    all_uids = list(uids)
+                    if len(uids) != n:
+                        uids, all_uids = [], []
+                else:
+                    # No verified same-history UID order (ESummary failed): do not
+                    # map history offsets with the older independent search.
+                    uids, all_uids = [], []
+            uid_at = {i: u for i, u in enumerate(all_uids)}
+            for db, retstart in eu.skipped[skipped_start:]:
+                if db == "sra":
+                    skipped_records.append((retstart, uid_at.get(retstart, "")))
+            skipped_records += missing_skipped
+            skipped_records = [entry for entry in skipped_records if entry[1] not in recovered]
+            seen_skipped, deduped = set(), []
+            for entry in skipped_records:
+                key = entry[1] or f"@{entry[0]}"
+                if key not in seen_skipped:
+                    seen_skipped.add(key)
+                    deduped.append(entry)
+            skipped_records = deduped
     except EutilsError as e:
         print(f"[01_runinfo] 失败: {e}")
         return 1
@@ -242,14 +366,34 @@ def run(a, eutils=None):
     if m["mode"] == "taxon" and m["experiments"] != m["esearch_count"]:
         if prev:                                    # 增量合并后对不上 -> 自动全量重取一次
             print(f"[01_runinfo] 增量结果 Experiment {m['experiments']} != {m['esearch_count']}, 改为全量")
-            return run(argparse.Namespace(**{**vars(a), "full": True}), eutils=eu)
-        hard.append(f"唯一 Experiment {m['experiments']} != esearch Count {m['esearch_count']}")
+            return run(argparse.Namespace(**{**vars(a), "full": True}), eutils=eu, skipped_path=skipped_path)
+        if not (skipped_records and m["experiments"] + len(skipped_records) == m["esearch_count"]):
+            hard.append(f"唯一 Experiment {m['experiments']} != esearch Count {m['esearch_count']}")
     if m["mode"] == "taxon":
         try:
             m["scope_extra"] = write_scope_extra(eu, out, m, df, cols, all_uids, a)
         except EutilsError as e:
             print(f"[01_runinfo] 失败: {e}")
             return 1
+    skipped_file = Path(skipped_path) if skipped_path is not None else layout.out(out, "records_skipped.txt")
+    if skipped_records:
+        skipped_file.parent.mkdir(parents=True, exist_ok=True)
+        skipped_file.write_text("".join(f"{pos}\t{uid}\n" for pos, uid in skipped_records), encoding="utf-8")
+        try:
+            skipped_label = str(skipped_file.relative_to(out))
+        except ValueError:
+            skipped_label = str(skipped_file)
+        if input_partial:
+            m["problems"].append(f"输入 RunInfo 不完整 (partial): {len(skipped_records)} 条记录已跳过 (见 {skipped_label})")
+        else:
+            m["problems"].append(f"{len(skipped_records)} 条记录 NCBI 无法返回, 已跳过 (见 {skipped_label})")
+        m["partial"] = True
+    elif input_partial:
+        m["problems"].append(f"输入 RunInfo 标记为 partial (见 {Path(a.runinfo_file).name}.manifest.json)")
+        m["partial"] = True
+        skipped_file.unlink(missing_ok=True)
+    else:
+        skipped_file.unlink(missing_ok=True)
     m["problems"] = hard + m["problems"]
     m["ok"] = not hard
     m["incremental"] = bool(prev)
@@ -285,16 +429,21 @@ def run(a, eutils=None):
     if m["mode"] == "taxon":
         layout.out(out, "sra_uids.txt").write_text("".join(u + "\n" for u in (uids or [])))
     write_tsv(out / "runinfo.tsv", cols, df)
+    # The project manifest/lists are authoritative; stale filename sidecars from an
+    # earlier partial fetch saved under runinfo.tsv must not outlive this rewrite.
+    for sidecar in (out / "runinfo.tsv.manifest.json", out / "runinfo.tsv.records_skipped.txt"):
+        sidecar.unlink(missing_ok=True)
     layout.out(out, "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     how = (f"增量 (上次 {prev[0]['date']}): 新增 {len(added)}、更新 {len(upd)}、删除 {len(removed)} run"
            if prev else "全量")
+    scope_note = (f"; scope=all: 另有 {m['scope_extra']} 个 run 只靠 [All Fields] 命中 "
+                  "(lists/runs_scope_extra.tsv)") if m.get("scope") == "all" else ""
     lines = [f"{m['mode']}: {m['term'] or a.runs or a.runinfo_file or 'runs/projects'}",
              f"{m['experiments']} experiment / {m['runs']} run; BioProject 为空 {m['empty_bioproject']}",
-             f"{how}; {time.time() - t0:.1f} s" + ("; 新 run 见 state/runs_new.txt" if added and old_rows else ""),
+             f"{how}; {time.time() - t0:.1f} s" + ("; 新 run 见 state/runs_new.txt" if added and old_rows else "") + scope_note,
              f"-> {out / 'runinfo.tsv'}"]
-    if m.get("scope") == "all":
-        lines.append(f"scope=all: 另有 {m['scope_extra']} 个 run 只靠 [All Fields] 命中 (lists/runs_scope_extra.tsv)")
-    lines += [f"警告: {x}" for x in m["problems"]]
+    if m["problems"]:                              # 摘要最多 5 行: 多条警告合并到第 5 行, 不被 scope 行挤掉
+        lines.append("；".join(f"警告: {x}" for x in m["problems"]))
     summary("01_runinfo", lines)
     return 0 if m["ok"] else 1
 

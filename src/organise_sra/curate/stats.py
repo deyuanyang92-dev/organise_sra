@@ -13,13 +13,14 @@ bases=0 的 run 不统计. download_GB = size_MB * 1048576 / 1e9 (与 classify.p
 """
 import argparse
 import csv
+import json
 import math
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
-from ..catalog import runinfo, source
+from ..catalog import runinfo, runinfo_meta, source
 from ..catalog.classify import (
     COARSE_ORDER,
     DIST_ORDER,
@@ -135,7 +136,8 @@ def _read_rows(path):
 
 
 def _fetch_runinfo(a, eutils):
-    """类群检索: 增量缓存放临时目录, 用完即删; --keep 才把 runinfo.tsv 复制出来. -> 行."""
+    """类群检索: 增量缓存放临时目录, 用完即删; --keep 才把 runinfo.tsv 复制出来.
+    -> (列名, 行, 元数据). 部分结果会把跳过报告与 manifest 保留在保存的 RunInfo/统计文件旁边."""
     tmp = tempfile.mkdtemp(prefix="osra_stats_")
     try:
         base = dict(name=None, report_dir=None, full=False, full_days=30, runs=None, column=None, sheet=None,
@@ -145,12 +147,55 @@ def _fetch_runinfo(a, eutils):
         src = Path(tmp) / "runinfo.tsv"
         if not src.exists():
             raise DataError(f"没有取到 RunInfo (runinfo 退出码 {rc})")
+        manifest_path = Path(tmp) / "state" / "manifest.json"
+        skipped_path = Path(tmp) / "lists" / "records_skipped.txt"
+        meta = {"partial": False, "skipped": 0, "problems": [], "skipped_report": None, "manifest": None}
+        if manifest_path.exists():
+            meta["_manifest_bytes"] = manifest_path.read_bytes()
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                manifest = {}
+            meta["partial"] = bool(manifest.get("partial"))
+            meta["problems"] = list(manifest.get("problems") or [])
+        if skipped_path.exists():
+            meta["_skipped_bytes"] = skipped_path.read_bytes()
+            try:
+                meta["skipped"] = sum(1 for x in skipped_path.read_text(encoding="utf-8").splitlines() if x.strip())
+            except OSError:
+                meta["skipped"] = 0
+            meta["partial"] = True
         if a.keep is not None:
             dst = Path(a.keep or f"{name_of(a)}_runinfo.tsv")
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
             print(f"[stats] RunInfo -> {dst}")
-        return read_tsv(src)
+            runinfo_meta.sync_sidecars(dst, meta)
+            if dst.name == "runinfo.tsv" and ((dst.parent / "state").is_dir() or (dst.parent / "lists").is_dir()):
+                project_manifest = dst.parent / "state" / "manifest.json"
+                project_skipped = dst.parent / "lists" / "records_skipped.txt"
+                had_inventory = project_manifest.exists() or (dst.parent / "annotate.tsv").exists()
+                if had_inventory:
+                    runinfo_meta.mark_saved_runs_changed(dst.parent, dst)
+                if "_manifest_bytes" in meta:
+                    project_manifest.parent.mkdir(parents=True, exist_ok=True)
+                    project_manifest.write_bytes(meta["_manifest_bytes"])
+                else:
+                    project_manifest.unlink(missing_ok=True)
+                src_uids = Path(tmp) / "state" / "sra_uids.txt"
+                project_uids = dst.parent / "state" / "sra_uids.txt"
+                if src_uids.exists() and src_uids.resolve() != project_uids.resolve():
+                    project_uids.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src_uids, project_uids)
+                else:
+                    project_uids.unlink(missing_ok=True)
+                if meta.get("partial") and "_skipped_bytes" in meta:
+                    project_skipped.parent.mkdir(parents=True, exist_ok=True)
+                    project_skipped.write_bytes(meta["_skipped_bytes"])
+                else:
+                    project_skipped.unlink(missing_ok=True)
+        cols, rows = read_tsv(src)
+        return cols, rows, meta
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -269,10 +314,12 @@ def run(a, eutils=None):
         a.taxon = path
     if a.out and Path(a.out).suffix.lower() not in (".tsv", ".csv", ".xlsx"):
         raise UsageError(f"--out 只支持 .tsv / .csv / .xlsx, 收到 {a.out}")
+    run_meta = {}
     if kind == "taxon":
-        cols_in, rows = _fetch_runinfo(a, eutils)
+        cols_in, rows, run_meta = _fetch_runinfo(a, eutils)
     else:
         cols_in, rows = _read_rows(path)
+        run_meta = runinfo_meta.saved_run_meta(path)
         if a.keep is not None:
             print("[stats] --keep 只对类群检索有效, 已忽略")
     has_cat = "category_derived" in cols_in
@@ -318,6 +365,17 @@ def run(a, eutils=None):
                 return r.get(a.rank) or NO_RANK
     cols, out, total = summarize(ok, a.rank, coarse, group_of, order=[] if raw else None)
     note_lines = notes(coarse, len(empty), sum(num(r.get("size_MB")) == 0 for r in ok), dropped, raw)
+    if a.out:
+        runinfo_meta.sync_sidecars(Path(a.out), run_meta)
+    if run_meta.get("partial"):
+        skipped = run_meta.get("skipped", 0)
+        where = run_meta.get("skipped_report")
+        msg = f"RunInfo 不完整 (partial): NCBI 无法返回 {skipped} 条记录, 已跳过"
+        if where:
+            msg += f" (见 {where})"
+        note_lines.append(msg)
+        extra = [p for p in run_meta.get("problems", []) if "跳过" not in p and "records_skipped" not in p]
+        note_lines += [f"RunInfo 警告: {p}" for p in extra]
     if fields:
         note_lines.append(f"{field_note(fields)} 过滤掉 {n_field} 个 run")
     _print_table(cols, out, total)
